@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Oracle.RefG.FixedObservedG
 import IxCCAiur.Compression.Oracle.RelativizedAggrCore
 import IxCCAiur.Compression.Oracle.FixedExecDischarge
 import IxCCAiur.Compression.Oracle.Wb.ChildWeakG
@@ -1892,74 +1893,6 @@ theorem generic_aggr_fidelity_capstone_of_oracleGate_closed.{u}
 #print axioms Oracle.RelativizedAggr.generic_aggr_fidelity_capstone_of_oracleGate_closed
 
 /-! ## Section 8: `hExec`-Eliminated Fixed-Key Wrappers (`Oracle.FixedExecDischarge`) -/
-
-/-- Witness that a fixed-key `MultiStark::ix_aggr` parent execution under `ObsFnV6` (across all 19
-shapes `0..18`) covers every child in `children k l n`, enabling
-`Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG` to eliminate `hExec`. -/
-def FixedParentObservedG (kA kV : Key) (idxA : ℕ)
-    (children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode)
-    (calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
-    (k : Digest × Digest) (l : Log ByteAns) (n : ByteNode) : Prop :=
-  ∃ (s : Aiur.Generic.Source F) (G : ByteOracleFn) (kb : ByteArray) (tbl : FlatIxvmTables)
-    (ad od : Digest32Words) (r : SourceValue F) (t : Heap F)
-    (cs : List (Call F)) (log : List Oracle.ObsFnGBridge.V6Entry),
-    Refine.Aggr.FixedParent.check s = true ∧
-    Refine.Aggr.FixedVerifier.programChecks s kb tbl = true ∧
-    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedDispatch.fixedPolicyFns = true ∧
-    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedShard.fixedChallengeFns = true ∧
-    Oracle.ObsFnGBridge.fnsFreeOfV6 s RefineG.FixedShard.fixedShardFns = true ∧
-    WireBridge.FixedChild.checkKey kb = true ∧
-    WireBridge.FixedChild.tableFor kb = some tbl ∧
-    kb.size < 2 ^ 40 ∧
-    kb = setupVkV kV k ∧
-    (∀ (cb pb : ByteArray), IsVmNode kA kV (kb, cb, pb)) ∧
-    Refine.Aggr.WordsCanon ad ∧ Refine.Aggr.WordsCanon od ∧
-    ObsFnV6 s.world G "MultiStark::ix_aggr"
-      [Refine.Aggr.wordsV ad, Refine.Aggr.wordsV od] [] r t cs log ∧
-    Refine.FieldArgsBounded cs Refine.callBound ∧
-    RefineG.Transcript.SampleBoundG G 64 cs ∧
-    Oracle.RelativizedAggrCore.AllowedBlobPins kA kV k ad ∧
-    (∀ blob : List UInt8, blob.length = 144 → ad = Refine.Aggr.B2M16.b2m16KeyDigest blob →
-      (Refine.Aggr.FixedAllowed.params blob).aggrIdx = idxA) ∧
-    (∀ (ck cb pb : ByteArray) (cd : Digest32Words),
-      Refine.Aggr.B2M16.b2m16Addr ck.data.toList =
-        Refine.Aggr.B2M16.b2m16Addr (setupVkA kA k).data.toList →
-      BoundClaim idxA (ck, cb, pb) ad cd →
-      Oracle.FixedExecDischarge.FixedSlotSideConds kA idxA k (ck, cb, pb)) ∧
-    (∀ (B : StarkWire.BatchProof),
-      (Refine.Aggr.FixedBatch.encoded B).size = Refine.ProofDes.szBatch 1 B →
-      Refine.ProofDes.szBatch 1 B < 2 ^ 40) ∧
-    (∀ (blob : List UInt8) (shape : Nat) (recChildren : List ByteNode),
-      blob.length = 144 → ad = Refine.Aggr.B2M16.b2m16KeyDigest blob → shape < 19 →
-      recChildren.length ≤ 2 →
-      (∀ rc ∈ recChildren, ∃ childTr : OracleTrace,
-        Oracle.RelativizedAggrCore.FixedAggrChildExec kA kV idxA k G rc childTr ∧
-        (∀ e ∈ childTr, e ∈ log)) →
-      ∀ c ∈ children k l n, c ∈ recChildren) ∧
-    (∀ c ∈ children k l n,
-      (∀ x y, (calls k l n c).dlookup x = some y → G x = y) ∧
-      CallsLogged (oracleTraceToLog log) (calls k l n c))
-
-/-- Discharge `oracleGatedFixedGood` directly from `FixedParentObservedG` via
-`Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG` (all 19 shapes `0..18`). -/
-theorem oracleGatedFixedGood_of_fixedParentObservedG {kA kV : Key} {idxA : ℕ}
-    {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
-    {calls : Digest × Digest → Log ByteAns → ByteNode → ByteNode → Log ByteAns}
-    {k : Digest × Digest} {l : Log ByteAns} {n : ByteNode}
-    (h : FixedParentObservedG kA kV idxA children calls k l n) :
-    oracleGatedFixedGood kA kV idxA children calls k l n := by
-  obtain ⟨s, G, kb, tbl, ad, od, r, t, cs, log,
-    hShapes, hChecks, hPolFree, hChFree, hShardFree, hValid, hTable, hKlen, hkbV, hvm,
-    hAuth, hOut, hOb, hBound, hSamp, hPins, hIdxA, hRecSide, hLeafSize,
-    hSub, hLog⟩ := h
-  obtain ⟨blob, shape, recChildren, hblen, had, hlt, hlen2, hrec⟩ :=
-    Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG
-      hShapes hChecks hPolFree hChFree hShardFree hValid hTable hKlen hkbV hvm
-      hAuth hOut hOb hBound hSamp hPins hIdxA hRecSide hLeafSize
-  have hcon := obsFnG_v6_traceConsistent hOb
-  exact Oracle.FixedExecDischarge.oracleGatedFixedGood_of_parent_observedG (fun c hc =>
-    let ⟨hG, hlogged⟩ := hLog c hc
-    ⟨G, log, hcon, hG, hrec c (hSub blob shape recChildren hblen had hlt hlen2 hrec c hc), hlogged⟩)
 
 /-- `hExec`-eliminated twin of `relativizedAfter_ixAggr_fixed_of_children_closed`. -/
 theorem relativizedAfter_ixAggr_fixed_of_parent_observedG {vkA vkV : ByteArray} {kA kV : Key}

@@ -101,8 +101,8 @@ pub fn verify(
     );
   }
   let (resolved_entry, bytes) = if ixvm::is_ixvm_entry(entry) {
-    if args.len() != 8 {
-      return Err("expected eight digest words".into());
+    if args.len() != ixvm::CLAIM_WORDS {
+      return Err("expected sixteen digest words".into());
     }
     let resolved =
       ixvm::resolve_invocation_entry(system.program().checked(), entry)?;
@@ -129,7 +129,7 @@ pub fn identity(system: &System, kind: Kind) -> Result<Identity, String> {
   match kind {
     Kind::Ixvm => {
       let entry = ixvm::resolve_entry(system.program().checked())?;
-      system.identity(entry, 8)
+      system.identity(entry, ixvm::CLAIM_WORDS)
     },
     Kind::Recursion => system.identity(system.program().first_entry()?, 16),
   }

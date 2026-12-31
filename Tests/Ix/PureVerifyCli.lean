@@ -1,4 +1,5 @@
 import Ix.Cli.FormalAiur
+import Tests.Ix.PublicClaims
 import Ix.Cli.FormalAggregate
 import Ix.Cli.VerifyCmd
 import Ix.Cli.PureStarkVerifierKernel
@@ -806,6 +807,8 @@ def run : IO UInt32 := do
       if (stripIxvmMagic bad).isOk then
         throw (IO.userError "pure-verify-cli: stripIxvmMagic accepted malformed prefix")
 
+    Tests.Ix.PublicClaims.run
+
     -- 3. Claim serialization parity with `Ix.Cert.MultiStark.decodeClaims`
     let spec ← IO.ofExcept Ix.SpecDigest.specDigest
     let defaultTable ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
@@ -815,7 +818,7 @@ def run : IO UInt32 := do
     let ixvmBytes := PureStarkVerifier.ixvmClaimsBytes 0 sampleClaim
     match Ix.Cert.MultiStark.decodeClaims ixvmBytes with
     | .ok cs =>
-      unless cs.size == 1 && cs[0]!.size == 10 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
+      unless cs.size == 1 && cs[0]!.size == 18 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
         throw (IO.userError s!"pure-verify-cli: unexpected decoded IxVM claims shape: {cs.size}")
     | .error e => throw (IO.userError s!"pure-verify-cli: decodeClaims(ixvm) failed: {e}")
 
@@ -824,7 +827,7 @@ def run : IO UInt32 := do
     let aggrBytes := aggrClaimsBytes allowed 0 (Ix.Claim.ser sampleClaim)
     match Ix.Cert.MultiStark.decodeClaims aggrBytes with
     | .ok cs =>
-      unless cs.size == 1 && cs[0]!.size == 18 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
+      unless cs.size == 1 && cs[0]!.size == 34 && (cs[0]!)[0]!.toNat == Aiur.functionChannel.n && (cs[0]!)[1]!.toNat == 0 do
         throw (IO.userError s!"pure-verify-cli: unexpected decoded Aggr claims shape: {cs.size}")
     | .error e => throw (IO.userError s!"pure-verify-cli: decodeClaims(aggr) failed: {e}")
 

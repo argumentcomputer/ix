@@ -1067,12 +1067,14 @@ def fillJoins (funs : List FunInfo) (st : St) : St :=
 
 /-- Fields of constructors nothing builds. -/
 def fillFields (st : St) : St :=
-  let ch1 := st.fields.any fun e => e.any fun fl => fl.any (·.isNone)
-  let ch2 := st.dynDatas.any fun dd => dd.fields.any (·.isNone)
+  -- The replay checker evaluates this path in the kernel. Use structural
+  -- list traversals in the same left-to-right order.
+  let ch1 := st.fields.toList.any fun e => e.toList.any fun fl => fl.any (·.isNone)
+  let ch2 := st.dynDatas.toList.any fun dd => dd.fields.any (·.isNone)
   if ch1 || ch2 then
     { st with
-      fields := st.fields.map fun e => e.map fillList
-      dynDatas := st.dynDatas.map fun dd => { dd with fields := fillList dd.fields }
+      fields := (st.fields.toList.map fun e => (e.toList.map fillList).toArray).toArray
+      dynDatas := (st.dynDatas.toList.map fun dd => { dd with fields := fillList dd.fields }).toArray
       changed := true }
   else st
 
@@ -1166,9 +1168,9 @@ def loop (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo)
             let d1 := st1.changedParams.toList.foldl (init := selfDirty) fun acc (g, _) =>
               Src.NatSet.insert acc g
             let d2 := st1.changedRets.toList.foldl (init := d1) fun acc (g, _) =>
-              (callersOf.getD g #[]).foldl (init := acc) fun a c => Src.NatSet.insert a c
+              (callersOf.getD g #[]).toList.foldl (init := acc) fun a c => Src.NatSet.insert a c
             st1.changedDataKeys.toList.foldl (init := d2) fun acc (ck, _) =>
-              (projUsersOf.getD ck #[]).foldl (init := acc) fun a fn => Src.NatSet.insert a fn
+              (projUsersOf.getD ck #[]).toList.foldl (init := acc) fun a fn => Src.NatSet.insert a fn
         go f (idx + 1) nextDirty st1
       else
         let st2 := fill funs st1

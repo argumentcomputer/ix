@@ -18,7 +18,7 @@ one linked program:
 - the certified cutover checks (`strictOk`, theorem and driver forms),
 - the Pure Protocol `v7` per-chip metadata + 29-binding checks
   (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`: `lb=3, Fp^5` per-chip build,
-  `rootChecksFields8B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
+  `rootChecksFields16B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
   vectorization pin metadata — note that this per-chip check skips `VectorizedPlan`
   construction and does NOT by itself run full `ShippedLinkGate.shippedV7LinkGate`),
 - when a Pure Protocol `v7` verifying-key blob is supplied via `--vk-v7 <path>` (or
@@ -36,15 +36,20 @@ addresses for kernel reduction against `Scripts/CheckIxvmFir.lean.in`. -/
 
 open IxCC IxCC.AiurBackend
 
-private def pinned (pin : Lean.Json) (path field : String) : IO ByteArray := do
+/-- The closure file pin uses BLAKE3. The separate 64-byte Ixon root
+uses B2M16, including through the historical Ixon.Address.blake3Pure alias. -/
+private def matchesClosure (bytes : ByteArray) (digest : String) : Bool :=
+  digest.length == 64 && Driver.blake3Hex bytes == digest
+
+#guard matchesClosure ByteArray.empty "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+#guard !(matchesClosure (ByteArray.mk #[0]) (Driver.blake3Hex ByteArray.empty))
+#guard !(matchesClosure ByteArray.empty (Ixon.Address.b2m16Pure ByteArray.empty).toHex)
+
+private def pinnedClosure (pin : Lean.Json) (path : String) : IO ByteArray := do
   let bytes ← IO.FS.readBinFile path
-  let digest ← IO.ofExcept ((pin.getObjVal? field).bind Lean.Json.getStr?)
-  let ok :=
-    if digest.length == 64 then Driver.blake3Hex bytes == digest
-    else if digest.length == 128 then (Ixon.Address.blake3Pure bytes).toHex == digest
-    else false
-  unless ok do
-    throw <| IO.userError s!"{path} does not match {field}"
+  let digest ← IO.ofExcept (pin.getObjValAs? String "closure_blake3")
+  unless matchesClosure bytes digest do
+    throw <| IO.userError s!"{path} does not match closure_blake3"
   return bytes
 
 private def sanitizeIdent (s : String) : String :=
@@ -118,7 +123,7 @@ def main (args : List String) : IO UInt32 := do
         PGO profile, bindings allowlist, package and key pin paths"
   let pinText ← IO.FS.readFile pinPath
   let pin ← IO.ofExcept (Lean.Json.parse pinText)
-  let bytes ← pinned pin path "closure_blake3"
+  let bytes ← pinnedClosure pin path
   unless (pin.getObjVal? "equations_blake3").toOption == some .null do
     throw <| IO.userError s!"{pinPath}: expected equations_blake3 = null (auto-hints)"
   let some (sched, _) ← IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)

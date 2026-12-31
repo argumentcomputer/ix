@@ -221,7 +221,7 @@ pub(crate) fn run_prove_controls(
   divmod64_calls: usize,
   read_observer: &ReadChannelObserver,
 ) -> Result<Value, Box<dyn Error>> {
-  // Control 1: Wrong public claim digest (perturb each of the 8 words).
+  // Control 1: Wrong public claim digest (perturb each of the 16 words).
   let field = program.field();
   let mut wrong_claims = Vec::with_capacity(args.len());
   for (idx, &word) in args.iter().enumerate() {
@@ -633,7 +633,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let (cli, verify_pin_mode, compiled_pin_target) = parse_verify_cli(&cli)?;
   if cli.len() < 4 {
-    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi|- [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json] [--args w0,...,w7] [--advice ADVICE.ixa] [--pin PIN.json [--pin-digest HEX]] [--allow-uncertified-pin|--allow-uncertified-ixvm] [--tamper-hint CHANNEL] [--controls] [--ixvm-compiled] [--keys PATH | --artifact-digest HEX | --allow-unpinned]".into());
+    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi|- [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json] [--args w0,...,w15] [--advice ADVICE.ixa] [--pin PIN.json [--pin-digest HEX]] [--allow-uncertified-pin|--allow-uncertified-ixvm] [--tamper-hint CHANNEL] [--controls] [--ixvm-compiled] [--keys PATH | --artifact-digest HEX | --allow-unpinned]".into());
   }
   let mode = cli[1].as_str();
   if !["execute", "plan", "prove", "verify", "test", "key", "tiles"]
@@ -764,7 +764,11 @@ fn main() -> Result<(), Box<dyn Error>> {
       lookup_group_policy,
     )?;
     let key = backend.verifying_key_bytes()?;
-    let claim = backend.claim(entry, &program.field().decode(&[0; 8])?, &[])?;
+    let claim = backend.claim(
+      entry,
+      &program.field().decode(&[0; ixvm::CLAIM_WORDS])?,
+      &[],
+    )?;
     let dir = std::path::Path::new(&cli[3]);
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("key.bin"), &key)?;
@@ -948,7 +952,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     return Ok(());
   }
   let input = if cli[3] == "-" {
-    let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w7")?;
+    let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w15")?;
     Invocation {
       entry: ixvm::resolve_entry(&program)?.to_owned(),
       args,
@@ -962,11 +966,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     inv
   };
   let args = program.field().decode(&input.args)?;
-  // A production claim has precisely eight public digest words and no result.
-  if !ixvm::is_ixvm_entry(&input.entry) || args.len() != 8 {
+  // A production claim has precisely sixteen public digest words and no result.
+  if !ixvm::is_ixvm_entry(&input.entry)
+    || args.len() != ixvm::CLAIM_WORDS
+    || input.args.iter().any(|&word| word > u64::from(u32::MAX))
+  {
     return Err(
       format!(
-        "expected {} (or {}) and eight digest words",
+        "expected {} (or {}) and sixteen digest words",
         ixvm::IXVM_ENTRY,
         ixvm::PARAMS_ENTRY,
       )

@@ -46,7 +46,7 @@ namespace Ix.Cert.Aggr.RecursionChain
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest16 Consumer2)
 open Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -72,8 +72,8 @@ abbrev ksLeaf {Ω : Type} (S : Setting Ω) (kA kV : Key) (sysV : System Goldiloc
 `verify_claim(dd)` at entry index `idx` and `¬ ConsumerHolds dd`, or some `binding` node and
 typing node fail `Consumer2`. -/
 def consumerFailsList (kA kV : Key) (idx : ℕ) (cs : List ByteNode) : Prop :=
-  (∃ n ∈ cs, ∃ dd : Digest8, IsVmNode kA kV n ∧ ClaimsFor idx dd n.2.1 ∧ ¬ ConsumerHolds dd) ∨
-    (∃ nB ∈ cs, ∃ nA ∈ cs, ∃ dB dA : Digest8, IsVmNode kA kV nB ∧ ClaimsFor idx dB nB.2.1 ∧
+  (∃ n ∈ cs, ∃ dd : Digest16, IsVmNode kA kV n ∧ ClaimsFor idx dd n.2.1 ∧ ¬ ConsumerHolds dd) ∨
+    (∃ nB ∈ cs, ∃ nA ∈ cs, ∃ dB dA : Digest16, IsVmNode kA kV nB ∧ ClaimsFor idx dB nB.2.1 ∧
       IsVmNode kA kV nA ∧ ClaimsFor idx dA nA.2.1 ∧ ¬ Consumer2 dA dB)
 
 /-- **The deterministic bridge.** For the IxVM link `L`, a list of children each having its

@@ -361,7 +361,7 @@ def checkFrontPureVerify (front : IxCC.Recheck.FrontFir) (P4 : Program)
     (rootIdx : Nat) (srcRoot : IxCC.Src.CId)
     (cids : FrontPureVerifyCIds) (desc? : Option ParamsEntry.ParamsDesc := none) : Bool :=
   let arityOk := match front.src.roots[rootIdx]? with
-    | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams front.src srcRoot = some 9)
+    | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams front.src srcRoot = some 17)
     | none => false
   let frontCtorsOk :=
     checkFrontCtorOk front cids.byteListNil 0 &&
@@ -2206,7 +2206,7 @@ theorem isCanonicalCertifiedBindingPin_iff (addr : IxCC.Ixon.Address)
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
 
-/-- Allowlist of audited `--params-entry` 9-argument verifier roots permitted for
+/-- Allowlist of audited `--params-entry` 17-argument verifier roots permitted for
 `--certified-build --params-entry` cutover checks (`IxVM.verify` and the 4 pure
 `IxCCAiur.Frontend` verifiers). -/
 def certifiedCutoverRootAllowlist : List String :=
@@ -2354,12 +2354,12 @@ def FrontPureVerifyCIds.ofEnvSrc? (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Progr
   let paramsMk     ← lookup "IxCCAiur.IxVM.VerifyParams.mk"
   pure { byteListNil, byteListCons, digestMk, listNil, listCons, prodMk, paramsMk }
 
-/-- Check that `front.src.roots[rootIdx]? = some (_, srcRoot)` with declared arity `9`
+/-- Check that `front.src.roots[rootIdx]? = some (_, srcRoot)` with declared arity `17`
 (mirrors `Translate.pureVerifyRootArityOk`). -/
 def checkFrontPureVerifyArity (front : IxCC.Recheck.FrontFir)
     (rootIdx : Nat) (srcRoot : IxCC.Src.CId) : Bool :=
   match front.src.roots[rootIdx]? with
-  | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams front.src srcRoot = some 9)
+  | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams front.src srcRoot = some 17)
   | none => false
 
 /-- Check all 7 `VerifyParams` source constructors on `front`
@@ -2750,7 +2750,7 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:frontFirEqInput", r.frontFirMatchesInputOk),
      ("h3:rootNameVerify", r.frontPureVerifyRootNameOk),
      ("h3:pureVerifyCIdsFound", r.frontPureVerifyCIdsFound),
-     ("h3:rootArity9", r.frontPureVerifyArityOk),
+     ("h3:rootArity17", r.frontPureVerifyArityOk),
      ("h3:frontCtorsOk", r.frontPureVerifyCtorsOk),
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
      ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
@@ -4981,8 +4981,8 @@ def parseHexDigest64 (flag : String) (hex : String) : Except String IxCC.Ixon.Ad
     | some a => .ok a
     | none => .error s!"{flag}: invalid hex digit in digest '{hex}'"
 
-/-- Verify raw allowlist bytes against an optional expected BLAKE3 digest pin, returning the
-canonical lowercase 64-hex `certified_bindings_allowlist_blake3` digest on success. -/
+/-- Verify raw allowlist bytes against an optional expected B2M16 digest pin, returning the
+canonical lowercase 128-hex `certified_bindings_allowlist_blake3` digest on success. -/
 def checkAllowlistDigest (allowlistBytes : ByteArray)
     (expected? : Option IxCC.Ixon.Address) : Except String String :=
   let actual := IxCC.Ixon.Address.blake3Pure allowlistBytes
@@ -5053,7 +5053,7 @@ theorem checkAllowlistUnique_sound :
 
 /-- Strict fail-closed JSON parser for `--certified-bindings-allowlist <FILE.json>` (`P1-2`):
 1. Validates `"format" == "ixcc-aiur-certified-bindings/1"` and rejects unknown top-level/entry keys;
-2. Validates every 64-hex 32-byte Ixon `"address"` and requires `"intrinsic"` to be one of the 23
+2. Validates every 128-hex 64-byte Ixon `"address"` and requires `"intrinsic"` to be one of the 23
    audited `CertifiedBindings23.all23CertifiedBindings` symbols;
 3. If optional `"lean_name"` is present on an entry, requires it to be a string matching
    `certifiedBindingCanonicalLeanName kind` (rejecting placeholder stubs and mismatched names);

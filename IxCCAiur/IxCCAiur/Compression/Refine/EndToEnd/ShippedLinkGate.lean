@@ -196,7 +196,7 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
     pc.cert.specialized.program.enums 1 (2 ^ 39)
   [ -- `fr.userFir` (what the driver links) is `fr.levels.fir` (what the theorem links).
     ("front: no temporary roots (userFir = levels.fir)", fr.origRootCount.isNone),
-    ("allowlist: BLAKE3 equals the pin",
+    ("allowlist: B2M16 equals the pin",
       alDigest?.isSome &&
         (CertifiedBuild.checkAllowlistDigest pins.allowlistBytes alDigest?).toBool),
     ("allowlist: schedule bindings authenticated",
@@ -233,8 +233,8 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
     ("hbase: Pinned.keyedBaseOk", Ix.Cert.MultiStark.Pinned.keyedBaseOk key),
     ("hplain: Pinned.keyedPlainOk", Ix.Cert.MultiStark.Pinned.keyedPlainOk key),
     ("hfixed: Pinned.noFixedOk = false", !Ix.Cert.MultiStark.Pinned.noFixedOk key),
-    ("hroot: rootChecksFields8B",
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    ("hroot: rootChecksFields16B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     ("package bytes = encoding of this link's certificate",
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes),
@@ -511,8 +511,8 @@ def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.
         (pin.getObjValAs? Nat "entry_index").toOption == some entryIdx),
     ("keys ixvm-c-pin = BLAKE3 of the pin file",
       keysPinHex == some (Driver.blake3Hex pins.pinText.toUTF8)),
-    ("hroot: rootChecksFields8B",
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B vcert.base
+    ("hroot: rootChecksFields16B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B vcert.base
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
@@ -591,8 +591,8 @@ def v7LinkMetadataChecks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front)
         (pin.getObjValAs? Nat "entry_index").toOption == some entryIdx),
     ("keys ixvm-c-pin = BLAKE3 of the pin file",
       keysPinHex == some (Driver.blake3Hex pins.pinText.toUTF8)),
-    ("hroot: rootChecksFields8B",
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    ("hroot: rootChecksFields16B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     (s!"hCount: 1710 inlined functions (got {fnCount})", fnCount == v7InlinedFnCount),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),

@@ -4,7 +4,7 @@ import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 
 `FixedTraversal.extract_tree` concludes
 
-  `∃ sum, (∀ cs ∈ sum.traces, …) ∧ (Collision sum.hashed ∨ TreeSummaryValid … sum)`.
+  `∃ sum, (∀ cs ∈ sum.traces, …) ∧ (Collision64 sum.hashed ∨ TreeSummaryValid … sum)`.
 
 Nothing in that conclusion ties `sum` to the root `(n, od)` of the `TreeClosed` hypothesis: the empty
 summary `⟨[], [], [], [], []⟩` satisfies it with no hypothesis at all.
@@ -15,12 +15,12 @@ This file states and proves the rooted form beside it. `TreeCovered read vkA blo
 * the node's own call trace is in `sum.traces`;
 * a leaf slot `(false, cd)` has a leaf node recorded as `(cd, leafNode) ∈ sum.leaves`;
 * a recursive slot `(true, cd)` has a child node `c ∈ sum.recNodes` bound to `cd`
-  (`BoundClaim idxA c (keyDigest blob) cd`, `c.1 = vkA`) that is itself covered at depth `d - 1`;
+  (`BoundClaim idxA c (b2m16KeyDigest blob) cd`, `c.1 = vkA`) that is itself covered at depth `d - 1`;
 * a Shape-12 range root has its assembled leaf recorded as `(od, leafNode) ∈ sum.leaves`;
 * a Shape-17 node has `od ∈ sum.externals`.
 
 `extract_tree_rooted` then concludes: the root's trace is in `sum.traces`, and either
-`Collision sum.hashed` or `TreeSummaryValid … sum ∧ TreeCovered … sum d n od`. The empty summary does
+`Collision64 sum.hashed` or `TreeSummaryValid … sum ∧ TreeCovered … sum d n od`. The empty summary does
 not satisfy it (`not_treeCovered_of_traces_nil`).
 
 Scope. Inside a Shape-12 range subtree (shapes `10` and `11`) the interior nodes are not covered one
@@ -42,8 +42,8 @@ open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open StarkWire CompressWrapPure AggregatePure WireBridge
 open FixedAllowed (params)
-open Refine.Aggr.B2M16 (RepAddr64 allowedV64 allowedA64 b2m16KeyDigest assertSameContextBase64)
 open Refine.Range (Collision64)
+open Refine.Aggr.B2M16 (RepAddr64 allowedV64 allowedA64 b2m16KeyDigest assertSameContextBase64)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
@@ -131,7 +131,7 @@ def NodeShape (read : StepMap s kb tbl idxA) (blob : List UInt8)
     (n : ByteNode) (od : Digest32Words) : Prop :=
   ∃ step, read n = some step ∧ step.ad = b2m16KeyDigest blob ∧ step.od = od ∧
   ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue F)
-    (m : Heap F) (calls : List (Call F)),
+      (m : Heap F) (calls : List (Call F)),
     blob'.length = 144 ∧ b2m16KeyDigest blob = b2m16KeyDigest blob' ∧
     shape < 19 ∧ calls ⊆ step.cs ∧
     RepAddr64 m (allowedV64 blob') vAddr ∧ RepAddr64 m (allowedA64 blob') aAddr ∧
@@ -201,10 +201,9 @@ theorem nodeShape_mono {read : StepMap s kb tbl idxA}
     (h : NodeShape read blob Slot R E n od)
     (hS : ∀ b cd, Slot b cd → Slot' b cd) (hR : ∀ x, R x → R' x) (hE : ∀ x, E x → E' x) :
     NodeShape read blob Slot' R' E' n od := by
-  obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
-    hv, ha, hobs, hbranch⟩ := h
-  refine ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
-    hv, ha, hobs, fun hEq => ?_⟩
+  obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub, hV, hA, hobs, hbranch⟩ := h
+  refine ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub, hV, hA, hobs,
+    fun hEq => ?_⟩
   have hb := hbranch hEq
   have pairCtx : ∀ {lb rb : Bool},
       (∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
@@ -418,9 +417,9 @@ private theorem extract_slot_rooted
 /-- **Rooted 19-shape fixed extraction.**
 From `StaticPolicy` and a depth-bounded `TreeClosed` witness on `read` at the root `(n, od)`, recover
 a `TreeSummary` whose call traces all come from `read`, that contains the root's own trace, and
-such that either there is an explicit `B2M16` `Collision64` among `sum.hashed`, or the summary is
-valid (`TreeSummaryValid`) **and covers the tree under the root** (`TreeCovered … sum d n od`):
-every reached node's trace and every child slot of every reached node is recorded in `sum`.
+such that either there is an explicit B2M16 prefix `Collision64` among `sum.hashed`, or the summary is valid
+(`TreeSummaryValid`) **and covers the tree under the root** (`TreeCovered … sum d n od`): every
+reached node's trace and every child slot of every reached node is recorded in `sum`.
 
 Unlike `FixedTraversal.extract_tree`, the conclusion is not satisfied by the empty summary
 (`not_treeCovered_of_traces_nil`). `extract_tree`'s conclusion follows from this one
@@ -438,8 +437,8 @@ theorem extract_tree_rooted
   induction d generalizing n od with
   | zero => exact False.elim hclosed
   | succ d ih =>
-    obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
-      hv, ha, hobs, hbranch⟩ := hclosed
+    obtain ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub, hV, hA, hobs,
+      hbranch⟩ := hclosed
     have hSelf : ∃ m st, read m = some st ∧ st.cs = step.cs := ⟨n, step, hread, rfl⟩
     rcases align_bytes hdig with hcol | hEq
     · exact ⟨⟨[ofBytes blob, ofBytes blob'], [], [], [], [step.cs]⟩,
@@ -453,8 +452,8 @@ theorem extract_tree_rooted
             (SlotCovered kb idxA vkA blob sum (TreeCovered (kb := kb) read vkA blob sum d))
             (RangeRootCovered kb tbl blob sum) (ExternalCovered sum) shape od →
           TreeCovered (kb := kb) read vkA blob sum (d + 1) n od :=
-        fun sum hmem hbr => ⟨⟨step, hread, hmem⟩, step, hread, had, hod, blob, shape, vAddr, aAddr,
-          m, calls, hlen, rfl, hlt, hsub, hv, ha, hobs, fun _ => hbr⟩
+        fun sum hmem hbr => ⟨⟨step, hread, hmem⟩, step, hread, had, hod, blob, shape, vAddr, aAddr, m, calls,
+          hlen, rfl, hlt, hsub, hV, hA, hobs, fun _ => hbr⟩
       -- A node with one child slot.
       have one : ∀ {recB : Bool} {cd : Digest32Words},
           SlotClosed kb idxA vkA blob (TreeClosed (kb := kb) read vkA blob d) recB cd →

@@ -32,7 +32,7 @@ use stark_shrinker::v7::{
   hash_publics_v7,
 };
 use stark_verifier::v7::{
-  V7_AGGR_ENTRY, v7_aggr_args, v7_vk_to_bytes, v7_zk_vk_to_bytes,
+  V7_AGGR_ENTRY, V7_AGGR_WORDS, v7_aggr_args, v7_vk_to_bytes, v7_zk_vk_to_bytes,
 };
 
 use crate::{
@@ -657,8 +657,10 @@ impl V7System {
   /// entry function index, and call namespace channel (`1`).
   pub fn identity(&self, kind: Kind) -> Result<crate::system::Identity, String> {
     let (entry, arity) = match kind {
-      Kind::Ixvm => (ixvm::resolve_entry(self.0.program.checked())?, 8usize),
-      Kind::Recursion => (self.0.program.first_entry()?, 16usize),
+      Kind::Ixvm => {
+        (ixvm::resolve_entry(self.0.program.checked())?, ixvm::CLAIM_WORDS)
+      },
+      Kind::Recursion => (self.0.program.first_entry()?, V7_AGGR_WORDS),
     };
     let claim =
       self.0.backend.claim(entry, &vec![Val::default(); arity], &[])?;
@@ -695,8 +697,10 @@ impl V7System {
       );
     }
     let (resolved_entry, payload) = if ixvm::is_ixvm_entry(entry) {
-      if args.len() != 8 {
-        return Err("expected eight digest words".into());
+      if args.len() != ixvm::CLAIM_WORDS
+        || args.iter().any(|&w| w > u64::from(u32::MAX))
+      {
+        return Err("expected sixteen digest words".into());
       }
       let resolved =
         ixvm::resolve_invocation_entry(self.0.program.checked(), entry)?;
@@ -708,10 +712,11 @@ impl V7System {
     } else if entry == V7_AGGR_ENTRY
       || crate::request::RECURSIVE_ENTRIES.contains(&entry)
     {
-      if args.len() != 16 {
+      if args.len() != V7_AGGR_WORDS
+        || args.iter().any(|&w| w > u64::from(u32::MAX))
+      {
         return Err(
-          "expected a recursive entrypoint with sixteen public digest words"
-            .into(),
+          "expected a recursive entrypoint with 32 public digest words".into(),
         );
       }
       let body =
@@ -875,7 +880,7 @@ impl V7System {
   }
 
   /// Execute `MultiStark::ix_aggr_v7` against aggregation IO streams (`0..6`),
-  /// returning the 16 canonical field arguments and execution record.
+  /// returning the 32 canonical field arguments and execution record.
   pub fn execute_aggr_v7(
     &self,
     streams: &AggrStreams<'_>,
@@ -1696,7 +1701,7 @@ mod tests {
       &[0xF8, 0x00, 0x00, 0x06, 0, 0, 0, 0],
     ] {
       let err = v7_fast
-        .verify_cli_proof("IxVM::verify_claim", &[0; 8], retired)
+        .verify_cli_proof("IxVM::verify_claim", &[0; 16], retired)
         .unwrap_err();
       assert!(
         err.contains("Protocol v6") && err.contains("retired"),
@@ -1851,8 +1856,8 @@ mod tests {
     );
   }
 
-  /// Compact `IxVM`-shaped leaf Aiur program (`verify_claim([Field; 8]) -> ()`)
-  /// exposing canonical claim `[1, 0, d0..d7]` for live Protocol `v7` recursive
+  /// Compact `IxVM`-shaped leaf Aiur program (`verify_claim([Field; 16]) -> ()`)
+  /// exposing canonical claim `[1, 0, d0..d15]` for live Protocol `v7` recursive
   /// aggregation E2E testing.
   fn synthetic_ixvm_leaf_program() -> Program {
     let raw = RawProgram {
@@ -1860,20 +1865,20 @@ mod tests {
       modulus: Val::ORDER_U64,
       functions: vec![Function {
         name: "verify_claim".into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
-        registers: 10,
+        registers: 18,
         code: vec![
           Instruction::Binary {
-            dest: 8,
+            dest: 16,
             operator: Binary::Add,
             left: 0,
             right: 1,
           },
           Instruction::Binary {
-            dest: 9,
+            dest: 17,
             operator: Binary::Mul,
-            left: 8,
+            left: 16,
             right: 2,
           },
           Instruction::Ret { value: vec![] },
@@ -1885,130 +1890,24 @@ mod tests {
       entries: vec![Entry {
         name: "verify_claim".into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
-        output: Some(IoType::Tuple { items: vec![] }),
-      }],
-    };
-    let c1 = Polynomial::Sub(Box::new([
-      Polynomial::Var(8),
-      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(1)])),
-    ]));
-    let c2 = Polynomial::Sub(Box::new([
-      Polynomial::Var(9),
-      Polynomial::Mul(Box::new([Polynomial::Var(8), Polynomial::Var(2)])),
-    ]));
-    let trace = TraceArtifact {
-      version: 3,
-      modulus: Val::ORDER_U64,
-      limbs: vec![],
-      chips: vec![Chip {
-        name: "verify_claim".into(),
-        width: 11,
-        activation: 10,
-        inputs: (0..8).collect(),
-        output: vec![],
-        constraints: vec![c1, c2],
-        sends: vec![],
-        memory: vec![],
-        depth: ChipDepth::default(),
-      }],
-      functions: vec![FunctionPlan {
-        name: "verify_claim".into(),
-        chip: "verify_claim".into(),
-        witnesses: 10,
-        inputs: (0..8).collect(),
-        output: vec![],
-        steps: vec![
-          PopulationStep {
-            guard: Polynomial::Const(1),
-            action: Action::Assign {
-              dest: vec![8],
-              values: vec![Polynomial::Add(Box::new([
-                Polynomial::Var(0),
-                Polynomial::Var(1),
-              ]))],
-            },
-          },
-          PopulationStep {
-            guard: Polynomial::Const(1),
-            action: Action::Assign {
-              dest: vec![9],
-              values: vec![Polynomial::Mul(Box::new([
-                Polynomial::Var(8),
-                Polynomial::Var(2),
-              ]))],
-            },
-          },
-        ],
-        writes: (0..10)
-          .map(|col| ColumnWrite {
-            column: col,
-            source: col,
-            guard: Polynomial::Const(1),
-          })
-          .collect(),
-      }],
-      groups: vec![],
-      vectorized: vec![],
-    };
-    let digest = Digest::of(
-      &Package { program: raw.clone(), trace: Some(trace.clone()) }.encode(),
-    );
-    Program::new(raw, trace, digest).expect("leaf program")
-  }
-
-  /// Compact 16-arg `aggr`-ABI Aiur program (`ix_aggr_stub([Field; 16]) -> ()`)
-  /// used to live-prove Shape 1 (`wrap aggr` -> `F9 02` `v7-zk`) within `< 4 GiB`
-  /// peak RSS alongside full self-recursive execution of `MultiStark::ix_aggr_v7`.
-  fn synthetic_aggr_child_program() -> Program {
-    let raw = RawProgram {
-      version: VERSION,
-      modulus: Val::ORDER_U64,
-      functions: vec![Function {
-        name: "ix_aggr_stub".into(),
-        params: vec![Type::Field; 16],
-        result: Type::Tuple { items: vec![] },
-        registers: 18,
-        code: vec![
-          Instruction::Binary {
-            dest: 16,
-            operator: Binary::Add,
-            left: 0,
-            right: 8,
-          },
-          Instruction::Binary {
-            dest: 17,
-            operator: Binary::Mul,
-            left: 16,
-            right: 1,
-          },
-          Instruction::Ret { value: vec![] },
-        ],
-      }],
-      enums: vec![],
-      tables: vec![],
-      maps: vec![],
-      entries: vec![Entry {
-        name: "ix_aggr_stub".into(),
-        function: 0,
         inputs: vec![IoType::Field; 16],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
     let c1 = Polynomial::Sub(Box::new([
       Polynomial::Var(16),
-      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(8)])),
+      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(1)])),
     ]));
     let c2 = Polynomial::Sub(Box::new([
       Polynomial::Var(17),
-      Polynomial::Mul(Box::new([Polynomial::Var(16), Polynomial::Var(1)])),
+      Polynomial::Mul(Box::new([Polynomial::Var(16), Polynomial::Var(2)])),
     ]));
     let trace = TraceArtifact {
       version: 3,
       modulus: Val::ORDER_U64,
       limbs: vec![],
       chips: vec![Chip {
-        name: "ix_aggr_stub".into(),
+        name: "verify_claim".into(),
         width: 19,
         activation: 18,
         inputs: (0..16).collect(),
@@ -2019,8 +1918,8 @@ mod tests {
         depth: ChipDepth::default(),
       }],
       functions: vec![FunctionPlan {
-        name: "ix_aggr_stub".into(),
-        chip: "ix_aggr_stub".into(),
+        name: "verify_claim".into(),
+        chip: "verify_claim".into(),
         witnesses: 18,
         inputs: (0..16).collect(),
         output: vec![],
@@ -2031,7 +1930,7 @@ mod tests {
               dest: vec![16],
               values: vec![Polynomial::Add(Box::new([
                 Polynomial::Var(0),
-                Polynomial::Var(8),
+                Polynomial::Var(1),
               ]))],
             },
           },
@@ -2041,7 +1940,7 @@ mod tests {
               dest: vec![17],
               values: vec![Polynomial::Mul(Box::new([
                 Polynomial::Var(16),
-                Polynomial::Var(1),
+                Polynomial::Var(2),
               ]))],
             },
           },
@@ -2060,7 +1959,161 @@ mod tests {
     let digest = Digest::of(
       &Package { program: raw.clone(), trace: Some(trace.clone()) }.encode(),
     );
+    Program::new(raw, trace, digest).expect("leaf program")
+  }
+
+  /// Compact 32-arg `aggr`-ABI Aiur program (`ix_aggr_stub([Field; 32]) -> ()`)
+  /// used to live-prove Shape 1 (`wrap aggr` -> `F9 02` `v7-zk`) within `< 4 GiB`
+  /// peak RSS alongside full self-recursive execution of `MultiStark::ix_aggr_v7`.
+  fn synthetic_aggr_child_program() -> Program {
+    let raw = RawProgram {
+      version: VERSION,
+      modulus: Val::ORDER_U64,
+      functions: vec![Function {
+        name: "ix_aggr_stub".into(),
+        params: vec![Type::Field; 32],
+        result: Type::Tuple { items: vec![] },
+        registers: 34,
+        code: vec![
+          Instruction::Binary {
+            dest: 32,
+            operator: Binary::Add,
+            left: 0,
+            right: 8,
+          },
+          Instruction::Binary {
+            dest: 33,
+            operator: Binary::Mul,
+            left: 32,
+            right: 1,
+          },
+          Instruction::Ret { value: vec![] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "ix_aggr_stub".into(),
+        function: 0,
+        inputs: vec![IoType::Field; 32],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    };
+    let c1 = Polynomial::Sub(Box::new([
+      Polynomial::Var(32),
+      Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(8)])),
+    ]));
+    let c2 = Polynomial::Sub(Box::new([
+      Polynomial::Var(33),
+      Polynomial::Mul(Box::new([Polynomial::Var(32), Polynomial::Var(1)])),
+    ]));
+    let trace = TraceArtifact {
+      version: 3,
+      modulus: Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![Chip {
+        name: "ix_aggr_stub".into(),
+        width: 35,
+        activation: 34,
+        inputs: (0..32).collect(),
+        output: vec![],
+        constraints: vec![c1, c2],
+        sends: vec![],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      }],
+      functions: vec![FunctionPlan {
+        name: "ix_aggr_stub".into(),
+        chip: "ix_aggr_stub".into(),
+        witnesses: 34,
+        inputs: (0..32).collect(),
+        output: vec![],
+        steps: vec![
+          PopulationStep {
+            guard: Polynomial::Const(1),
+            action: Action::Assign {
+              dest: vec![32],
+              values: vec![Polynomial::Add(Box::new([
+                Polynomial::Var(0),
+                Polynomial::Var(8),
+              ]))],
+            },
+          },
+          PopulationStep {
+            guard: Polynomial::Const(1),
+            action: Action::Assign {
+              dest: vec![33],
+              values: vec![Polynomial::Mul(Box::new([
+                Polynomial::Var(32),
+                Polynomial::Var(1),
+              ]))],
+            },
+          },
+        ],
+        writes: (0..34)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      }],
+      groups: vec![],
+      vectorized: vec![],
+    };
+    let digest = Digest::of(
+      &Package { program: raw.clone(), trace: Some(trace.clone()) }.encode(),
+    );
     Program::new(raw, trace, digest).expect("aggr stub program")
+  }
+
+  #[test]
+  fn v7_proof_binds_every_public_digest_limb() {
+    use stark_verifier::v7::b2m16_digest_words;
+    let allowed = b"test allowed programs";
+    let statement = b"test statement";
+    for (prog, entry, words) in [
+      (
+        synthetic_ixvm_leaf_program(),
+        "verify_claim",
+        b2m16_digest_words(statement).to_vec(),
+      ),
+      (
+        synthetic_aggr_child_program(),
+        "ix_aggr_stub",
+        v7_aggr_args(allowed, statement),
+      ),
+    ] {
+      // Small synthetic circuits exercise public input binding even when
+      // IX_AGGR_V7_ARTIFACT is unavailable. Never emit a release envelope.
+      let system = V7System::prepare_below_floor(
+        &prog,
+        V7Parameters {
+          num_queries: 4,
+          query_proof_of_work_bits: 0,
+          ..V7Parameters::INNER_ARITY16_DEFAULT
+        },
+      )
+      .unwrap();
+      let args: Vec<_> = words.iter().copied().map(Val::from_u64).collect();
+      let record = prog.checked().execute(entry, args.clone()).unwrap();
+      let proven = system.prove_record(&record, entry, &args, &[]).unwrap();
+      system.verify_proof(entry, &args, &[], &proven.proof).unwrap();
+      assert!(
+        system
+          .verify_proof(entry, &args[..args.len() / 2], &[], &proven.proof)
+          .is_err()
+      );
+      for (i, &word) in words.iter().enumerate() {
+        let mut bad = args.clone();
+        bad[i] = Val::from_u64(word ^ 1);
+        assert!(
+          system.verify_proof(entry, &bad, &[], &proven.proof).is_err(),
+          "{entry} ignored public argument {i}"
+        );
+      }
+    }
   }
 
   #[test]
@@ -2125,8 +2178,8 @@ mod tests {
     let leaf_vk = leaf_v7.vk_bytes().expect("leaf v7 vk");
     let aggr_vk = aggr_v7.vk_bytes().expect("aggr v7 vk");
     let aggr_zk_vk = aggr_v7zk.vk_bytes().expect("aggr v7zk vk");
-    let leaf_entry = leaf_v7.entry_index("verify_claim", 8).expect("leaf idx");
-    let aggr_entry = aggr_v7.entry_index(V7_AGGR_ENTRY, 16).expect("aggr idx");
+    let leaf_entry = leaf_v7.entry_index("verify_claim", 16).expect("leaf idx");
+    let aggr_entry = aggr_v7.entry_index(V7_AGGR_ENTRY, 32).expect("aggr idx");
     let allowed = v7_allowed_blob(&leaf_vk, leaf_entry, &aggr_vk, aggr_entry);
     assert_eq!(allowed.len(), 144);
 
@@ -2407,7 +2460,7 @@ mod tests {
     );
 
     // 5. Hop 2a (Shape 1: wrap aggr — TRUE SELF-RECURSIVE verification & live
-    //    streamed proving of Hop 1a's real 37-circuit ~15.9 MB F9 00 proof on
+    //    streamed proving of Hop 1a's real F9 00 proof on
     //    Blackwell GPU with ShardFeed + V7Retention::Drop!!).
     let hop1_claim =
       v7_outer_claim_aggr(aggr_entry, &allowed, &out_stmt.claim_bytes);
@@ -2480,7 +2533,7 @@ mod tests {
         .collect::<Vec<_>>()
         .join(", ");
       eprintln!(
-        "[v7-e2e] Hop 2a exec (Shape 1 TRUE self-recursive on real 37-circuit {}B F9 00 proof): ACCEPT in {:.1}ms (instructions={}, max_circuit_rows={}) + 1-bit tamper REJECT, top_circuits=[{}], rss_hwm={:.1}MiB {}",
+        "[v7-e2e] Hop 2a exec (Shape 1 TRUE self-recursive on real {}B F9 00 proof): ACCEPT in {:.1}ms (instructions={}, max_circuit_rows={}) + 1-bit tamper REJECT, top_circuits=[{}], rss_hwm={:.1}MiB {}",
         hop1.proof_bytes.len(),
         self_exec_ms,
         self_instrs,
@@ -2588,7 +2641,7 @@ mod tests {
         .expect("stub aggr v7");
     let stub_aggr_vk = stub_aggr_v7.vk_bytes().expect("stub aggr vk");
     let stub_aggr_entry =
-      stub_aggr_v7.entry_index("ix_aggr_stub", 16).expect("stub aggr entry");
+      stub_aggr_v7.entry_index("ix_aggr_stub", 32).expect("stub aggr entry");
     let allowed_s1 =
       v7_allowed_blob(&leaf_vk, leaf_entry, &stub_aggr_vk, stub_aggr_entry);
     let stub_args: Vec<Val> = v7_aggr_args(&allowed_s1, &out_stmt.claim_bytes)

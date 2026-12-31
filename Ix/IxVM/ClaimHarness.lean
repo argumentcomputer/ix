@@ -425,13 +425,9 @@ structure ClaimWitness where
 @[inline] private def addrKey (a : Address) : Array Aiur.G :=
   a.hash.data.map .ofUInt8
 
-/-- An `Address` as 8 packed-4-LE-byte field elements: the `verify_claim`
-    public-input (and ch-0 key) form. Must match the in-circuit `b3_pack`. -/
+/-- Full `verify_claim` public input and channel 0 key, in circuit word order. -/
 @[inline] def packedDigestKey (a : Address) : Array Aiur.G :=
-  let h := a.hash.data
-  (Array.range 8).map fun i =>
-    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
-      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+  Aiur.packDigestWords a
 
 /-- Look up the `AssumptionTree` at `root` in the caller-supplied
     `trees` map and seed its serialized bytes at key=`root` in

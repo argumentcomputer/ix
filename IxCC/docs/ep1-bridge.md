@@ -15,13 +15,13 @@ with an ELF carrying an embedded certificate and equations.
 ```sh
 lake build IxCCCorrect
 lake env lean --run tools/VerifyRouteD.lean \
-  ELF BIN.ixe THM.ixe TARGET ENV THM_BLAKE3 THEOREM
+  ELF BIN.ixe THM.ixe TARGET ENV THM_B2M16 THEOREM
 ```
 
-The last four arguments are 32-byte hexadecimal pins supplied by the consumer.
+Each of the last four arguments is a 64-byte B2M16 address supplied as 128 hexadecimal digits.
 `TARGET` and `ENV` are the target address and binary environment root as in
 `ixcc verify-exe ELF --closure BIN.ixe --expect-target TARGET --expect-env ENV`.
-`THM_BLAKE3` is the BLAKE3 digest of the complete anonymous theorem envelope
+`THM_B2M16` is the B2M16 digest of the complete anonymous theorem envelope
 and `THEOREM` is the address of its reviewed theorem. Use independent pins.
 Hash binding relies on collision resistance. The ordinary `verify-exe` command
 alone establishes the grounded binary result and does not check the theorem.
@@ -33,10 +33,26 @@ The theorem body is selected by address. Reviewing its content remains the
 consumer's responsibility. A success prints the file digests and addresses.
 The tool stays outside the production compiler's imports.
 
-## EP1 release check
+The binary closure defaults to the 256 MiB ceiling in
+`IxCC.Recheck.maxDecodeTotalBytes`. Set a smaller positive budget with
+`--max-total-bytes N` before the ELF path or `--closures-only`. Use the
+same budget for `ixcc compile`, `check-cert` and `verify-exe`. The theorem
+closure has its own 256 MiB budget, lowered with `--max-theorem-bytes N`.
+The compact export with the Nat library measured 143,134,746 bytes for the
+binary and 206,168,520 bytes for the anonymous theorem. The latter needs
+68,351 records. Route D allows 131,072 theorem records and 65,536 binary
+records. Both files are checked before allocation and again on the actual
+bytes. Blob limits, per-object bounds and the kernel checks are unchanged.
+
+## Historical EP1 release check
+
+The earlier 32-byte pins in the driver do not identify current 64-byte
+addresses. Re-derive and review the four pins for each profile before
+using this recipe. A mismatch stops the run before compilation. The
+ELF byte manifest still records a separate BLAKE3 checksum.
 
 [VerifyEp1Elf.lean](../../Scripts/VerifyEp1Elf.lean) fixes the target and binary
-environment addresses, the complete theorem-envelope BLAKE3 digest and the
+environment addresses, the complete theorem-envelope B2M16 digest and the
 address of the pinned theorem across all eight Mode `0x03` (`--nat-cells`)
 profiles: key-pinning `compact` / `balanced` (`OuterCompiledPinnedSound`),
 4-hop `tiling2-compact` / `tiling2-balanced` (`OuterTiling2CompiledPinnedSound`),
@@ -48,13 +64,13 @@ ELF with `--nat-cells --stdin --rc on --opt --embed-cert`.
 
 ```sh
 lake build ix Ix.Cert.MultiStark.OuterClaimPinnedSound
-lean --run Scripts/VerifyEp1Elf.lean --profile claim-compact --nat-cells --check-digest
+lake env lean --run Scripts/VerifyEp1Elf.lean --profile claim-compact --nat-cells --check-digest
 ```
 
 The script rebuilds the named binary closure and the anonymous theorem
 closure and links `IxCC/tools/VerifyRouteD.lean` natively (`ixcc compile` is
 invoked with no explicit `--equations` flag). Run
-`lean --run Scripts/VerifyEp1Elf.lean --profile claim-compact --nat-cells --closures-only`
+`lake env lean --run Scripts/VerifyEp1Elf.lean --profile claim-compact --nat-cells --closures-only`
 to reproduce the pins, IxCK admission and sub-reading check without compiling
 an ELF; `--closures-only` exits `5` (partial check, not `0`) and does not
 establish a claim about an executable or its ABI. With `--nat-cells`, the
@@ -62,7 +78,7 @@ script compiles and self-verifies the Mode `0x03` ELF through
 `ixcc check-cert --nat-cells --stdin` and `ixcc verify-exe`, then applies Route D
 against the committed Mode `0x03` pins (exiting `0` on full success).
 The 59,304-constant theorem closure exceeds IxCC's binary ingress limits.
-Only its independently pinned envelope uses the larger limits in
+The independently pinned theorem envelope has separate limits in
 `tools/VerifyRouteD.lean`. IxCK accepted that closure and the binary
 sub-reading check passed. The two [array helpers](../../Scripts/Ep1/Ep1Helpers.lean)
 retain the original `List.getD` equation proofs under the smaller verifier

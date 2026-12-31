@@ -1,3 +1,15 @@
+import IxCCAiur.IxVM.V7VerifiedChain
+import Ix.Cert.Aggr.V7QuadEntry
+import Ix.Cert.Aggr.V7PairEntry
+import IxCCAiur.Compression.Refine.Aggr.KeyIdentity
+import IxCCAiur.Compression.Refine.Aggr.ShapesStructural64
+import IxCCAiur.Compression.Refine.Aggr.ShapesClaims
+import IxCCAiur.Compression.Refine.Aggr.ShapesWrap
+import IxCCAiur.Compression.Oracle.RefG.CombineG
+import IxCCAiur.Compression.Oracle.RefG.FixedObservedG
+import Ix.Cert.IxVMBridge.WhirDispatch
+import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
+import Ix.Cert.IxVMBridge.V7Envelope
 import Ix.Ledger.AcceptPaths
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
@@ -34,7 +46,6 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.CellsGroundedBytesSound
 import IxCCCorrect.Ep1Bridge.CellsShipped
-import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
 /-! Check the CLI's theorem references against the built declarations.
 This complements CheckDocs, which also accepts module names and source files.
@@ -217,7 +228,7 @@ run_cmd do
         checked := checked.insert n
   for required in [`IxVM.Refinement.Endpoint.circuitComposed,
       `Ix.Cert.Aggr.aggregated_root_catalog_sound,
-      `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+      `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked,
       `Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond,
       `Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone,
       `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone,
@@ -300,8 +311,8 @@ run_cmd do
     for (item, pos) in (line.splitOn "`").zipIdx do
       unless pos % 2 == 1 && item.contains '.' && item.toList.all
           (fun c => c.isAlphanum || c == '_' || c == '.') do continue
-      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "Cryptix.CertiFRI.",
-          "Cryptix.CertiWHIR.", "CryptixProofs.", "Refine."].any
+      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "Cryptix.CertiFRI.", "Cryptix.CertiWHIR.", "CryptixProofs.", "Refine.", "RefineG.",
+          "Oracle.FixedExecDischarge.", "Oracle.RelativizedAggr."].any
           (item.startsWith ·) do continue
       let short := (item.splitOn ".").getLast!
       if short.toList.head?.any Char.isLower then
@@ -316,6 +327,76 @@ run_cmd do
           throwError "docs/claims.md cites non-theorem/non-def declaration {item}"
         | none =>
           throwError "docs/claims.md cites missing declaration {item}"
+  -- Match each release citation by name. A count would miss a deleted or
+  -- substituted route, and a missing parser prefix would silently drop all rows.
+  for required in [
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_1sh_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_1sh_b8_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_5sh_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_5sh_b4_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_8sh_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_8sh_b4_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_cdhz25_m24_transparent_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_cdhz25_transparent_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_cdhz25_zk_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m24_transparent_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_transparent_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_zk_128,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_hvzk_hop4_cdhz25,
+    `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_hvzk_hop4_v7J,
+    `Ix.Cert.Aggr.V7Child.leafWrap,
+    `Ix.Cert.Aggr.V7Child.recursiveWrap,
+    `IxCCAiur.IxVM.V7VerifiedWrap.unpack,
+    `IxCCAiur.IxVM.V7VerifiedWrap.compiled_leaf_wrap,
+    `Ix.Cert.Aggr.V7Child.ObservedEntry.wrap,
+    `Ix.Cert.Aggr.V7Child.WrapTrace.leafObservation,
+    `Ix.Cert.Aggr.V7Child.WrapTrace.binding,
+    `Ix.Cert.Aggr.V7Child.terminalBinding,
+    `IxCCAiur.IxVM.V7VerifiedChain.compiled_wrap_chain,
+    `Ix.Cert.Aggr.V7Child.decoderWords_sound,
+    `Ix.Cert.Aggr.V7Child.boundSlot,
+    `Ix.Cert.Aggr.V7Child.quadSlots,
+    `Ix.Cert.Aggr.V7Child.verifiedQuad,
+    `Ix.Cert.Aggr.V7Child.pairDispatch,
+    `Ix.Cert.Aggr.V7Child.pairSlotRows,
+    `Ix.Cert.Aggr.V7Child.pairSlots,
+    `Ix.Cert.Aggr.V7Child.pairInputs,
+    `Ix.Cert.Aggr.V7Child.pairChildrenBinding,
+    `Ix.Cert.Aggr.V7Child.verifiedPair,
+    `Refine.Aggr.FixedLoader.authenticated_read,
+    `Refine.Aggr.children_accepted,
+    `Refine.Aggr.children_weakAccepted,
+    `Refine.Aggr.allowedBlob_keys,
+    `Refine.Aggr.PinnedChild64.hostKeys,
+    `RefineG.Combine.ix_aggr_children_acceptedG_closed,
+    `RefineG.Combine.ix_aggr_children_weakAcceptedG_closed,
+    `RefineG.FixedDispatch.fixed_entry_observedGF,
+    `RefineG.FixedShard.fixed_parent_observedGF_closed,
+    `Oracle.FixedExecDischarge.fixedChildSlots_of_parent_observedG,
+    `Oracle.FixedExecDischarge.fixedChildExec_of_parent_observedG,
+    `Oracle.RelativizedAggr.ordered_slot_count,
+    `Oracle.RelativizedAggr.FixedParentObservedG.covered,
+    `Oracle.RelativizedAggr.oracleGatedFixedGood_of_fixedParentObservedG,
+    `Refine.Aggregation.read_address64_calls,
+    `Refine.Aggregation.parse_check_env64_refines,
+    `Refine.Aggregation.load_preimage_addr64_refines,
+    `Refine.Aggregation.aggrAddressOrder64_eq_one,
+    `Refine.Aggregation.address_order64_refines,
+    `Refine.Aggregation.canonical_root64_refines,
+    `Refine.Aggregation.load_canonical_tree64_refines,
+    `Refine.Aggregation.assert_axioms_merge64_refines,
+    `Refine.Aggregation.StructuralMerge64.membership,
+    `Ix.Cert.Whir.BoundVerifier.accepted_v2_dispatch,
+    `Ix.Cert.IxVMBridge.WhirDispatch.accepted_root,
+    `Ix.Cert.IxVMBridge.WhirDispatch.accepted_narrow_root,
+    `Ix.Cert.IxVMBridge.WhirDispatch.narrow_digest_eq,
+    `Ix.Cert.IxVMBridge.V7Envelope.accepted_parts,
+    `Ix.Cert.IxVMBridge.V7Envelope.leaf_binding,
+    `Ix.Cert.IxVMBridge.V7Envelope.root_binding,
+    `Ix.Cert.IxVMBridge.V7Envelope.leaf_not_root,
+    `Ix.Cert.IxVMBridge.V7Envelope.leaf_root_agree] do
+    unless documented.contains required do
+      throwError "Missing required claim-table theorem {required}"
   for requiredDoc in [`Ix.Cert.ReaderStreamsTrace.compileCorrect,
       `Ix.Cert.compileWritten_sound_live,
       `Ix.HostAdmission.VerifyHostSound.replayPure_zero_sound,

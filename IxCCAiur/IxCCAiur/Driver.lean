@@ -5043,8 +5043,8 @@ private def inferListLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
     }, shHd)
   | _ => none
 
-/-- Infer and self-verify a `ParamsEntry.ParamsDesc` for a 9-argument pure verifier root
-`root(p : VerifyParams, d0..d7 : Nat) -> Nat` from `(P, cert)`. Guaranteed by construction
+/-- Infer and self-verify a `ParamsEntry.ParamsDesc` for a 17-argument pure verifier root
+`root(p : VerifyParams, d0..d15 : Nat) -> Nat` from `(P, cert)`. Guaranteed by construction
 to return `some desc` only when `desc.matches P cert root = true`. -/
 def inferParamsDesc? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
     (root : Fir.FunId) : Option ParamsEntry.ParamsDesc := do
@@ -5052,7 +5052,7 @@ def inferParamsDesc? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
   let _ ← P.fun? root
   let fsh := cert.fn root
   match fsh.params with
-  | [.data dParams, _, _, _, _, _, _, _, _] =>
+  | [.data dParams, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _] =>
     let DParams ← cert.data? dParams
     let (kParams, flParams) ← DParams.ctors.find? fun (_, fl) => fl.length == 7
     match flParams with
@@ -6194,7 +6194,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       let some root := PWork.exports[i]?
         | throw s!"params-entry: missing export index {i}"
       let some desc := inferParamsDesc? PWork cert root
-        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape"
+        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d15) -> Nat shape"
       pure (some (desc, paramsEntryName i, root))
     else
       pure none
@@ -8723,7 +8723,7 @@ private def appendUnbuiltMonoCtorSeeds (src : Src.Program) (P : Fir.Program)
 
 /-- Build a temporary shape-inference-only augmented program `PAug` with a synthetic export
 wrapper constructing `VerifyParams` (`ByteList`, `DigestWords`, `List (DigestWords × ByteList)`,
-`List (DigestWords × Nat)`) and tail-calling `root(p, d0..d7)` so `PolyShapeInfer` infers
+`List (DigestWords × Nat)`) and tail-calling `root(p, d0..d15)` so `PolyShapeInfer` infers
 exact unboxed `.data` shapes for `VerifyParams` and its fields instead of seeding `root`'s
 first parameter with `rootParam = .natLt natLimit`. Zero TCB impact: the resulting `ShapeCert`
 is independently checked against the unmodified `P` by `Fir.Shape.check P cert`. -/
@@ -8743,7 +8743,7 @@ private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
   let ciProdMk   ← lookupCi "Prod.mk" 2
   let ciParamsMk ← lookupCi "IxCCAiur.IxVM.VerifyParams.mk" 7
   let fdRoot ← P.fun? root
-  if fdRoot.params.length != 9 then none
+  if fdRoot.params.length != 17 then none
   let seedFid : Fir.FunId := P.funList.foldl (fun m (fid, _) => max m (fid + 1)) P.size
   let u32Lit : Fir.Arg := .lit (.nat 4294967295)
   let seedBody : Fir.Code :=
@@ -8757,7 +8757,7 @@ private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
     .bind 8 (.ctor ciListNil []) <|
     .bind 9 (.ctor ciListCons [.var 7, .var 8]) <|
     .bind 10 (.ctor ciParamsMk [.var 2, .var 6, .var 6, .var 6, .var 6, .var 9, .var 6]) <|
-    .tcall root (.var 10 :: List.replicate 8 u32Lit)
+    .tcall root (.var 10 :: List.replicate 16 u32Lit)
   let seedFun0 : Fir.Fun :=
     { key := .const 0 []
       params := [(0, .tobj)]
@@ -8840,7 +8840,7 @@ private def resolveParamsAppend (paramsEntry : Bool) (PWork PWorkLower : Fir.Pro
     | some root =>
       match inferParamsDesc? PWorkLower cert root with
       | none =>
-        .error s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape [shapeAccepted={shapeAccepted}, shapeDiag={shapeDiag}; {diagnoseParamsDesc PWorkLower cert root}]"
+        .error s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d15) -> Nat shape [shapeAccepted={shapeAccepted}, shapeDiag={shapeDiag}; {diagnoseParamsDesc PWorkLower cert root}]"
       | some desc => .ok (some (desc, paramsEntryName i, root))
   else
     .ok none

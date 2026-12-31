@@ -36,7 +36,7 @@ The construction covers the unfused link with no `DeadJpErase` change and no con
 what `CertifiedFrontendLinkedBelow` (a plain `FirChain`) can describe.
 
 Section 4 restates the bounded single-run package theorems
-(`CompiledEndToEnd.compiled_frontend_package_fields8_single_run_soundness_bounded_withCap` and its
+(`CompiledEndToEnd.compiled_frontend_package_fields16_single_run_soundness_bounded_withCap` and its
 per-chip counterpart `…_perChip`) with the certificate hypothesis replaced by these inputs, for any
 verifier and for each of the four circuits, covering both the uniform-budget build
 (`buildExportedOf` / `formalKeyOfCertOf`) and the per-chip degree-budget build
@@ -408,22 +408,24 @@ theorem frontFrontendAgreement_of_pureVerifyRun
     {desc : ParamsDesc} {P4 : Program} {cids : PureVerifyCIds}
     (hArity : IxCC.AiurBackend.Translate.pureVerifyRootArityOk front.src idx srcRoot = true)
     (hCtors : IxCC.AiurBackend.Translate.pureVerifyCtorsMatch front P4 desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
         [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontFrontendAgreement verFn cfg Psrc c front idx srcRoot desc (functionsOnly P4) where
   covered := Or.inl (IxCC.AiurBackend.Translate.exactDeclaredFO_of_rootArityOk hArity)
   agrees := fun p d _ _ _ => by
     obtain ⟨kSrc, hSrcRun⟩ := hRun (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
     have hArgs := IxCC.AiurBackend.Translate.structuredArgs_encVerifyArgs hCtors p d
     rw [← IxCC.AiurBackend.Translate.firEncParams_withExports P4 [] desc p] at hArgs
     exact ⟨IxCC.AiurBackend.Translate.encVerifyArgs cids
         (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) d, kSrc,
       .lit (verFn (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
-        d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7),
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7),
       hArgs, hSrcRun, IxCC.Recheck.srcReadbackAll_eq_nat_iff.2 rfl⟩
 
 /-- `FrontFrontendAgreement verFn` on the linked package from the gate's front-half checks
@@ -439,11 +441,11 @@ theorem frontFrontendAgreement_of_cutoverAddrHyps
       expectedRootName expectedRootAddr?)
     (hDesc : l.paramsDesc? = some desc)
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontFrontendAgreement verFn fr.cfg fr.input.program fr.cert fr.levels rootIdx manifestRoot
       desc (functionsOnly l.firWork) := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
@@ -511,8 +513,8 @@ private theorem loweredRaw_isSome_of_cutAddr {l : TypedLinked} {fuelEraseMin roo
   obtain ⟨lpRaw, hRaw, _⟩ := hCut.unfusedHyps
   rw [hRaw]; rfl
 
-/-- **Cutover-to-`CertifiedFrontendLinkedBelow` constructor** (8-scalar-field `--params-entry`
-ABI, any 9-argument frontend verifier `verFn`). Frontend counterpart of
+/-- **Cutover-to-`CertifiedFrontendLinkedBelow` constructor** (16-scalar-field `--params-entry`
+ABI, any 17-argument frontend verifier `verFn`). Frontend counterpart of
 `IxVM.CompiledDriverBridge.certifiedIxVMLinkedBelow_of_certifiedCutover`: every compiler, world,
 alias and front-agreement field is discharged from `CertifiedCutoverAddrHyps`, `hRaw`/`hlow`,
 `hFront`, the translator binding check, the translator run `hRunTrans`, and the bound hook
@@ -530,11 +532,11 @@ def certifiedFrontendLinkedBelow_of_cutover
     (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hBound : l.bigNatPlan.isEmpty = false →
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
@@ -661,11 +663,11 @@ def certifiedFrontendLinkedBelow_of_driverCertified
       expectedRootName false false false false expectedRootAddr?).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hBound : l.bigNatPlan.isEmpty = false →
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
@@ -705,11 +707,11 @@ def certifiedFrontendLinkedBelow_of_driverAutoCertified
       expectedRootName false false false false expectedRootAddr?).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hBound : l.bigNatPlan.isEmpty = false →
       IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
@@ -750,11 +752,11 @@ def certifiedFrontendLinkedBelow_of_driverCertified_emptyPlan
       expectedRootName false false false false expectedRootAddr?).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hPlan : l.bigNatPlan.isEmpty = true) (maxDepth : Nat) :
     CertifiedFrontendLinkedBelow verFn fr rootIdx (fun d => (List.ofFn d).map .field) :=
   certifiedFrontendLinkedBelow_of_driverCertified verFn hFrontDrv hLinkDrv hGate hBind hRunTrans
@@ -780,7 +782,7 @@ open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge
 open IxCCAiur.IxVM
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
 open IxCCAiur.IxVM.CompiledVerifyBridge hiding Fp
 open IxCCAiur.IxVM.CompiledChain
@@ -789,18 +791,18 @@ open IxCCAiur.Frontend.Semantics
 open IxCCAiur.Frontend.CompiledEndToEnd
 
 /-- The single-run bound concluded by
-`CompiledEndToEnd.compiled_frontend_package_fields8_single_run_soundness_bounded_withCap`, named so
+`CompiledEndToEnd.compiled_frontend_package_fields16_single_run_soundness_bounded_withCap`, named so
 that the theorems below can state it once: the key/pin facts, and for every bounded-query byte-ROM
 adversary the probability of an accepted batch (at row cap `rowCap`) carrying a claim `d` with
 `¬ Concl d` is at most `min 1 (tightBound …)`. -/
-def FrontendSingleRunBound (rowCap : Nat) (Concl : Digest8 → Prop)
+def FrontendSingleRunBound (rowCap : Nat) (Concl : Digest16 → Prop)
     {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
     (cert : CompiledCertOf source entry id) (ex : Aiur.Execution.Export Fp) (entryIdx : Nat)
     (key : Key) (sys : System Goldilocks Digest)
     (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Prop :=
   let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
   IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
   (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
   let prof := Pinned.aiurProfile key
   let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -814,23 +816,23 @@ def FrontendSingleRunBound (rowCap : Nat) (Concl : Digest8 → Prop)
       ∀ out : A → ByteArray × ByteArray × ByteArray,
         prob (fun r l =>
             AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-            ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+            ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
               ¬ Concl d)
           (byteExperiment verifyM (keyedAdversary key sys T adv)
             fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
           min 1 (tightBound prof.bounds.shards NT N SQ Q W)
 
 /-- Per-chip degree-budget counterpart of `FrontendSingleRunBound`: the single-run bound concluded
-by `CompiledEndToEnd.compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip`
+by `CompiledEndToEnd.compiled_frontend_package_fields16_single_run_soundness_bounded_withCap_perChip`
 for a per-chip certificate `pc : CompiledCertOfPerChip source entry id`. -/
-def FrontendSingleRunBoundPerChip (rowCap : Nat) (Concl : Digest8 → Prop)
+def FrontendSingleRunBoundPerChip (rowCap : Nat) (Concl : Digest16 → Prop)
     {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
     (pc : CompiledCertOfPerChip source entry id) (ex : Aiur.Execution.Export Fp) (entryIdx : Nat)
     (key : Key) (sys : System Goldilocks Digest)
     (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Prop :=
   let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
   IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
   (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
   let prof := Pinned.aiurProfile key
   let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -844,7 +846,7 @@ def FrontendSingleRunBoundPerChip (rowCap : Nat) (Concl : Digest8 → Prop)
       ∀ out : A → ByteArray × ByteArray × ByteArray,
         prob (fun r l =>
             AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-            ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+            ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
               ¬ Concl d)
           (byteExperiment verifyM (keyedAdversary key sys T adv)
             fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -893,7 +895,7 @@ variable
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -922,18 +924,18 @@ variable
 
 include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hDepthCap hHfuel in
 /-- **Compiler-side contract from the driver checks.** The hypothesis `hProg` of
-`compiled_frontend_package_fields8_single_run_soundness_bounded_withCap`, for any 9-argument
+`compiled_frontend_package_fields16_single_run_soundness_bounded_withCap`, for any 17-argument
 frontend verifier `verFn`, from the driver equations, the cutover gate, the translator binding
 check, `checkActivePtrEqCtorBounded`, the static depth and fuel checks, the translator run
 `hRunTrans` and the bound hook `hBound`. -/
-theorem verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified
+theorem verifiedFrontendProgramFields16BoundedWithCap_of_driverCertified
     (verFn : PureFrontendFn)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7))) :
-    VerifiedFrontendProgramFields8BoundedWithCap rowCap verFn
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
+    VerifiedFrontendProgramFields16BoundedWithCap rowCap verFn
       l.prepared.environment.source l.entry cert :=
   verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
     (certifiedFrontendLinkedBelow_of_driverCertified verFn hFrontDrv hLinkDrv hGate hBind
@@ -942,26 +944,27 @@ theorem verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified
 
 include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
-/-- **Bounded single-run frontend soundness from the driver checks** (8-scalar-field
+/-- **Bounded single-run frontend soundness from the driver checks** (16-scalar-field
 `--params-entry` ABI, row cap `rowCap`, any verifier `verFn` with semantic conclusion `Concl`):
-`compiled_frontend_package_fields8_single_run_soundness_bounded_withCap` with no certificate
+`compiled_frontend_package_fields16_single_run_soundness_bounded_withCap` with no certificate
 hypothesis. -/
-theorem compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap
-    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
-    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
-      let d := digestWordsOfDigest8 d8
+theorem compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap
+    {verFn : PureFrontendFn} {Concl : Digest16 → Prop}
+    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest16),
+      let d := addr64OfDigest16 d8
       ParamsByteListOk p →
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
+      verFn p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 →
       Concl d8)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBound rowCap Concl cert ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_package_fields8_single_run_soundness_bounded_withCap hSem
-    (verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified hFrontDrv hLinkDrv hGate hBind
+  compiled_frontend_package_fields16_single_run_soundness_bounded_withCap hSem
+    (verifiedFrontendProgramFields16BoundedWithCap_of_driverCertified hFrontDrv hLinkDrv hGate hBind
       hBound hPtrEq hDepthCap hHfuel verFn hRunTrans)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
@@ -969,14 +972,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- `verifyParsePure`: bounded single-run soundness against `CompiledParseConclusion`. -/
 theorem compiled_frontend_parse_driver_single_run_soundness
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBound rowCap CompiledParseConclusion cert ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
     hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel
     hbl hqn hqpow s₀ (Concl := CompiledParseConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyParsePure_sound hv⟩) hRunTrans
@@ -985,14 +988,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- `verifyElabPure`: bounded single-run soundness against `CompiledElabConclusion`. -/
 theorem compiled_frontend_elab_driver_single_run_soundness
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBound rowCap CompiledElabConclusion cert ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
     hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel
     hbl hqn hqpow s₀ (Concl := CompiledElabConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabPure_sound hv⟩) hRunTrans
@@ -1001,14 +1004,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- `verifyElabStxPure`: bounded single-run soundness against `CompiledElabStxConclusion`. -/
 theorem compiled_frontend_elab_stx_driver_single_run_soundness
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBound rowCap CompiledElabStxConclusion cert ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
     hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel
     hbl hqn hqpow s₀ (Concl := CompiledElabStxConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabStxPure_sound hv⟩) hRunTrans
@@ -1018,14 +1021,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
 /-- `verifyElabIxonLitePure`: bounded single-run soundness against
 `CompiledElabIxonLiteConclusion`. -/
 theorem compiled_frontend_elab_ixon_lite_driver_single_run_soundness
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBound rowCap CompiledElabIxonLiteConclusion cert ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap hFrontDrv hLinkDrv hGate
     hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap hHfuel
     hbl hqn hqpow s₀ (Concl := CompiledElabIxonLiteConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabIxonLitePure_sound hv⟩) hRunTrans
@@ -1075,7 +1078,7 @@ variable
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1104,25 +1107,26 @@ variable
 
 include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
-/-- **Per-chip bounded single-run frontend soundness from the driver checks** (8-scalar-field
+/-- **Per-chip bounded single-run frontend soundness from the driver checks** (16-scalar-field
 `--params-entry` ABI, row cap `rowCap`, `buildExportedOfPerChip`, any verifier `verFn` with
 semantic conclusion `Concl`). -/
-theorem compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip
-    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
-    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
-      let d := digestWordsOfDigest8 d8
+theorem compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip
+    {verFn : PureFrontendFn} {Concl : Digest16 → Prop}
+    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest16),
+      let d := addr64OfDigest16 d8
       ParamsByteListOk p →
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
+      verFn p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 →
       Concl d8)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBoundPerChip rowCap Concl pc ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip hSem
-    (verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified hFrontDrv hLinkDrv hGate hBind
+  compiled_frontend_package_fields16_single_run_soundness_bounded_withCap_perChip hSem
+    (verifiedFrontendProgramFields16BoundedWithCap_of_driverCertified hFrontDrv hLinkDrv hGate hBind
       hBound hPtrEq hDepthCap hHfuel verFn hRunTrans)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
@@ -1130,14 +1134,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- `verifyParsePure` (per-chip): bounded single-run soundness against `CompiledParseConclusion`. -/
 theorem compiled_frontend_parse_driver_single_run_soundness_perChip
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBoundPerChip rowCap CompiledParseConclusion pc ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
     hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap
     hHfuel hbl hqn hqpow s₀ (Concl := CompiledParseConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyParsePure_sound hv⟩) hRunTrans
@@ -1146,14 +1150,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
   hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ in
 /-- `verifyElabPure` (per-chip): bounded single-run soundness against `CompiledElabConclusion`. -/
 theorem compiled_frontend_elab_driver_single_run_soundness_perChip
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBoundPerChip rowCap CompiledElabConclusion pc ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
     hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap
     hHfuel hbl hqn hqpow s₀ (Concl := CompiledElabConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabPure_sound hv⟩) hRunTrans
@@ -1163,14 +1167,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
 /-- `verifyElabStxPure` (per-chip): bounded single-run soundness against
 `CompiledElabStxConclusion`. -/
 theorem compiled_frontend_elab_stx_driver_single_run_soundness_perChip
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBoundPerChip rowCap CompiledElabStxConclusion pc ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
     hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap
     hHfuel hbl hqn hqpow s₀ (Concl := CompiledElabStxConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabStxPure_sound hv⟩) hRunTrans
@@ -1180,14 +1184,14 @@ include hFrontDrv hLinkDrv hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hb
 /-- `verifyElabIxonLitePure` (per-chip): bounded single-run soundness against
 `CompiledElabIxonLiteConclusion`. -/
 theorem compiled_frontend_elab_ixon_lite_driver_single_run_soundness_perChip
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7))) :
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     FrontendSingleRunBoundPerChip rowCap CompiledElabIxonLiteConclusion pc ex entryIdx key sys
       packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest :=
-  compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
+  compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip hFrontDrv hLinkDrv
     hGate hBind hBound hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hDepthCap
     hHfuel hbl hqn hqpow s₀ (Concl := CompiledElabIxonLiteConclusion)
     (fun p _ hOk hv => ⟨p, hOk, hv, verifyElabIxonLitePure_sound hv⟩) hRunTrans
@@ -1234,13 +1238,13 @@ end DriverHeadline
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedFrontendLinkedBelow_of_driverCertified_emptyPlan
 
-/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.verifiedFrontendProgramFields16BoundedWithCap_of_driverCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms verifiedFrontendProgramFields8BoundedWithCap_of_driverCertified
+#print axioms verifiedFrontendProgramFields16BoundedWithCap_of_driverCertified
 
-/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap
+#print axioms compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap
 
 /-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_parse_driver_single_run_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1258,9 +1262,9 @@ end DriverHeadline
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_frontend_elab_ixon_lite_driver_single_run_soundness
 
-/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip
+#print axioms compiled_frontend_driver_fields16_single_run_soundness_bounded_withCap_perChip
 
 /-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.compiled_frontend_parse_driver_single_run_soundness_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

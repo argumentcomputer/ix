@@ -17,37 +17,37 @@ open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.ProgramBridge (CompiledCertOf)
 open Ix.Cert.IxVMBridge (unitWireFp zeroDigest shapedCheckFast)
 
-/-- The eight scalar `.field` wire arguments for an 8-word `--params-entry` entry
-`IxVM::verify_claim(d0..d7 : G) -> ()`. -/
-def digestFieldWires (d : Fin 8 → Fp) : List (Aiur.WireValue Fp) :=
+/-- The sixteen scalar `.field` wire arguments for a 16-word `--params-entry` entry
+`IxVM::verify_claim(d0..d15 : G) -> ()`. -/
+def digestFieldWires (d : Fin 16 → Fp) : List (Aiur.WireValue Fp) :=
   (List.ofFn d).map fun x => ⟨.field, [x]⟩
 
-/-- Source message of an 8-scalar-field entry `entry(d0..d7 : G) -> ()`. -/
-def fields8EntryMessage (entry : String) (d : Fin 8 → Fp) : Aiur.Circuit.Message Fp :=
+/-- Source message of a 16-scalar-field entry `entry(d0..d15 : G) -> ()`. -/
+def fields16EntryMessage (entry : String) (d : Fin 16 → Fp) : Aiur.Circuit.Message Fp :=
   ⟨entry, digestFieldWires d, unitWireFp⟩
 
-/-- Root message of an 8-scalar-field entry in `cert.compiled.system`. -/
-def fields8RootMessage {source : Generic.Source Fp} {entry : String}
-    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) (d : Fin 8 → Fp) :
+/-- Root message of a 16-scalar-field entry in `cert.compiled.system`. -/
+def fields16RootMessage {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id) (d : Fin 16 → Fp) :
     Aiur.Circuit.Message Fp :=
-  Erasure.message cert.compiled.system (fields8EntryMessage entry d)
+  Erasure.message cert.compiled.system (fields16EntryMessage entry d)
 
-/-- Runnable root-message check for an 8-scalar-field `--params-entry` entry
-`entry(d0..d7 : G) -> ()` evaluated at the zero digest. -/
-def rootChecksFields8B {source : Generic.Source Fp} {entry : String}
+/-- Runnable root-message check for a 16-scalar-field `--params-entry` entry
+`entry(d0..d15 : G) -> ()` evaluated at the zero digest. -/
+def rootChecksFields16B {source : Generic.Source Fp} {entry : String}
     {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
     (callableId : String → Nat) (idx : ℕ) : Bool :=
   !cert.cfg.recursive entry &&
     !cert.cfg.names.contains entry &&
     (match cert.compiled.system.findChip? entry with
       | some target =>
-        decide (Erasure.messageShape (fields8EntryMessage entry zeroDigest) =
+        decide (Erasure.messageShape (fields16EntryMessage entry zeroDigest) =
           Erasure.signature target)
       | none => true) &&
     shapedCheckFast (Depth.system cert.cfg cert.prepared.system) (allChips cert.plan) callableId
-      (fields8RootMessage cert zeroDigest) (2 ^ 63) &&
+      (fields16RootMessage cert zeroDigest) (2 ^ 63) &&
     (match (Depth.system cert.cfg cert.prepared.system).checkContext
-        (Erasure.rawROM ⟨[]⟩) (fields8RootMessage cert zeroDigest) with
+        (Erasure.rawROM ⟨[]⟩) (fields16RootMessage cert zeroDigest) with
       | .ok () => true
       | .error _ => false) &&
     callableId entry == idx

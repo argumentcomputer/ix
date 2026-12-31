@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverDirect
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 -- The driver-form lemmas (`strictOk` under an allowlist, the grouped call depth cap). Nothing
 -- below uses them; the import is what makes the `IxCCAiurRefine` build check that file.
@@ -53,18 +53,12 @@ open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec Cryptix.Certi
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
 open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
-open Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
 open Ix.Cert.MultiStark
-open Ix.Cert.MultiStark.OuterCompact
-open Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge
-open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
-open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
-open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth
 open Ix.Cert.Security
 open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBuild
@@ -74,18 +68,11 @@ open IxCC.AiurBackend.Driver
   (Front FrontOptions TypedLinked CompressionOptions frontAutoCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
-open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open IxCC.AiurBackend.StreamBindings (checkLinked)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
-open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open StarkWire
-open Refine.Lenient
-open Refine.Range (Collision)
-open Refine.Aggr.FixedChildBridge Refine.Aggr.FixedTraversal
 open Refine.EndToEnd.CompiledIxVM128 (wireOk_of_pinnedKeyOk)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
   (IxVMVSetFullLeafConclusion IxVMVSetFullTwoRunConclusion)
@@ -158,7 +145,7 @@ theorem hyps_of_ok
       Pinned.keyedBaseOk key = true ∧
       Pinned.keyedPlainOk key = true ∧
       Pinned.noFixedOk key = false ∧
-      rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+      rootChecksFields16B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
       checkCompiledIxVMKeyPinPerChip pc ex pins.packageBytes (encodeKey key)
         (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest = true ∧
       fixedTraceOk sys
@@ -223,7 +210,7 @@ theorem pinned_package_and_key_of_ok
 /-- **The gate's verdict guarantees verify-time key-only acceptance (`W7` / `R19` G3)**:
 any key passing `ShippedLinkGate.ok` automatically passes both `verifyTimeKeyOnlyCheck` (runnable
 on `vkBytes` alone on `--ixvm-vk` paths) and `verifyTimeKeyWithFixedCheck` (with `sourceBytes`),
-at `ConsumerKeyCheck.ixvmClaimLength = 10`. -/
+at `ConsumerKeyCheck.ixvmClaimLengthV7 = 18`. -/
 theorem verifyTimeKeyOnlyCheck_of_ok
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
     {id : String → Except String Nat}
@@ -231,8 +218,8 @@ theorem verifyTimeKeyOnlyCheck_of_ok
     {ex : Aiur.Execution.Export Fp} {key : Key}
     {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
     (hOk : IxCC.AiurBackend.ShippedLinkGate.ok ci fr l pc ex key pins = true) :
-    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key) = true ∧
-    verifyTimeKeyWithFixedCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key)
+    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey key) = true ∧
+    verifyTimeKeyWithFixedCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey key)
       (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) = true := by
   obtain ⟨_sys, _hsys, _hStrict, _hLinked, hdec, hkey, hbase, hplain, _hfixed, _hroot, hpin, _hT,
     _hCount, _hExpand, _hPtrSlope, _hPtrSlack, _hRom, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
@@ -257,11 +244,11 @@ theorem shipped_link_gate_single_run
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -278,7 +265,7 @@ theorem shipped_link_gate_single_run
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex pins.packageBytes (encodeKey key)
       (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (aiurProfile key).keyChecksPinnedImported .binary (encodeKey key) T false true = true ∧
     let prof := aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -292,7 +279,7 @@ theorem shipped_link_gate_single_run
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
                 ¬ IxVMVSetFullLeafConclusion hΩ d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -324,11 +311,11 @@ theorem shipped_link_gate_two_run
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -345,7 +332,7 @@ theorem shipped_link_gate_two_run
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex pins.packageBytes (encodeKey key)
       (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (aiurProfile key).keyChecksPinnedImported .binary (encodeKey key) T false true = true ∧
     let prof := aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -361,7 +348,7 @@ theorem shipped_link_gate_two_run
           let p := prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor 0 dB (outB out.1.2.1).1 ∧
                 ClaimsFor 0 dA (outA out.1.2.1).1 ∧
                 ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB)
@@ -397,11 +384,11 @@ theorem shipped_link_gate_single_run_fidelity
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -418,7 +405,7 @@ theorem shipped_link_gate_single_run_fidelity
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex pins.packageBytes (encodeKey key)
       (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (aiurProfile key).keyChecksPinnedImported .binary (encodeKey key) T false true = true ∧
     let prof := aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -432,7 +419,7 @@ theorem shipped_link_gate_single_run_fidelity
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
                 ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -448,13 +435,13 @@ theorem shipped_link_gate_single_run_fidelity
   have hmono :
       prob (fun r l =>
           AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+          ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
             ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
         (byteExperiment verifyM (keyedAdversary key sys T adv)
           fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
       prob (fun r l =>
           AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+          ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
             ¬ IxVMVSetFullLeafConclusion hΩ d)
         (byteExperiment verifyM (keyedAdversary key sys T adv)
           fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] :=
@@ -510,7 +497,7 @@ theorem v7Hyps_of_shippedV7LinkGate
     vcert.vplan.checkValid = true ∧
     vcert.entries.length = 40 ∧
     IxCC.AiurBackend.ShippedLinkGate.checkPinV7B2M16Metadata pins.pin pins.keysText = true ∧
-    rootChecksFields8B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
+    rootChecksFields16B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
     vcert.base.compiled.inlined.program.functions.length = 1710 ∧
     vcert.base.compiled.inlined.maxExpandDepth = 5 ∧
     activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
@@ -586,9 +573,9 @@ theorem shippedV7LinkGate_sound
     {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
     (hOk : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vkV7Bytes pins = true)
     {rowCap : Nat} (hrowCap : rowCap ≤ 2 ^ 39)
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap
+    (hProg : VerifiedIxVMProgramFields16BoundedWithCap rowCap
       l.prepared.environment.source l.entry vcert.base)
-    {d8 : Digest8}
+    {d8 : Digest16}
     {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
     (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨l.entry, wires, output⟩)
     {root : Aiur.Circuit.Message Fp}

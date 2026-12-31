@@ -185,7 +185,7 @@ theorem EvalExpr.mapCalls
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem EvalExpr.close
     (h : EvalExpr world (SourceSemantics.EvalFn world) types locals expr before result after) :
@@ -201,7 +201,7 @@ theorem EvalExpr.close
     | solve | apply SourceSemantics.EvalExit.binaryRight <;> assumption
     | solve | apply SourceSemantics.EvalExit.matchBody <;> assumption
     | solve | apply SourceSemantics.EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem of_closed
     (h : SourceSemantics.EvalExpr world types locals expr before result after) :
@@ -218,7 +218,7 @@ theorem of_closed
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem EvalExit.mapCalls
     (h : EvalExit world calls types locals expr before target result after)
@@ -236,7 +236,7 @@ theorem EvalExit.mapCalls
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem EvalExit.close
     (h : EvalExit world (SourceSemantics.EvalFn world) types locals expr before target result after) :
@@ -252,7 +252,7 @@ theorem EvalExit.close
     | solve | apply SourceSemantics.EvalExit.binaryRight <;> assumption
     | solve | apply SourceSemantics.EvalExit.matchBody <;> assumption
     | solve | apply SourceSemantics.EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem exit_of_closed
     (h : SourceSemantics.EvalExit world types locals expr before target result after) :
@@ -269,7 +269,7 @@ theorem exit_of_closed
     | solve | apply EvalExit.binaryRight <;> assumption
     | solve | apply EvalExit.matchBody <;> assumption
     | solve | apply EvalArgsExit.tail <;> assumption
-    | solve | constructor <;> assumption
+    | solve | constructor! <;> assumption
 
 theorem closed_iff :
     EvalExpr world (SourceSemantics.EvalFn world) types locals expr before result after ↔

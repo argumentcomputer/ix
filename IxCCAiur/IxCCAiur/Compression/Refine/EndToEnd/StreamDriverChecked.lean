@@ -60,7 +60,7 @@ open IxCC.AiurBackend.Translate
 open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge
-  (Fields8 FrontRootAgreement CertifiedIxVMLinkedBelow effectiveRomDepthBound)
+  (Fields16 FrontRootAgreement CertifiedIxVMLinkedBelow effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
 
@@ -68,7 +68,7 @@ universe w u
 
 open IxCC.AiurBackend.StreamBindings
 
-theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked (V : Type w)
+theorem compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked (V : Type w)
     [Ix.Kernel.SetTheory V]
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -84,11 +84,11 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -105,7 +105,7 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -126,7 +126,7 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -140,12 +140,12 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations
+  compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_implementations
     V hFrontDrv hLinkDrv hStrict hBind hRunTrans (guardedLinked_of_check hLinked)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hCount hExpand hFuel
     hFold hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀
@@ -166,11 +166,11 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -187,7 +187,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -209,7 +209,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -224,7 +224,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
           prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -253,11 +253,11 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -274,7 +274,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -295,7 +295,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -309,7 +309,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -338,11 +338,11 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -359,7 +359,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -380,7 +380,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -394,7 +394,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -423,11 +423,11 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -444,7 +444,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -466,7 +466,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -481,7 +481,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
           prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -517,11 +517,11 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
@@ -538,7 +538,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -560,7 +560,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -575,7 +575,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
           prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧

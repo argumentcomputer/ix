@@ -31,7 +31,7 @@ namespace Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest16 Consumer2)
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -51,7 +51,7 @@ that claim as the batch's only claim. It does not mention any verifier: it is wh
 an accepted child for the consumer statement to follow. -/
 def VmChildStatement (kA kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
     (idx : ℕ) (c : ByteNode) : Prop :=
-  IsVmNode kA kV c → ∀ d : Digest8, ClaimsFor idx d c.2.1 →
+  IsVmNode kA kV c → ∀ d : Digest16, ClaimsFor idx d c.2.1 →
     LeafFacts kV sysV TV idx d (pinnedBatchOf c.2.2).batch.preamble
 
 /-- **Children with their statements give the consumer statement at depth one.** If every child of
@@ -62,7 +62,7 @@ theorem not_consumerFails_of_statements {kA kV : Key} {sysV : System Goldilocks 
     {children : Log ByteAns → ByteNode → List ByteNode} {l : Log ByteAns} {n₀ : ByteNode}
     (hH : ∀ c ∈ children l n₀, VmChildStatement kA kV sysV TV idx c) :
     ¬ ConsumerFails kA kV idx children n₀ 1 l := by
-  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest8), p ≠ [] → p.length ≤ 1 →
+  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest16), p ≠ [] → p.length ≤ 1 →
       nodeAt children l n₀ p = some n → IsVmNode kA kV n → ClaimsFor idx dd n.2.1 →
       LeafFacts kV sysV TV idx dd (pinnedBatchOf n.2.2).batch.preamble := by
     intro p n dd hne hp hn hV hcl

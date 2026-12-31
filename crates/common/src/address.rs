@@ -34,6 +34,14 @@ impl Address {
   /// Fixed 64-byte zero sentinel (e.g. canonical Merkle odd-level padding).
   pub const ZERO: Self = Self { hash: [0u8; 64] };
 
+  /// All sixteen little-endian u32 limbs, widened without reduction for
+  /// the Goldilocks public input and digest-keyed advice channels.
+  #[inline]
+  pub fn packed_words(&self) -> [u64; 16] {
+    let words = self.as_bytes().as_chunks::<4>().0;
+    std::array::from_fn(|i| u64::from(u32::from_le_bytes(words[i])))
+  }
+
   /// Wraps an existing 64-byte `BLAKE2b-512` / `B2M16` digest.
   #[inline]
   pub const fn from_bytes(hash: Digest64) -> Self {

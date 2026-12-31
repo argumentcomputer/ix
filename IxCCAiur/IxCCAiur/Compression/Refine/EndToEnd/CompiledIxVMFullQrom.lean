@@ -2563,12 +2563,12 @@ section ShardedTopoDeterministic
 
 private theorem extractShardLeafInputs_of_conclusions
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}) {b : _root_.Address} :
-    ∀ {m : ℕ} (shardSpecs : Fin m → ByteArray × Ix.Claim) (dS : Fin m → Digest8),
+    ∀ {m : ℕ} (shardSpecs : Fin m → ByteArray × Ix.Claim) (dS : Fin m → Digest16),
       (∀ j : Fin m,
         Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
         IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-        IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (shardSpecs j).1) =
-          digestWordsOfDigest8 (dS j)) →
+        IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure (shardSpecs j).1) =
+          addr64OfDigest16 (dS j)) →
       (∀ j : Fin m,
         @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) (dS j)) →
@@ -2578,12 +2578,13 @@ private theorem extractShardLeafInputs_of_conclusions
           ParamsByteListOk s.params ∧
           Ix.Claim.de s.claimBytes = .ok s.claim ∧
           IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b s.claim ∧
-          (IxCCAiur.IxVM.b2m16PureAddr64 s.params.claim).lo =
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes) ∧
+          IxCCAiur.IxVM.b2m16PureAddr64 s.params.claim =
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure s.claimBytes) ∧
           (ClaimBytesCollision s.params s.claimBytes ∨
-            (let dS' := IxCCAiur.IxVM.WireLift.digestWordsOfAddress
+            (let dS' := IxCCAiur.IxVM.WireLift.addr64OfAddress
                 (_root_.Address.blake3Pure s.claimBytes)
-             IxCCAiur.IxVM.verify s.params dS'.w0 dS'.w1 dS'.w2 dS'.w3 dS'.w4 dS'.w5 dS'.w6 dS'.w7 =
+             IxCCAiur.IxVM.verify s.params dS'.lo.w0 dS'.lo.w1 dS'.lo.w2 dS'.lo.w3 dS'.lo.w4 dS'.lo.w5 dS'.lo.w6 dS'.lo.w7
+               dS'.hi.w0 dS'.hi.w1 dS'.hi.w2 dS'.hi.w3 dS'.hi.w4 dS'.hi.w5 dS'.hi.w6 dS'.hi.w7 =
                1)))
   | 0, _, _, _, _ => ⟨[], by simp, fun _ hm => nomatch hm⟩
   | _ + 1, shardSpecs, dS, hOk, hConc => by
@@ -2603,7 +2604,7 @@ private theorem extractShardLeafInputs_of_conclusions
           rw [hDig0]
           exact hv0
         · refine Or.inl ⟨hEq, ?_⟩
-          rw [IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure, hHash0, ← hDig0]
+          rw [← IxCCAiur.IxVM.WireLift.b2m16PureAddr64_eq_addr64OfAddr, hHash0, ← hDig0]
       · exact hAllRest s hmem
 
 /-- **Pure Deterministic `ShardedTopo` Gluing Lift (ZERO classical `ByteAns` oracle!):**
@@ -2616,17 +2617,17 @@ theorem shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bindRef : ByteArray} {b : _root_.Address}
     (hBindDe : Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
-    {dB : Digest8}
-    (hDigB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-      digestWordsOfDigest8 dB)
+    {dB : Digest16}
+    (hDigB : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+      addr64OfDigest16 dB)
     (hConcB : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dB)
-    {m : ℕ} {shardSpecs : Fin m → ByteArray × Ix.Claim} {dS : Fin m → Digest8}
+    {m : ℕ} {shardSpecs : Fin m → ByteArray × Ix.Claim} {dS : Fin m → Digest16}
     (hShardOk : ∀ j : Fin m,
       Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
       IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure (shardSpecs j).1) =
-        digestWordsOfDigest8 (dS j))
+      IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure (shardSpecs j).1) =
+        addr64OfDigest16 (dS j))
     (hConcS : ∀ j : Fin m,
       @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) (dS j))
@@ -2645,15 +2646,17 @@ theorem shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered
     fun s hs => let ⟨hok, _, _, hhash, _⟩ := hShardsInfo s hs; ⟨hok, hhash⟩, ?_⟩
   by_cases hBindEq : IxCCAiur.IxVM.Wire.byteArrayOfByteList pBind.claim = bindRef
   · have hVerB :
-        let dw := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef)
-        IxCCAiur.IxVM.verify pBind dw.w0 dw.w1 dw.w2 dw.w3 dw.w4 dw.w5 dw.w6 dw.w7 = 1 := by
+        let dw := IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef)
+        IxCCAiur.IxVM.verify pBind dw.lo.w0 dw.lo.w1 dw.lo.w2 dw.lo.w3 dw.lo.w4 dw.lo.w5 dw.lo.w6 dw.lo.w7
+          dw.hi.w0 dw.hi.w1 dw.hi.w2 dw.hi.w3 dw.hi.w4 dw.hi.w5 dw.hi.w6 dw.hi.w7 = 1 := by
       dsimp only
       rw [hDigB]
       exact hvB
     by_cases hAllVer : ∀ s ∈ shards,
-        let dS' := IxCCAiur.IxVM.WireLift.digestWordsOfAddress
+        let dS' := IxCCAiur.IxVM.WireLift.addr64OfAddress
           (_root_.Address.blake3Pure s.claimBytes)
-        IxCCAiur.IxVM.verify s.params dS'.w0 dS'.w1 dS'.w2 dS'.w3 dS'.w4 dS'.w5 dS'.w6 dS'.w7 = 1
+        IxCCAiur.IxVM.verify s.params dS'.lo.w0 dS'.lo.w1 dS'.lo.w2 dS'.lo.w3 dS'.lo.w4 dS'.lo.w5 dS'.lo.w6 dS'.lo.w7
+          dS'.hi.w0 dS'.hi.w1 dS'.hi.w2 dS'.hi.w3 dS'.hi.w4 dS'.hi.w5 dS'.hi.w6 dS'.hi.w7 = 1
     · have hVP : IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards :=
         { bindOk := hOkB
           bindDe := hBindDe
@@ -2685,15 +2688,16 @@ theorem shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered
     · have hColEx : ∃ s ∈ shards, ClaimBytesCollision s.params s.claimBytes := by
         obtain ⟨s, hns⟩ := Classical.not_forall.mp hAllVer
         have hs : s ∈ shards := Classical.byContradiction fun h => hns fun hm => absurd hm h
-        have hnot : ¬ (let dS' := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes);
-            IxCCAiur.IxVM.verify s.params dS'.w0 dS'.w1 dS'.w2 dS'.w3 dS'.w4 dS'.w5 dS'.w6 dS'.w7 = 1) :=
+        have hnot : ¬ (let dS' := IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure s.claimBytes);
+            IxCCAiur.IxVM.verify s.params dS'.lo.w0 dS'.lo.w1 dS'.lo.w2 dS'.lo.w3 dS'.lo.w4 dS'.lo.w5 dS'.lo.w6 dS'.lo.w7
+              dS'.hi.w0 dS'.hi.w1 dS'.hi.w2 dS'.hi.w3 dS'.hi.w4 dS'.hi.w5 dS'.hi.w6 dS'.hi.w7 = 1) :=
           fun hp => hns fun _ => hp
         rcases (hShardsInfo s hs).2.2.2.2 with hCol | hOk
         · exact ⟨s, hs, hCol⟩
         · exact absurd hOk hnot
       exact Or.inr (Or.inl hColEx)
   · refine Or.inl ⟨hBindEq, ?_⟩
-    rw [IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure, hHashB, ← hDigB]
+    rw [← IxCCAiur.IxVM.WireLift.b2m16PureAddr64_eq_addr64OfAddr, hHashB, ← hDigB]
 
 end ShardedTopoDeterministic
 
@@ -2724,7 +2728,7 @@ private theorem compiledIxVMKeyPin_facts_fullQrom
       pinnedPkgDigest pinnedVkDigest = true) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true := by
   have hfacts := checkCompiledIxVMKeyPin_spec hpin
   obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
@@ -2753,7 +2757,7 @@ private theorem programLink_of_cert_exact_fullQrom
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
@@ -2811,7 +2815,7 @@ private theorem programLink_of_cert_exact_fullQrom
 
 private theorem verifiedIxVMProgram_cast_fullQrom {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -2822,7 +2826,7 @@ private theorem verifiedIxVMProgram_cast_fullQrom {rowCap : Nat}
 
 private theorem verifiedFrontendProgram_cast_fullQrom {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -2897,14 +2901,14 @@ private structure DriverIxVMSetupFull
     (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) where
   hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)
   hPinFacts : IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
-  hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key)
+  hClaimLen : ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key)
   hImported : (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
     false true = true
   L : ProgramLink l.prepared.environment.source l.entry key sys
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
-    entryIdx (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d)
-  hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
+    entryIdx (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d)
+  hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
   hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
@@ -2927,11 +2931,11 @@ private theorem exists_driverIxVMSetupFull
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2950,7 +2954,7 @@ private theorem exists_driverIxVMSetupFull
     (hkey : Pinned.keyOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2983,15 +2987,15 @@ private theorem exists_driverIxVMSetupFull
   rw [callableIndexFast_eq] at hroot'
   have hfacts := compiledIxVMKeyPin_facts_fullQrom hsys hdec hfixed hpin
   obtain ⟨hcommit, L, hLres, hLcert⟩ :=
-    programLink_of_cert_exact_fullQrom hb hex hk hsys (rootFactsFields8_of_checks hroot')
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
-  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+    programLink_of_cert_exact_fullQrom hb hex hk hsys (rootFactsFields16_of_checks hroot')
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hroot')
+  have hProgC : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
       (certifiedIxVMLinkedBelow_of_driverCertifiedOpt hFrontDrv hLinkDrv hGate hBind hRunTrans c23
         hBindFids)
       cert (bigPtrEqClockBudgetRelative_of_cutoverOpt_checkActivePtrEq hGate hPtrEq) hDepthCap hHfuel
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry L.cert :=
     verifiedIxVMProgram_cast_fullQrom hLcert hProgC
   have hplainC := constraintsPlainOk_of_keyedPlainOk_fullQrom hsys hcommit hplain hfixed
@@ -3023,13 +3027,13 @@ private structure FrontendSetupFull
     (packageBytesF vkBytesF sourceBytesF pinnedPkgDigestF pinnedVkDigestF : ByteArray) where
   hPinFacts : IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF
-  hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF)
+  hClaimLen : ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF)
   hImported : (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF
     (FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables)
     false true = true
   LF : ProgramLink cF.linked.prepared.environment.source cF.publicEntry keyF sysF
     (FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables)
-    entryIdxF (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d)
+    entryIdxF (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d)
   hProgF : VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
     cF.linked.prepared.environment.source cF.publicEntry
     (fun d => (List.ofFn d).map .field) LF.cert
@@ -3060,7 +3064,7 @@ private theorem exists_frontendSetupFull
     (hkeyF : Pinned.keyOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF
+    (hrootF : rootChecksFields16B certF
       (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF = true)
@@ -3081,8 +3085,8 @@ private theorem exists_frontendSetupFull
   rw [callableIndexFast_eq] at hrootF'
   have hfactsF := compiledIxVMKeyPin_facts_fullQrom hsysF hdecF hfixedF hpinF
   obtain ⟨hcommitF, LF, hLresF, hLcertF⟩ :=
-    programLink_of_cert_exact_fullQrom hbF hexF hkF hsysF (rootFactsFields8_of_checks hrootF')
-  have hLUnitF : LF.result = .tuple [] := hLresF.trans (rootFactsFields8_of_checks_result hrootF')
+    programLink_of_cert_exact_fullQrom hbF hexF hkF hsysF (rootFactsFields16_of_checks hrootF')
+  have hLUnitF : LF.result = .tuple [] := hLresF.trans (rootFactsFields16_of_checks_result hrootF')
   have hProgF0 := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow cF certF hbudF hDepthCapF hHfuelF
   have hProgF : VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
       cF.linked.prepared.environment.source cF.publicEntry (fun d => (List.ofFn d).map .field) LF.cert :=
@@ -3125,11 +3129,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -3147,7 +3151,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
   (hDepthCapV : groupedCallDepth rowCapV certV.compiled.inlined.program.functions.length
@@ -3182,7 +3186,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
     let rowMax := pinnedSpongeRowMax sysV 3 3
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sysV.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3214,17 +3218,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
             BV H dV_H (attemptShard dV_H a j)) ∧
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3244,17 +3248,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
               BV H dV_H (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3298,17 +3302,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
               BV H dV_H (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3328,17 +3332,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
               BV H dV_H (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3393,7 +3397,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
     let rowMax := pinnedSpongeRowMax sysV 3 3
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sysV.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3428,17 +3432,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
             BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3461,17 +3465,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3518,17 +3522,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3551,17 +3555,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3632,7 +3636,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom61_strict_withCap :
     let rowMax := twoCircuitRowMax sysA sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -3673,19 +3677,19 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom61_strict_withCap :
             BV H dV_H (attemptShard ds a j)) ∧
           ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3710,19 +3714,19 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom61_strict_withCap :
               BV H dV_H (attemptShard ds a j)) ∧
             ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3827,7 +3831,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom63_5_strict_withCap
     let rowMax := twoCircuitRowMax sysA sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -3872,19 +3876,19 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom63_5_strict_withCap
             BatchLogDegLE 23 (attemptShard ds a j)) ∧
           ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -3913,19 +3917,19 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom63_5_strict_withCap
               BatchLogDegLE 23 (attemptShard ds a j)) ∧
             ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -4039,7 +4043,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
     let rowMax := threeCircuitRowMax sysA sysV sysO
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -4091,19 +4095,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
             (attemptO ds a) ∧
           ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -4135,19 +4139,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
               (attemptO ds a) ∧
             ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -4286,7 +4290,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_st
     let rowMax := threeCircuitRowMax sysA sysV sysO
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -4340,19 +4344,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_st
           BatchLogDegLE 23 (attemptO ds a) ∧
           ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -4389,19 +4393,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_st
             BatchLogDegLE 23 (attemptO ds a) ∧
             ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -4549,11 +4553,11 @@ def FourCircuitFullStackQrom61_5Conclusion
   let rowMax := fourCircuitRowMax sysF sysV sysA sysO
   IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
   (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
   IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -4606,7 +4610,7 @@ def FourCircuitFullStackQrom61_5Conclusion
         QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
         QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
           (attemptO ds a) ∧
-        ∃ dF dV aDig bDig : Digest8,
+        ∃ (dF dV : Digest16) (aDig bDig : Digest8),
           batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
           batchClaimsFp (attemptA ds a).batch.preamble =
@@ -4636,7 +4640,7 @@ def FourCircuitFullStackQrom61_5Conclusion
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
-          ∃ dF dV aDig bDig : Digest8,
+          ∃ (dF dV : Digest16) (aDig bDig : Digest8),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
@@ -4690,11 +4694,11 @@ def FourCircuitFullStackQrom64Conclusion
   let rowMax := fourCircuitRowMax sysF sysV sysA sysO
   IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
   (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
   IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -4751,7 +4755,7 @@ def FourCircuitFullStackQrom64Conclusion
         QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
           (attemptO ds a) ∧
         BatchLogDegLE 23 (attemptO ds a) ∧
-        ∃ dF dV aDig bDig : Digest8,
+        ∃ (dF dV : Digest16) (aDig bDig : Digest8),
           batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
           batchClaimsFp (attemptA ds a).batch.preamble =
@@ -4785,7 +4789,7 @@ def FourCircuitFullStackQrom64Conclusion
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          ∃ dF dV aDig bDig : Digest8,
+          ∃ (dF dV : Digest16) (aDig bDig : Digest8),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
@@ -4823,11 +4827,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -4845,7 +4849,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
   (hDepthCapV : groupedCallDepth rowCapV certV.compiled.inlined.program.functions.length
@@ -4880,7 +4884,7 @@ variable
   (hkeyF : Pinned.keyOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+  (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF = true)
   (hDepthCapF : groupedCallDepth rowCapF certF.compiled.inlined.program.functions.length
@@ -5364,11 +5368,11 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
     let rowMax := fourCircuitRowMax sysF sysV sysA sysO
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -5427,22 +5431,22 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
-          ∃ (dF aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
+          ∃ (dF : Digest16) (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -5477,22 +5481,22 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
             QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
-            ∃ (dF aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
+            ∃ (dF : Digest16) (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -5654,11 +5658,11 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
     let rowMax := fourCircuitRowMax sysF sysV sysA sysO
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -5723,22 +5727,22 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          ∃ (dF aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
+          ∃ (dF : Digest16) (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -5779,22 +5783,22 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
-            ∃ (dF aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
+            ∃ (dF : Digest16) (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -5956,11 +5960,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -5978,7 +5982,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
   (hDepthCapV : groupedCallDepth rowCapV certV.compiled.inlined.program.functions.length
@@ -6029,7 +6033,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6064,7 +6068,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
             (attemptO ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
-          ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6083,7 +6087,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
               (attemptO ds a) ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
-            ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6137,7 +6141,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6174,7 +6178,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6195,7 +6199,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6251,7 +6255,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6288,7 +6292,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
             (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6315,7 +6319,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
               (attemptB ds a) ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6375,7 +6379,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6415,7 +6419,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6445,7 +6449,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6522,7 +6526,7 @@ theorem compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_
     let rowMax := twoCircuitRowMax sysA sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6558,7 +6562,7 @@ theorem compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_
             (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
-          ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dB dV : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -6586,7 +6590,7 @@ theorem compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_
               (attemptB ds a) ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
-            ∃ (aDig bDig dB dV : Digest8)
+            ∃ (aDig bDig : Digest8) (dB dV : Digest16)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
@@ -6650,7 +6654,7 @@ theorem compiled_ixvm_aggr_dynamicLink_binding_check_no_False_VSet_qrom63_5_stri
     let rowMax := twoCircuitRowMax sysA sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6689,7 +6693,7 @@ theorem compiled_ixvm_aggr_dynamicLink_binding_check_no_False_VSet_qrom63_5_stri
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dB dV : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -6720,7 +6724,7 @@ theorem compiled_ixvm_aggr_dynamicLink_binding_check_no_False_VSet_qrom63_5_stri
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ (aDig bDig dB dV : Digest8)
+            ∃ (aDig bDig : Digest8) (dB dV : Digest16)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
@@ -6784,7 +6788,7 @@ theorem compiled_ixvm_aggr_linkedCheckEnv_binding_checkEnv_no_False_VSet_qrom63_
     let rowMax := twoCircuitRowMax sysA sysV
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6823,7 +6827,7 @@ theorem compiled_ixvm_aggr_linkedCheckEnv_binding_checkEnv_no_False_VSet_qrom63_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dB dV : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -6854,7 +6858,7 @@ theorem compiled_ixvm_aggr_linkedCheckEnv_binding_checkEnv_no_False_VSet_qrom63_
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ (aDig bDig dB dV : Digest8)
+            ∃ (aDig bDig : Digest8) (dB dV : Digest16)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
@@ -6976,7 +6980,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qro
             (attemptV ds a) ∧
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
-          ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -7003,7 +7007,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qro
               (attemptV ds a) ∧
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
-            ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -7117,7 +7121,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -7147,7 +7151,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
-            ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -7208,7 +7212,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
     (hkeyF : Pinned.keyOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+    (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF = true)
     (hDepthCapF : groupedCallDepth rowCapF certF.compiled.inlined.program.functions.length
@@ -7260,11 +7264,11 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
     let rowMax := fourCircuitRowMax sysF sysV sysA sysO
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7317,7 +7321,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
-          ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dV : Digest16) (aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7350,7 +7354,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
             QromAcceptedBatchShared stepMax chunkMax rowMax s₀ kA sysA BA H dA_H (attemptA ds a) ∧
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
-            ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (dF dV : Digest16) (aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7416,7 +7420,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
     (hkeyF : Pinned.keyOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+    (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF = true)
     (hDepthCapF : groupedCallDepth rowCapF certF.compiled.inlined.program.functions.length
@@ -7466,11 +7470,11 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
     let rowMax := fourCircuitRowMax sysF sysV sysA sysO
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7527,7 +7531,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dV : Digest16) (aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7564,7 +7568,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
-            ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (dF dV : Digest16) (aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7640,7 +7644,7 @@ def MultiHopIxVMQrom61_5Conclusion
   let rowMax := multiHopInnerRowMax sysV sysO
   IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -7680,7 +7684,7 @@ def MultiHopIxVMQrom61_5Conclusion
           (attemptV ds a) ∧
         (∀ j : Fin k, QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
           H (dO_H j) (attemptO ds a j)) ∧
-        ∃ dV : Digest8,
+        ∃ dV : Digest16,
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
           ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
              MultiHopNarrowMirrorHolds basesO
@@ -7698,7 +7702,7 @@ def MultiHopIxVMQrom61_5Conclusion
             (attemptV ds a) ∧
           (∀ j : Fin k, QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
             H (dO_H j) (attemptO ds a j)) ∧
-          ∃ dV : Digest8,
+          ∃ dV : Digest16,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
                MultiHopNarrowMirrorHolds basesO
@@ -7737,7 +7741,7 @@ def MultiHopIxVMQrom64Conclusion
   let rowMax := multiHopInnerRowMax sysV sysO
   IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -7780,7 +7784,7 @@ def MultiHopIxVMQrom64Conclusion
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
             H (dO_H j) (attemptO ds a j) ∧
           BatchLogDegLE 23 (attemptO ds a j)) ∧
-        ∃ dV : Digest8,
+        ∃ dV : Digest16,
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
           ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
              MultiHopNarrowMirrorHolds basesO
@@ -7801,7 +7805,7 @@ def MultiHopIxVMQrom64Conclusion
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
               H (dO_H j) (attemptO ds a j) ∧
             BatchLogDegLE 23 (attemptO ds a j)) ∧
-          ∃ dV : Digest8,
+          ∃ dV : Digest16,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
                MultiHopNarrowMirrorHolds basesO
@@ -7844,7 +7848,7 @@ def MultiHopAggrIxVMQrom64Conclusion
   let rowMax := multiHopTwoInnerRowMax sysA sysV sysO
   IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -7898,7 +7902,7 @@ def MultiHopAggrIxVMQrom64Conclusion
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
             H (dO_H j) (attemptO ds a j) ∧
           BatchLogDegLE 23 (attemptO ds a j)) ∧
-        ∃ aDig bDig dV : Digest8,
+        ∃ (aDig bDig : Digest8) (dV : Digest16),
           batchClaimsFp (attemptA ds a).batch.preamble =
             [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7928,7 +7932,7 @@ def MultiHopAggrIxVMQrom64Conclusion
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
               H (dO_H j) (attemptO ds a j) ∧
             BatchLogDegLE 23 (attemptO ds a j)) ∧
-          ∃ aDig bDig dV : Digest8,
+          ∃ (aDig bDig : Digest8) (dV : Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7969,11 +7973,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -7991,7 +7995,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
   (hDepthCapV : groupedCallDepth rowCapV certV.compiled.inlined.program.functions.length
@@ -8652,14 +8656,14 @@ structure DriverIxVMSetupPerChipFull
     (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) where
   hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)
   hPinFacts : IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest
-  hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key)
+  hClaimLen : ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key)
   hImported : (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables)
     false true = true
   L : ProgramLink l.prepared.environment.source l.entry key sys
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables)
-    entryIdx (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d)
-  hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
+    entryIdx (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d)
+  hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
   hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
@@ -8685,11 +8689,11 @@ theorem exists_driverIxVMSetupPerChipFull
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -8706,7 +8710,7 @@ theorem exists_driverIxVMSetupPerChipFull
     (hkey : Pinned.keyOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -8744,18 +8748,18 @@ theorem exists_driverIxVMSetupPerChipFull
   rw [callableIndexFast_eq] at hroot'
   obtain ⟨hfacts, hclaimLen, himported, hcommit, L, hLres, hLcert⟩ :=
     compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
-      (rootFactsFields8_of_checks hroot') hpin
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
+      (rootFactsFields16_of_checks hroot') hpin
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hroot')
   let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
     hFrontDrv hLinkDrv hGate hBind hRunTrans
     ((IxCC.AiurBackend.StreamBindings.guardedLinked_of_check hLinked).sound
       hCut hClock.1 hClock.2.1 hClock.2.2)
-  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgC : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry pc.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
       (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
       hDepthCap hHfuel
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry L.cert :=
     verifiedIxVMProgram_cast_fullQrom hLcert hProgC
   have hplainC := constraintsPlainOk_of_keyedPlainOk_fullQrom hsys hcommit hplain hfixed
@@ -8798,7 +8802,7 @@ def MultiHopIxVMQrom64ConclusionPerChip
   let rowMax := multiHopInnerRowMax sysV sysO
   IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -8841,7 +8845,7 @@ def MultiHopIxVMQrom64ConclusionPerChip
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
             H (dO_H j) (attemptO ds a j) ∧
           BatchLogDegLE 23 (attemptO ds a j)) ∧
-        ∃ dV : Digest8,
+        ∃ dV : Digest16,
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
           ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
              MultiHopNarrowMirrorHolds basesO
@@ -8862,7 +8866,7 @@ def MultiHopIxVMQrom64ConclusionPerChip
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
               H (dO_H j) (attemptO ds a j) ∧
             BatchLogDegLE 23 (attemptO ds a j)) ∧
-          ∃ dV : Digest8,
+          ∃ dV : Digest16,
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ (IxVMCompiledConclusion Ix.Kernel.VSet.{u} dV ∧
                MultiHopNarrowMirrorHolds basesO
@@ -8903,7 +8907,7 @@ def MultiHopAggrIxVMQrom64ConclusionPerChip
   let rowMax := multiHopTwoInnerRowMax sysA sysV sysO
   IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV ∧
-  ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+  ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
   (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
   ∀ (s₀ : Digest) {fslots slots width : ℕ}
     (_hfslots : 32 ≤ fslots)
@@ -8957,7 +8961,7 @@ def MultiHopAggrIxVMQrom64ConclusionPerChip
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
             H (dO_H j) (attemptO ds a j) ∧
           BatchLogDegLE 23 (attemptO ds a j)) ∧
-        ∃ aDig bDig dV : Digest8,
+        ∃ (aDig bDig : Digest8) (dV : Digest16),
           batchClaimsFp (attemptA ds a).batch.preamble =
             [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
           batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -8987,7 +8991,7 @@ def MultiHopAggrIxVMQrom64ConclusionPerChip
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ (sysO j) (BO j)
               H (dO_H j) (attemptO ds a j) ∧
             BatchLogDegLE 23 (attemptO ds a j)) ∧
-          ∃ aDig bDig dV : Digest8,
+          ∃ (aDig bDig : Digest8) (dV : Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -9028,11 +9032,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true true true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (hLinkedV : IxCC.AiurBackend.StreamBindings.checkLinked lV = true)
   (hClockV : 63 ≤ bindSlopeV ∧ 139 ≤ bindSlackV ∧ maxDepthV ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -9049,7 +9053,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) entryIdxV = true)
+  (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
   (hDepthCapV :
@@ -9089,7 +9093,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
     let rowMax := pinnedSpongeRowMax sysV 3 3
     IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sysV.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -9124,17 +9128,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
             BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -9157,17 +9161,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -9214,17 +9218,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -9247,17 +9251,17 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
               BatchLogDegLE 23 (attemptShard dV_H a j)) ∧
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard dV_H a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -9325,7 +9329,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -9362,7 +9366,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -9383,7 +9387,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -9437,7 +9441,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
     let rowMax := twoCircuitRowMax sysO sysV
     IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -9477,7 +9481,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -9507,7 +9511,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -9715,7 +9719,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
     let rowMax := threeCircuitRowMax sysA sysV sysO
     IxVMKeyPinFactsPerChip pcV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -9769,19 +9773,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
           BatchLogDegLE 23 (attemptO ds a) ∧
           ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
-            (dB : Digest8) (dS : Fin m → Digest8),
+            (dB : Digest16) (dS : Fin m → Digest16),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-              digestWordsOfDigest8 dB ∧
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+              addr64OfDigest16 dB ∧
             (∀ j : Fin m,
               batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
               Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
               IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress
+                (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
             (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                 (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
               shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -9818,19 +9822,19 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
             BatchLogDegLE 23 (attemptO ds a) ∧
             ∃ (aDig bDig : Digest8) (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
-              (dB : Digest8) (dS : Fin m → Digest8),
+              (dB : Digest16) (dS : Fin m → Digest16),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
-              IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
-                digestWordsOfDigest8 dB ∧
+              IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure bindRef) =
+                addr64OfDigest16 dB ∧
               (∀ j : Fin m,
                 batchClaimsFp (attemptShard ds a j).batch.preamble = [claimFp entryIdxV (dS j)] ∧
                 Ix.Claim.de (shardSpecs j).1 = .ok (shardSpecs j).2 ∧
                 IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b (shardSpecs j).2 ∧
-                IxCCAiur.IxVM.WireLift.digestWordsOfAddress
-                  (_root_.Address.blake3Pure (shardSpecs j).1) = digestWordsOfDigest8 (dS j)) ∧
+                IxCCAiur.IxVM.WireLift.addr64OfAddress
+                  (_root_.Address.blake3Pure (shardSpecs j).1) = addr64OfDigest16 (dS j)) ∧
               (∀ (pBind : IxCCAiur.IxVM.VerifyParams)
                   (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
                 shards.map (fun s => (s.claimBytes, s.claim)) = List.ofFn shardSpecs →
@@ -10016,7 +10020,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
-          ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
@@ -10046,7 +10050,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
-            ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (aDig bDig : Digest8) (dV : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧

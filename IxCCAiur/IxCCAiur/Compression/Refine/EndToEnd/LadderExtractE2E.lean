@@ -80,7 +80,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStarkRefinement
-  (packDigest8 address_blake3Pure_size packDigest8_inj certifri_blake3_eq_address_blake3Pure)
+  (packDigest8V05 addressV05_blake3Pure_size packDigest8V05_inj certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp callableIndexFast)
@@ -98,7 +98,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (rootChecksFields16B)
 open Refine.Lenient (verifyMultiStarkProofPureF)
 open Refine.Outer
   (RecursionEntryMirrorLenient OuterMirrorLenientHolds outerVerify_source_sound_closed
@@ -331,7 +331,7 @@ theorem finalSpec_sound (hLast : ShippedNarrowHop) {A : Type}
 `i`, the BLAKE3 digest of its key bytes `midVk i` is the pinned digest `(pins i).vkDigest`. This is
 all that the conclusion asks of an intermediate hop. -/
 def LadderKeysBindPins {m : ℕ} (midVk : Fin m → ByteArray) (pins : Fin m → OuterHopPin) : Prop :=
-  ∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = (pins i).vkDigest
+  ∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = (pins i).vkDigest
 
 /-- **The target-scoped BLAKE3 second-preimage event of a chain**: a second preimage of the
 compress-wrap statement of some link, of the inner aggregation key `encodeKey kA`, or of the key
@@ -341,9 +341,9 @@ def LadderExtractSecondPreimage {m : ℕ} (midVk : Fin m → ByteArray) (kA : Ke
     (vkDig cb : Fin (m + 1) → ByteArray) : Prop :=
   (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)) ∨
   (∃ x : ByteArray, x ≠ encodeKey kA ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) ∨
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
   (∃ (j : Fin m) (x : ByteArray), x ≠ midVk j ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (midVk j))
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (midVk j))
 
 /-- **The extracted chain is valid for the claim chain `(vkDig, cb)`**, at the final-hop node
 `n₀` and the log `l`. `MultiHopExtractedChainValid` with the intermediate key bytes a parameter
@@ -373,8 +373,8 @@ def LadderExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp}
     (Valid : Log ByteAns → MultiHopExtractNode m → Prop)
     (ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m))
     (n₀ : MultiHopExtractNode m) (d : ℕ) (l : Log ByteAns) : Prop :=
-  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = vkDig i.succ) ∧
+  vkDig 0 = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = vkDig i.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
     (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
@@ -387,17 +387,17 @@ def LadderExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp}
     (((∀ i : Fin (m + 1),
         ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
           kb.size < 2 ^ 64 ∧
-          (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+          (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
           (∀ j : Fin m, i = j.succ → kb = midVk j) ∧
           (i = 0 → kb = encodeKey kA) ∧
-          digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-          digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+          digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+          digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
           verifyMultiStarkProofPureF fuel sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
             (WireBridge.ofBytes pb.data.toList) = 1) ∧
       rootInner.1 = encodeKey kA ∧
-      (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+      (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
       rootInner.2.1 = cb 0 ∧
       IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
       (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
@@ -469,9 +469,9 @@ theorem not_ladderExtractedFails_of_valid
   obtain ⟨hvk0Eq, hpinSz, hvkStep, hcbStep, hcbSz, hRname, hRargs, hWitClaim⟩ := hLive
   have hvk0 : (vkDig 0).size = 32 := by
     rw [hvk0Eq]
-    exact address_blake3Pure_size _
+    exact addressV05_blake3Pure_size _
   have hvkSz := vkDig_size_32 hvk0 hpinSz hvkStep
-  have hMidBind : ∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = vkDig i.succ :=
+  have hMidBind : ∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = vkDig i.succ :=
     fun i => (hBind i).trans (hvkStep i).symm
   obtain ⟨hHopValid, hClaimsEq⟩ := hWitClaim.batchClaimsFp_eq hvkStep hcbStep
   have hChk := chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep
@@ -499,13 +499,13 @@ theorem not_ladderExtractedFails_of_valid
   · have hNoStmt : ∀ i : Fin (m + 1), ¬ CompressWrapStatementSecondPreimage (vkDig i) (cb i) :=
       fun i hi => hCol (Or.inl ⟨i, hi⟩)
     have hNoKa : ∀ x : ByteArray,
-        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure (encodeKey kA)).hash →
+        (_root_.AddressV05.blake3Pure x).hash = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash →
         x = encodeKey kA := by
       intro x hx
       by_contra hne
       exact hCol (Or.inr (Or.inl ⟨x, hne, addr_eq_of_hash_eq hx⟩))
     have hNoHop : ∀ (j : Fin m) (x : ByteArray),
-        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure (midVk j)).hash →
+        (_root_.AddressV05.blake3Pure x).hash = (_root_.AddressV05.blake3Pure (midVk j)).hash →
         x = midVk j := by
       intro j x hx
       by_contra hne
@@ -760,11 +760,11 @@ theorem ladder_keys_extract_innerFails_core
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -778,7 +778,7 @@ theorem ladder_keys_extract_innerFails_core
     (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hDepthCap :
       groupedCallDepth rowCap
         certV.compiled.inlined.program.functions.length
@@ -833,11 +833,11 @@ theorem ladder_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perC
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -851,7 +851,7 @@ theorem ladder_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perC
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
@@ -877,7 +877,7 @@ theorem ladder_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perC
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     LadderKeysExtractConclusion midVk hLast pins progA kA kV sysV TV idxV rowCap InnerFails := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -1010,7 +1010,7 @@ theorem not_ladderExtractedChainValid_of_tampered_kA
     {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
     {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
     {n₀ : MultiHopExtractNode m} {d : ℕ} {l : Log ByteAns}
-    (hne : vkDig 0 ≠ (_root_.Address.blake3Pure (encodeKey kA)).hash) :
+    (hne : vkDig 0 ≠ (_root_.AddressV05.blake3Pure (encodeKey kA)).hash) :
     ¬ LadderExtractedChainValid midVk pins preparedA argsOf execChildren kA kV vkDig cb
         InnerFails Valid ch n₀ d l :=
   fun h => hne h.1
@@ -1028,7 +1028,7 @@ theorem not_ladderExtractedChainValid_of_tampered_midVk
     {Valid : Log ByteAns → MultiHopExtractNode m → Prop}
     {ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
     {n₀ : MultiHopExtractNode m} {d : ℕ} {l : Log ByteAns} {i : Fin m}
-    (hne : (_root_.Address.blake3Pure (midVk i)).hash ≠ vkDig i.succ) :
+    (hne : (_root_.AddressV05.blake3Pure (midVk i)).hash ≠ vkDig i.succ) :
     ¬ LadderExtractedChainValid midVk pins preparedA argsOf execChildren kA kV vkDig cb
         InnerFails Valid ch n₀ d l :=
   fun h => hne (h.2.1 i)
@@ -1057,7 +1057,7 @@ theorem not_ladderExtractedChainValid_of_innerFails
 are not bound. -/
 theorem not_ladderKeysBindPins_of_tampered_pin {m : ℕ} {midVk : Fin m → ByteArray}
     {pins : Fin m → OuterHopPin} {i : Fin m}
-    (hne : (_root_.Address.blake3Pure (midVk i)).hash ≠ (pins i).vkDigest) :
+    (hne : (_root_.AddressV05.blake3Pure (midVk i)).hash ≠ (pins i).vkDigest) :
     ¬ LadderKeysBindPins midVk pins :=
   fun h => hne (h i)
 
@@ -1169,11 +1169,11 @@ theorem ladder_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -1187,7 +1187,7 @@ theorem ladder_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
@@ -1213,7 +1213,7 @@ theorem ladder_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     LadderExtractConclusion mids hLast pins progA kA kV sysV TV idxV rowCap InnerFails :=
   ladder_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
@@ -1223,9 +1223,9 @@ theorem ladder_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
 
 /-- **The pin binding of a three-hop prefix**, from the three digest equations. -/
 theorem ladderHopsBindPins_three {h1 h2 h3 : LadderHop} {pins : Fin 3 → OuterHopPin}
-    (e1 : (_root_.Address.blake3Pure h1.vkBytes).hash = (pins 0).vkDigest)
-    (e2 : (_root_.Address.blake3Pure h2.vkBytes).hash = (pins 1).vkDigest)
-    (e3 : (_root_.Address.blake3Pure h3.vkBytes).hash = (pins 2).vkDigest) :
+    (e1 : (_root_.AddressV05.blake3Pure h1.vkBytes).hash = (pins 0).vkDigest)
+    (e2 : (_root_.AddressV05.blake3Pure h2.vkBytes).hash = (pins 1).vkDigest)
+    (e3 : (_root_.AddressV05.blake3Pure h3.vkBytes).hash = (pins 2).vkDigest) :
     LadderHopsBindPins ![h1, h2, h3] pins := by
   intro i
   fin_cases i
@@ -1235,9 +1235,9 @@ theorem ladderHopsBindPins_three {h1 h2 h3 : LadderHop} {pins : Fin 3 → OuterH
 
 /-- **The pin binding of three intermediate keys**, from the three digest equations. -/
 theorem ladderKeysBindPins_three {vk1 vk2 vk3 : ByteArray} {pins : Fin 3 → OuterHopPin}
-    (e1 : (_root_.Address.blake3Pure vk1).hash = (pins 0).vkDigest)
-    (e2 : (_root_.Address.blake3Pure vk2).hash = (pins 1).vkDigest)
-    (e3 : (_root_.Address.blake3Pure vk3).hash = (pins 2).vkDigest) :
+    (e1 : (_root_.AddressV05.blake3Pure vk1).hash = (pins 0).vkDigest)
+    (e2 : (_root_.AddressV05.blake3Pure vk2).hash = (pins 1).vkDigest)
+    (e3 : (_root_.AddressV05.blake3Pure vk3).hash = (pins 2).vkDigest) :
     LadderKeysBindPins ![vk1, vk2, vk3] pins := by
   intro i
   fin_cases i
@@ -1283,9 +1283,9 @@ theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_per
     (vk1 vk2 vk3 : ByteArray) (h4 : ShippedNarrowHop) (pins : Fin 3 → OuterHopPin)
     {progA : Aiur.Modules.Program Fp} {kA : Key}
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (e1 : (_root_.Address.blake3Pure vk1).hash = (pins 0).vkDigest)
-    (e2 : (_root_.Address.blake3Pure vk2).hash = (pins 1).vkDigest)
-    (e3 : (_root_.Address.blake3Pure vk3).hash = (pins 2).vkDigest)
+    (e1 : (_root_.AddressV05.blake3Pure vk1).hash = (pins 0).vkDigest)
+    (e2 : (_root_.AddressV05.blake3Pure vk2).hash = (pins 1).vkDigest)
+    (e3 : (_root_.AddressV05.blake3Pure vk3).hash = (pins 2).vkDigest)
     {rowCap : Nat}
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
@@ -1301,11 +1301,11 @@ theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_per
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -1319,7 +1319,7 @@ theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_per
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
@@ -1345,7 +1345,7 @@ theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_per
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
     IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen kV) ∧
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     LadderKeysExtractConclusion ![vk1, vk2, vk3] h4 pins progA kA kV sysV TV idxV rowCap
       InnerFails :=

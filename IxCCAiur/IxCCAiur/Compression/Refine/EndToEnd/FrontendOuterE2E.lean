@@ -72,7 +72,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth
@@ -89,7 +89,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields16B)
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion FrontendIxVMComposedConclusion
@@ -579,7 +579,7 @@ def FrontendPcdShardedTopoFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (ch : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
   PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep kA kV idxV ch n₀ d l ∨
-  (∃ (dF : Digest8) (p : List ℕ) (n : ByteNode) (dV : Digest8),
+  (∃ (dF : Digest16) (p : List ℕ) (n : ByteNode) (dV : Digest16),
     ClaimsFor entryIdxF dF claimsF ∧
     p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧ IsVmNode kA kV n ∧
     ClaimsFor idxV dV n.2.1 ∧
@@ -598,7 +598,7 @@ theorem not_frontendPcdShardedTopoFails_of_not_front_and_inner
     {entryIdxF : ℕ} {claimsF : ByteArray}
     {kA kV : Key} {idxV : ℕ}
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
-    (hFrontOk : ∀ dF : Digest8, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF)
+    (hFrontOk : ∀ dF : Digest16, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF)
     (hInnerOk : ¬ PcdCompiledLeafShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
       kA kV idxV ch n₀ d l) :
     ¬ FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
@@ -629,21 +629,21 @@ private theorem prob_frontendOuterJoint_union_generic
     (InnerFails : ByteNode → Log ByteAns → Prop)
     (JointFails : ByteArray → ByteNode → Log ByteAns → Prop)
     (hCompose : ∀ claimsF n₀ l,
-      (∀ dF : Digest8, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF) →
+      (∀ dF : Digest16, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF) →
       ¬ InnerFails n₀ l → ¬ JointFails claimsF n₀ l) :
     prob (fun out l =>
         AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
         specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
         out.2 = true ∧
         (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-          (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+          (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
             ¬ CompiledElabIxonLiteConclusion dF) ∨
           JointFails (outF (out.1.1, out.1.2.1.2)).1 (rootI out.1) l))
       (frontendOuterJointExp setupAV (keygenRoot sysF TF) (fun r => encodeKey (keyWith keyF r))
         verifyMF specO adv outF outerOut V_I rootI) [] ≤
     prob (fun r l =>
         AcceptedBatchInWithCap rowCapF keyF l r.1.1 (outF (r.1.2.1, r.1.2.2.2)) ∧
-        ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
+        ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF)
       (byteExperiment verifyMF
         (keyedAdversary keyF sysF TF (frontendJointFrontAdv setupAV specO adv))
@@ -663,7 +663,7 @@ private theorem prob_frontendOuterJoint_union_generic
         rootI) [] := by
   let E_F := fun (out : (KAV × (((Digest × KO) × A) × (Bool × Bool))) × Bool) (l : Log ByteAns) =>
     AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
-    ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+    ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
       ¬ CompiledElabIxonLiteConclusion dF
   let E_O := fun (out : (KAV × (((Digest × KO) × A) × (Bool × Bool))) × Bool) (l : Log ByteAns) =>
     specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
@@ -678,19 +678,19 @@ private theorem prob_frontendOuterJoint_union_generic
       specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
       out.2 = true ∧
       (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-        (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+        (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF) ∨
         JointFails (outF (out.1.1, out.1.2.1.2)).1 (rootI out.1) l))
     (E₁ := fun out l => E_F out l ∨ E_O out l) (E₂ := E_I) (c := exp) (l := [])
     fun out l _ ⟨hAccF, hAccO, hAccI, hDisj⟩ => by
-      by_cases hFBad : ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+      by_cases hFBad : ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF
       · exact Or.inl (Or.inl ⟨hAccF, hFBad⟩)
       · rcases hDisj with hNotO | hFBad' | hTreeBad
         · exact Or.inl (Or.inr ⟨hAccO, hNotO⟩)
         · exact False.elim (hFBad hFBad')
         · refine Or.inr ⟨hAccI, Classical.byContradiction fun hInnerOk => ?_⟩
-          have hFrontOk : ∀ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 →
+          have hFrontOk : ∀ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 →
               CompiledElabIxonLiteConclusion dF :=
             fun dF hcl => Classical.byContradiction fun hnot => hFBad ⟨dF, hcl, hnot⟩
           exact hCompose _ _ _ hFrontOk hInnerOk hTreeBad
@@ -698,7 +698,7 @@ private theorem prob_frontendOuterJoint_union_generic
     (E := fun out l => E_F out l ∨ E_O out l) (E₁ := E_F) (E₂ := E_O)
     (c := exp) (l := []) fun _ _ _ h => h
   have hF := prob_frontendOuterJoint_frontend_le rowCapF keyF sysF TF setupAV verifyMF specO adv
-    outF outerOut V_I rootI (fun o => ∃ dF : Digest8, ClaimsFor entryIdxF dF o.1 ∧
+    outF outerOut V_I rootI (fun o => ∃ dF : Digest16, ClaimsFor entryIdxF dF o.1 ∧
       ¬ CompiledElabIxonLiteConclusion dF)
   have hO := prob_frontendOuterJoint_outer_le setupAV (keygenRoot sysF TF)
     (fun r => encodeKey (keyWith keyF r)) verifyMF specO adv outF outerOut V_I rootI
@@ -734,7 +734,7 @@ theorem prob_frontendOuterJoint_union_le
         specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
         out.2 = true ∧
         (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-          (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+          (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
             ¬ CompiledElabIxonLiteConclusion dF) ∨
           FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
             entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -742,7 +742,7 @@ theorem prob_frontendOuterJoint_union_le
         verifyMF specO adv outF outerOut V_I rootI) [] ≤
     prob (fun r l =>
         AcceptedBatchInWithCap rowCapF keyF l r.1.1 (outF (r.1.2.1, r.1.2.2.2)) ∧
-        ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
+        ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF)
       (byteExperiment verifyMF
         (keyedAdversary keyF sysF TF (frontendJointFrontAdv setupAV specO adv))
@@ -900,7 +900,7 @@ private def FourStageFront124Bound (rowCapF entryIdxF : ℕ)
     ∀ (out' : A' → ByteArray × ByteArray × ByteArray),
       prob (fun r l =>
           AcceptedBatchInWithCap rowCapF keyF l r.1.1 (out' r.1.2) ∧
-          ∃ dF : Digest8, ClaimsFor entryIdxF dF (out' r.1.2).1 ∧
+          ∃ dF : Digest16, ClaimsFor entryIdxF dF (out' r.1.2).1 ∧
             ¬ CompiledElabIxonLiteConclusion dF)
         (byteExperiment verifyMF (keyedAdversary keyF sysF TF adv')
           (fun p => (p.1, pinnedBatchOf (out' p.2).2.2))) [] ≤
@@ -928,7 +928,7 @@ private def FourStageUnionSplit {KO A AttO : Type}
   pJoint ≤
     prob (fun r l =>
         AcceptedBatchInWithCap rowCapF keyF l r.1.1 (outF (r.1.2.1, r.1.2.2.2)) ∧
-        ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
+        ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF)
       (byteExperiment verifyMF (keyedAdversary keyF sysF TF (frontendJointFrontAdv setupAV specO adv))
         (fun p => (p.1, pinnedBatchOf (outF (p.2.1, p.2.2.2)).2.2))) [] +
@@ -1225,7 +1225,7 @@ variable
     (hbaseF : Pinned.keyedBaseOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+    (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF = true)
     (hTF : fixedTraceOk sysF
       (FixedTables.fixedTrace sysF
@@ -1287,11 +1287,11 @@ theorem compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1308,7 +1308,7 @@ theorem compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -1403,7 +1403,7 @@ theorem compiled_frontend_outer_compact_compiledLeaf_sharded_topoOrdered_vset_e2
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -1469,11 +1469,11 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1491,7 +1491,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -1588,7 +1588,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -1653,11 +1653,11 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vse
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1674,7 +1674,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vse
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -1771,7 +1771,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_sharded_topoOrdered_vse
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -1858,11 +1858,11 @@ theorem compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bit
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1879,7 +1879,7 @@ theorem compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bit
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -1970,7 +1970,7 @@ theorem compiled_frontend_outer_zk_compiledLeaf_sharded_topoOrdered_vset_e2e_bit
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2036,11 +2036,11 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2058,7 +2058,7 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -2151,7 +2151,7 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2212,11 +2212,11 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2233,7 +2233,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -2326,7 +2326,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_sharded_topoOrdered_vset_e2e
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdShardedTopoFails hΩ cfg view hashedBlobs refs b₀ entries Dep
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2391,7 +2391,7 @@ def FrontendPcdCatalogVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (ch : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
   PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l ∨
-  (∃ (dF : Digest8) (p : List ℕ) (n : ByteNode) (dV : Digest8),
+  (∃ (dF : Digest16) (p : List ℕ) (n : ByteNode) (dV : Digest16),
     ClaimsFor entryIdxF dF claimsF ∧
     p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧ IsVmNode kA kV n ∧
     ClaimsFor idxV dV n.2.1 ∧
@@ -2413,7 +2413,7 @@ theorem not_frontendPcdCatalogVSetFails_of_not_front_and_inner
     {entryIdxF : ℕ} {claimsF : ByteArray}
     {kA kV : Key} {idxV : ℕ}
     {ch : Log ByteAns → ByteNode → List ByteNode} {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
-    (hFrontOk : ∀ dF : Digest8, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF)
+    (hFrontOk : ∀ dF : Digest16, ClaimsFor entryIdxF dF claimsF → CompiledElabIxonLiteConclusion dF)
     (hInnerOk : ¬ PcdCatalogVSetFails hΩ sem batchClaim ValidElem kA kV idxV ch n₀ d l) :
     ¬ FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
       entryIdxF claimsF kA kV idxV ch n₀ d l := by
@@ -2456,7 +2456,7 @@ theorem prob_frontendOuterJoint_catalog_union_le
         specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
         out.2 = true ∧
         (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-          (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+          (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
             ¬ CompiledElabIxonLiteConclusion dF) ∨
           FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
             entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2464,7 +2464,7 @@ theorem prob_frontendOuterJoint_catalog_union_le
         verifyMF specO adv outF outerOut V_I rootI) [] ≤
     prob (fun r l =>
         AcceptedBatchInWithCap rowCapF keyF l r.1.1 (outF (r.1.2.1, r.1.2.2.2)) ∧
-        ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
+        ∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (r.1.2.1, r.1.2.2.2)).1 ∧
           ¬ CompiledElabIxonLiteConclusion dF)
       (byteExperiment verifyMF
         (keyedAdversary keyF sysF TF (frontendJointFrontAdv setupAV specO adv))
@@ -2526,7 +2526,7 @@ variable
     (hbaseF : Pinned.keyedBaseOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+    (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF = true)
     (hTF : fixedTraceOk sysF
       (FixedTables.fixedTrace sysF
@@ -2589,11 +2589,11 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_1
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2610,7 +2610,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_1
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -2707,7 +2707,7 @@ theorem compiled_frontend_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_1
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2772,11 +2772,11 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2794,7 +2794,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -2891,7 +2891,7 @@ theorem compiled_frontend_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_12
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -2973,11 +2973,11 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_st
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2994,7 +2994,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_st
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -3087,7 +3087,7 @@ theorem compiled_frontend_outer_zk_handwritten_aggr_catalog_vset_e2e_bits_123_st
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))
@@ -3151,11 +3151,11 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_str
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -3173,7 +3173,7 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_str
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCapV :
       groupedCallDepth rowCapV
@@ -3266,7 +3266,7 @@ theorem compiled_frontend_outer_zk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_str
                 specO.OuterAccepts out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) l ∧
                 out.2 = true ∧
                 (¬ specO.OuterStmt out.1.2.1.1.2 (outerOut (out.1.1, out.1.2.1.2)) ∨
-                  (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                  (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                     ¬ CompiledElabIxonLiteConclusion dF) ∨
                   FrontendPcdCatalogVSetFails hΩ sem batchClaim ValidElem
                     entryIdxF (outF (out.1.1, out.1.2.1.2)).1 kA kV idxV ch (rootI out.1) d l))

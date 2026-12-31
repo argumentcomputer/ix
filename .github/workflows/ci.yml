@@ -1979,7 +1979,15 @@ jobs:
             Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel \
             Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.CellsGroundedSound \
             IxCCCorrect.CellsGroundedBytesSound IxCCCorrect.Ep1Bridge.CellsShipped \
-            Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey
+            Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
+            Ix.Cert.Aggr.V7ChildAudit Ix.Cert.Aggr.V7ChildChainAudit Ix.Cert.Aggr.V7QuadAudit \
+            Ix.Cert.Aggr.V7PairAudit IxCCAiur.Compression.Refine.Aggr.KeyIdentity \
+            IxCCAiur.Compression.Refine.Aggr.ShapesStructural64 IxCCAiur.Compression.Refine.Aggr.ShapesClaims \
+            IxCCAiur.Compression.Refine.Aggr.ShapesWrap IxCCAiur.Compression.Oracle.RefG.CombineG \
+            IxCCAiur.Compression.Oracle.RefG.FixedObservedG \
+            IxCCAiur.Compression.Refine.EndToEnd.StreamPreparedWitness \
+            IxCCAiur.IxVM.V7VerifiedChain Ix.Cert.IxVMBridge.WhirDispatch \
+            CryptixProofs.CertiWHIR.P3.WhirExt5Sound
       - name: Run compiled IxCCAiur LSpec runtime test suite
         run: IxCCAiur/.lake/build/bin/ixcc-aiur-tests --threads 8
       - name: Check CLI theorem citations, 84-path accept ledger, and the claim binder inventory
@@ -2032,7 +2040,7 @@ jobs:
           printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
           lake -d IxCCAiur env "$PWD/.lake/build/bin/kernel-replay" --jobs 16 \
             --tree IxCCAiur/IxCCAiur:IxCCAiur
-          lean --run Scripts/CheckNonVacuityWitnesses.lean --check
+          lake env lean --run Scripts/CheckNonVacuityWitnesses.lean --check
       - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)
         env:
           IX_CARGO_PROFILE: release-fast

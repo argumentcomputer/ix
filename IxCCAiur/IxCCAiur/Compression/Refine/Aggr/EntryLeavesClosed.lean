@@ -1,29 +1,53 @@
-import IxCCAiur.Compression.Refine.Aggr.Entry
-import IxCCAiur.Compression.Refine.Aggr.ShapesParse
 import IxCCAiur.Compression.Refine.SysDes.Claims
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
+import IxCCAiur.Compression.Refine.ProofDes.Leaves
 
-/-! # Unconditional closure of `Refine.Aggr.EntryLeaves` (`Refine.Aggr.EntryLeavesClosed`)
-
-Discharges both 64-byte `B2M16` blob-reader leaves of `Refine.Aggr.EntryLeaves`
-(`Aggr/Entry.lean`), and refines `Aggregation::aggr_pack_address` on 64-byte addresses:
-
-* `read_address`: `Aggregation::aggr_read_address` reads 64 bytes into a `RepAddr64` pointer
-  and returns `Stream m (l.drop 64) rest` (`Refine.Aggr.B2M16.read_address64_refines`).
-* `read_u64`: `ProofDeserialize::read_u64` consumes 8 bytes from a stream without mutating the
-  heap (`Refine.SysDes.read_u64_obs`).
-* `aggr_pack_address_spec`: `Aggregation::aggr_pack_address` packs bytes `0..31` of a
-  `RepAddr64` address into `wordsV (addrWords a.toList)` without mutating the heap. -/
+/-! The executed entry reads two 64-byte key addresses and two eight-byte
+indices. Each address reader returns a typed pointer into the new heap.
+The optional hint index is proved separately from the full key-address check. -/
 
 set_option autoImplicit false
-set_option maxRecDepth 100000
+set_option maxRecDepth 8192
 
 namespace Refine.Aggr
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open StarkWire CompressWrapPure
 open MultiStark (F)
+open StarkWire CompressWrapPure AggregatePure WireBridge
 open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Leaf (Stream)
+open B2M16 (RepAddr64 addr64OfList read_address64_refines)
+
+structure EntryLeaves : Prop where
+  read_address : ∀ {l : List UInt8} {s addr rest : SourceValue F}
+      {h m : Heap F} {cs : List (Call F)},
+    Stream h l s →
+    ObsFn W "Aggregation::aggr_read_address" [s] h (.tuple [addr, rest]) m cs →
+    Heap.Extends h m ∧ 64 ≤ l.length ∧
+      RepAddr64 m (addr64OfList (l.take 64)) addr ∧ Stream m (l.drop 64) rest
+  read_u64 : ∀ {l : List UInt8} {s w rest : SourceValue F} {h m : Heap F} {cs : List (Call F)},
+    Stream h l s → ObsFn W "ProofDeserialize::read_u64" [s] h (.tuple [w, rest]) m cs →
+    m = h ∧ Stream h (l.drop 8) rest
+
+theorem entryLeaves_closed : EntryLeaves where
+  read_address := fun stream read => by
+    obtain ⟨ext, len, _, _, eq, rep, tail⟩ := read_address64_refines stream read
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at eq
+    obtain ⟨rfl, rfl⟩ := eq
+    exact ⟨ext, len, rep, tail⟩
+  read_u64 := fun stream read => by
+    obtain ⟨rfl, _, _, _, _, _, _, _, _, _, _, rfl, hr, tail⟩ :=
+      Refine.SysDes.read_u64_obs stream read
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+    obtain ⟨-, rfl⟩ := hr
+    exact ⟨rfl, by simpa using tail⟩
+
+/-- info: 'Refine.Aggr.entryLeaves_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms entryLeaves_closed
+
+set_option maxRecDepth 100000
+
 open Refine.Aggr.B2M16 (Addr64 RepAddr64 addr64V projectValue_addr64V read_address64_refines)
 open Refine.Aggr.Blake2b512 (u8_toField_w)
 open IxVM.Refinement.Ingress (bv ok_inj binop_add binop_mul)
@@ -146,27 +170,8 @@ theorem aggr_pack_address_spec {a : Addr64} {addr r : SourceValue F} {h h' : Hea
   simp only [wordsV, addrWords]
   repeat rw [hgetD _ (by decide)]
 
-/-- **Unconditional inhabitant of `Refine.Aggr.EntryLeaves`**: discharges both
-`read_address` and `read_u64` with zero open assumptions. -/
-theorem entryLeaves_closed : EntryLeaves where
-  read_address := fun hs ob => by
-    obtain ⟨ext, h64, av, restV, hr, hrep, hst⟩ := read_address64_refines hs ob
-    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
-    obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ext, h64, hrep, hst⟩
-  read_u64 := fun hs ob => by
-    obtain ⟨rfl, b0, b1, b2, b3, b4, b5, b6, b7, l', q, rfl, hr, hq⟩ :=
-      Refine.SysDes.read_u64_obs hs ob
-    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
-    obtain ⟨-, rfl⟩ := hr
-    exact ⟨Heap.Extends.refl _, by simpa using hq⟩
-
 /-- info: 'Refine.Aggr.aggr_pack_address_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggr_pack_address_spec
-
-/-- info: 'Refine.Aggr.entryLeaves_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms entryLeaves_closed
 
 end Refine.Aggr

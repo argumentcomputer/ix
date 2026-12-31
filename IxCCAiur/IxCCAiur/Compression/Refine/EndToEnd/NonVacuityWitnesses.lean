@@ -1,3 +1,5 @@
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedLegacy
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMLegacyLink
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
@@ -1949,7 +1951,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
                    (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
                      (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
                  idxV lf.2 →
-               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
+               ∃ dd : Ix.Cert.IxVMBridge.Digest16,
                  lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
                  Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) →
         ∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
@@ -1962,7 +1964,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
                    (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
                      (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
                  idxV lf.2 →
-               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
+               ∃ dd : Ix.Cert.IxVMBridge.Digest16,
                  lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
                  Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) ∧
       (IxCC.AiurBackend.ShippedLinkGate.v7InlinedFnCount = 1710 ∧

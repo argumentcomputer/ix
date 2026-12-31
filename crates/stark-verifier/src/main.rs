@@ -13,7 +13,10 @@ use aiur::{
   field::FieldBackend,
   trace::{
     TracePlan,
-    stark::{Backend, Parameters, planning::Options},
+    stark::{
+      Backend, Parameters, V7Backend, V7Parameters, V7Retention,
+      decode_v7_batch_proof, planning::Options,
+    },
   },
 };
 use multi_stark::{
@@ -31,6 +34,8 @@ use std::{
   path::Path,
   time::Instant,
 };
+
+use stark_verifier::v7::{V7_AGGR_ENTRY, V7_AGGR_WORDS, v7_vk_to_bytes};
 
 mod compress_wrap_cli;
 
@@ -290,12 +295,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = Path::new(cli.get(3).ok_or("missing output directory")?);
     std::fs::create_dir_all(out)?;
     let plan = TracePlan::new(&program, trace)?;
-    let backend =
-      Backend::for_batch_verification(&plan, Parameters::default())?;
-    let entry = &program.program().entries[0].name;
-    let claim = backend.claim(entry, &[Val::ZERO; 16], &[])?;
     use multi_stark::p3_field::PrimeField64;
-    let key = backend.verifying_key_bytes()?;
+    let (claim, key) = if program.entry(V7_AGGR_ENTRY).is_ok() {
+      let params = V7Parameters::INNER_ARITY16_DEFAULT;
+      let backend = V7Backend::for_batch_verification(&plan, params)?;
+      (
+        backend.claim(V7_AGGR_ENTRY, &[Val::ZERO; V7_AGGR_WORDS], &[])?,
+        v7_vk_to_bytes(backend.system(), params)?,
+      )
+    } else {
+      let backend =
+        Backend::for_batch_verification(&plan, Parameters::default())?;
+      let entry = &program.program().entries[0].name;
+      (
+        backend.claim(entry, &[Val::ZERO; 16], &[])?,
+        backend.verifying_key_bytes()?,
+      )
+    };
     std::fs::write(out.join("key.bin"), &key)?;
     write_json(
       &out.join("identity.json"),
@@ -309,6 +325,79 @@ fn main() -> Result<(), Box<dyn Error>> {
   let invocation = stark_verifier::Invocation::load(
     cli.get(3).ok_or("missing invocation")?.as_ref(),
   )?;
+  // The release aggregation package uses segmented v7, including for
+  // a one-shard fixture. Only explicitly legacy packages take the v6 path.
+  if program.entry(V7_AGGR_ENTRY).is_ok() {
+    if invocation.entry != V7_AGGR_ENTRY
+      || invocation.args.len() != V7_AGGR_WORDS
+      || invocation.args.iter().any(|&word| word > u64::from(u32::MAX))
+    {
+      return Err("expected ix_aggr_v7 and 32 u32 digest words".into());
+    }
+    let args = program.field().decode(&invocation.args)?;
+    let params = V7Parameters::INNER_ARITY16_DEFAULT;
+    let plan = TracePlan::new(&program, trace)?;
+    if mode == "verify" {
+      let backend = V7Backend::for_batch_verification(&plan, params)?;
+      let claim = backend.claim(V7_AGGR_ENTRY, &args, &[])?;
+      let bytes = std::fs::read(cli.get(4).ok_or("missing v7 proof")?)?;
+      let proof = decode_v7_batch_proof(&bytes)?;
+      if proof.to_bytes()? != bytes {
+        return Err("noncanonical v7 proof".into());
+      }
+      backend.verify_batch(&[claim], &proof)?;
+      println!("verified v7 aggregation proof (artifact {artifact})");
+      return Ok(());
+    }
+    if mode != "execute" && mode != "prove" {
+      return Err("use cases, execute, prove or verify for ix_aggr_v7".into());
+    }
+    let hints = stark_verifier::prepare(&program, &invocation.streams)?;
+    let record = hints.execute(V7_AGGR_ENTRY, args.clone())?;
+    if !record.output.is_empty() {
+      return Err("aggregation must return unit".into());
+    }
+    if mode == "execute" {
+      println!("accepted v7 aggregation invocation");
+      return Ok(());
+    }
+    let out = Path::new(cli.get(4).ok_or("missing output directory")?);
+    if cli.len() != 5 {
+      return Err("v7 fixture proving takes PACKAGE INPUT OUTPUT".into());
+    }
+    let backend = V7Backend::for_batch(&plan, params)?;
+    let claim = backend.claim(V7_AGGR_ENTRY, &args, &[])?;
+    let layout = backend.cell_budget_layout(&record, 350_000_000, 1 << 21)?;
+    let run = backend.prove_incremental(
+      &record,
+      V7_AGGR_ENTRY,
+      &args,
+      &[],
+      &layout,
+      V7Retention::DropAll,
+      false,
+    )?;
+    let claims = [claim];
+    backend.verify_batch(&claims, &run.proof)?;
+    std::fs::create_dir_all(out)?;
+    std::fs::write(out.join("proof.bin"), run.proof.to_bytes()?)?;
+    std::fs::write(
+      out.join("key.bin"),
+      v7_vk_to_bytes(backend.system(), params)?,
+    )?;
+    std::fs::write(
+      out.join("claims.bin"),
+      stark_verifier::claims_bytes(&claims),
+    )?;
+    stark_verifier::Invocation {
+      entry: invocation.entry,
+      args: invocation.args,
+      streams: Default::default(),
+    }
+    .store(&out.join("public.ixi"))?;
+    println!("proved and self-verified v7 aggregation fixture");
+    return Ok(());
+  }
   if ![
     "MultiStark::verify_multi_stark_proof",
     "MultiStark::ix_aggr",

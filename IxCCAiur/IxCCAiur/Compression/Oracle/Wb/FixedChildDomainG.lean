@@ -75,7 +75,7 @@ open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiF
 open Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.ProgramBridge (ClaimsForOf tupleWords claimFpOf digestPair claimFpOf_digestPair)
 open Ix.Cert.Aggr (ixAggrEntry)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
@@ -625,8 +625,8 @@ def LeafChildGatesG (G : ByteOracleFn) (kA kV : Key) (idxV : Nat) (kb : ByteArra
       (aiurProfile kV).pinnedBatchCheckWeakOf kV sysV G (pinnedBatchOf node.2.2) = true) ∧
     familyGateWeak (aiurProfile kV) kV proofMessagesBytes node = true ∧
     batchPolicyOk kV (proofMessagesBytes node.2.2) node.2.2 = true ∧
-    (∃ d : Digest8, ClaimsFor idxV d node.2.1 ∧ od = digest32OfDigest8G d ∧
-      batchClaimsFp (pinnedBatchOf node.2.2).batch.preamble = [claimFp idxV d]) ∧
+    (∃ d : Digest8, ClaimsFor8 idxV d node.2.1 ∧ od = digest32OfDigest8G d ∧
+      batchClaimsFp (pinnedBatchOf node.2.2).batch.preamble = [claimFp8 idxV d]) ∧
     ((batchQuotientDomainOk kV node.2.2 = true ∨ batchLogDegLeB 23 node.2.2 = true) →
       verifyBatchBytesPinnedOf G node.1 node.2.1 node.2.2 = true ∧
       (aiurProfile kV).verifyBytesPinnedOf G node.1 node.2.1
@@ -693,7 +693,7 @@ theorem leafChildGatesG_of_weak {G : ByteOracleFn} {kb c p : ByteArray} {od : Di
     (hvm : IsVmNode kA kV (kb, c, p))
     (hweak : p.size < 2 ^ 40 →
       verifyBatchBytesPinnedWeakOf G kb c p = true ∧
-      ∃ d : Digest8, ClaimsFor idxV d c ∧ od = digest32OfDigest8G d) :
+      ∃ d : Digest8, ClaimsFor8 idxV d c ∧ od = digest32OfDigest8G d) :
     LeafChildGatesG G kA kV idxV kb od (kb, c, p) := by
   refine ⟨rfl, hvm, fun hp => ?_⟩
   obtain ⟨hw, d, ⟨row, hrow, hfp⟩, hod⟩ := hweak hp
@@ -701,7 +701,7 @@ theorem leafChildGatesG_of_weak {G : ByteOracleFn} {kb c p : ByteArray} {od : Di
   obtain ⟨-, -, _, _, _, _, batch, -, -, -, hcl, -, hb, -, -, hpre, -, -⟩ :=
     Profile.verifyBytesPinnedOf_acceptsWith (qlog := fun _ => 0) hv
   cases hcl.symm.trans hrow
-  have hbc : batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp idxV d] := by
+  have hbc : batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp8 idxV d] := by
     simp [pinnedBatchOf, hb, Ix.Cert.IxVMBridge.batchClaimsFp_eq, hpre, hfp]
   obtain ⟨hfgw, hpol⟩ := familyGateWeak_of_weakOf hdecV hrV hw
   refine ⟨hw, hv, fun _ hS => verifyBatchBytesPinnedWeakOf_to_pinnedBatchCheck hdecV hS hw,

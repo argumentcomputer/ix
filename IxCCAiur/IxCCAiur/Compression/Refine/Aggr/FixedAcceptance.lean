@@ -14,7 +14,7 @@ open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge WireBridge.FixedChild Refine.Lenient
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Refine.EndToEnd.CompiledIxVMFixedLeaf (public_claim preamble)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
@@ -51,8 +51,8 @@ theorem output {kb cb : ByteArray} {B : BatchProof} {idx : Nat} {c : U64List}
     (same : CompressWrapPure.batchClaims B.headers = .cons c .nil)
     (eq : out = wordsV (aggrClaimDigest c 2))
     (accepted : accepts kb cb (FixedBatch.encoded B) = true) :
-    ∃ d : Digest8, ClaimsFor idx d cb ∧ out = wordsV (digest32OfDigest8 d) ∧
-      batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp idx d] := by
+    ∃ d : Digest8, ClaimsFor8 idx d cb ∧ out = wordsV (digest32OfDigest8 d) ∧
+      batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp8 idx d] := by
   have run := run_of_accepts accepted
   simp only [checkClaim, Bool.and_eq_true, beq_iff_eq] at claim
   obtain ⟨d, hc, hd⟩ := public_claim run claim.1 claim.2

@@ -186,8 +186,8 @@ def checks (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
     ("hbase: Pinned.keyedBaseOk", Ix.Cert.MultiStark.Pinned.keyedBaseOk key),
     ("hplain: Pinned.keyedPlainOk", Ix.Cert.MultiStark.Pinned.keyedPlainOk key),
     ("hfixed: Pinned.noFixedOk = false", !Ix.Cert.MultiStark.Pinned.noFixedOk key),
-    ("hroot: rootChecksFields8B",
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    ("hroot: rootChecksFields16B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     ("package bytes = encoding of this link's per-chip certificate",
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes),
@@ -396,8 +396,8 @@ def v7Checks (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
       match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key pins.vkV7Bytes with
       | some k => checkV7KeyDecodedPin pins.vkV7Bytes k pins.vkB2m16Hex pins.vk64B2m16Hex
       | none => false),
-    ("hroot: rootChecksFields8B",
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    ("hroot: rootChecksFields16B",
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     ("package bytes = encoding of this link's per-chip certificate",
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes),

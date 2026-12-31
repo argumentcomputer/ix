@@ -238,11 +238,11 @@ theorem linkPasses_backward_any_entry {wFinal wOrig : World F}
 over `LinkPassesBundle` (zero external callers; superseded by `PrimLinkBridges` and `certifiedLinkFns`). -/
 theorem linkPasses_backward_paramsEntry {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
-    (i : Nat) {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h h' : Heap F}
+    (i : Nat) {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : F} {h h' : Heap F}
     (ev : EvalFn wFinal (qualified (entryName i))
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map Value.field) h (.tuple []) h') :
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Value.field) h (.tuple []) h') :
     EvalFn wOrig (qualified (entryName i))
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map Value.field) h (.tuple []) h' :=
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Value.field) h (.tuple []) h' :=
   linkPasses_backward_any_entry bundle i ev
 
 /-- **DEPRECATED (`S5-15`)** legacy two-branch 5-linker backward simulation for field-returning

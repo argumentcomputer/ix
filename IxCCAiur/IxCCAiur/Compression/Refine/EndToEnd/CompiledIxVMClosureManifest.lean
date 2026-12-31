@@ -1,3 +1,5 @@
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedLegacy
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMLegacyLink
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
@@ -130,14 +132,14 @@ def roots : Array Lean.Name := #[
   ``IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound,
   ``IxCC.AiurBackend.StreamBindings.GuardedLinked.sound,
   ``IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
-  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields8_of_checkLinked,
-  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields16_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
-  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
@@ -300,7 +302,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields16_of_checkLinked_pinned,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_leaf_vset_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked,

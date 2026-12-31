@@ -100,7 +100,7 @@ def ixvmClaimsBytes (ixvmEntry : Nat) (claim : Ix.Claim) : ByteArray :=
   let claimVec := Aiur.buildClaim ixvmEntry (IxVM.ClaimHarness.packedDigestKey digest) #[]
   MultiStark.serializeClaims #[claimVec]
 
-/-- Canonical serialized batch claims (`Vec<Vec<Val>>`) for a `MultiStark::ix_aggr`
+/-- Canonical serialized batch claims (`Vec<Vec<Val>>`) for a `MultiStark::ix_aggr_v7`
 proof of raw output statement bytes `outClaimBytes` under `allowed` and `aggrEntry`. -/
 def aggrClaimsBytes (allowed : ByteArray) (aggrEntry : Nat) (outClaimBytes : ByteArray) :
     ByteArray :=

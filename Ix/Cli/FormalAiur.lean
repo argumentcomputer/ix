@@ -729,13 +729,13 @@ private def skipBranchTests : Aiur.Ixon.GetM Unit := do
 
 private structure DecodedFnAbi where
   name : String
-  paramsAre8Fields : Bool
+  paramsAre16Fields : Bool
   resultIsUnit : Bool
 
 private structure DecodedEntryAbi where
   name : String
   fnIdx : Nat
-  inputsAre8Fields : Bool
+  inputsAre16Fields : Bool
   outputIsUnit : Bool
 
 private structure InspectedCompiledPackage where
@@ -803,7 +803,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
         | _ => let _ ← Aiur.Ixon.getNat; let _ ← Aiur.Ixon.getNat; let _ ← Aiur.Ixon.getNat
       functions := functions.push {
         name
-        paramsAre8Fields := params.size == 8 && params.all (· == .field)
+        paramsAre16Fields := params.size == 16 && params.all (· == .field)
         resultIsUnit := res == .unitTuple
       }
     -- enums
@@ -851,7 +851,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
       entries := entries.push {
         name
         fnIdx
-        inputsAre8Fields := inputs.size == 8 && inputs.all (· == .field)
+        inputsAre16Fields := inputs.size == 16 && inputs.all (· == .field)
         outputIsUnit := match output with | none | some .unitTuple => true | some _ => false
       }
     let programEnd := (← get).pos
@@ -879,7 +879,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
 checks `IXAIURP\0` package magic, exact `package_blake3` and `package_bytes`, decodes the
 embedded `program` section to verify exact `program_blake3` and `program_bytes`, and (unless
 `allowUncertified = true`) enforces fail-closed certified-build provenance, row-cap /
-parametric clock bounds, and `--params-entry` bytecode ABI invariants (8 Field -> unit entry,
+parametric clock bounds, and `--params-entry` bytecode ABI invariants (16 Field -> unit entry,
 all 5 `ixvm.params.*` channels, zero `ixcc.guess.*` channels). -/
 def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteArray)
     (allowUncertified : Bool := false) (target : CompiledPinTarget := {}) :
@@ -906,8 +906,8 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
     | none =>
       abiFailures := abiFailures.push s!"entry '{pin.entry}' not found in decoded artifact"
     | some e =>
-      unless e.inputsAre8Fields && e.outputIsUnit do
-        abiFailures := abiFailures.push s!"entry '{pin.entry}' must take 8 Field inputs and return unit"
+      unless e.inputsAre16Fields && e.outputIsUnit do
+        abiFailures := abiFailures.push s!"entry '{pin.entry}' must take 16 Field inputs and return unit"
       if let some pinnedIdx := pin.entryIndex? then
         unless e.fnIdx == pinnedIdx do
           abiFailures := abiFailures.push s!"entry '{pin.entry}' function index {e.fnIdx} disagrees with pin entry_index {pinnedIdx}"
@@ -915,8 +915,8 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
       | none =>
         abiFailures := abiFailures.push s!"entry '{pin.entry}' references invalid function {e.fnIdx}"
       | some f =>
-        unless f.paramsAre8Fields && f.resultIsUnit do
-          abiFailures := abiFailures.push s!"function '{f.name}' for '{pin.entry}' must take 8 Field params and return unit"
+        unless f.paramsAre16Fields && f.resultIsUnit do
+          abiFailures := abiFailures.push s!"function '{f.name}' for '{pin.entry}' must take 16 Field params and return unit"
     unless inspected.guessChannels.isEmpty do
       abiFailures := abiFailures.push s!"artifact uses uncertified guess hint channel(s): {", ".intercalate inspected.guessChannels.toList}"
     let mut missingParams : Array String := #[]

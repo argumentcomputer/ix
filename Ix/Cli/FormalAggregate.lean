@@ -631,9 +631,9 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-/-- Extract the 8 packed Goldilocks words (`words[2..10]`) of the embedded `allowed` identity
-digest from an 18-word `MultiStark::ix_aggr` claim inside a raw Protocol `v6` `BatchPreamble`
-(returns `none` on malformed/truncated preambles or if no 18-word function-channel claim is
+/-- Extract the 16 packed Goldilocks words (`words[2..18]`) of the embedded `allowed` identity
+digest from a 34-word `MultiStark::ix_aggr_v7` claim inside a raw Protocol `v6` `BatchPreamble`
+(returns `none` on malformed/truncated preambles or if no 34-word function-channel claim is
 present). Used for fail-closed cross-backend diagnostics (`IxVM-C` vs `--ixvm-a`). -/
 def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) := Id.run do
   let readU64 (pos : Nat) : Option (Nat × Nat) :=
@@ -661,11 +661,11 @@ def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) 
     for _ in [0:claimCount] do
       let some (wLen, p5) := readU64 pos | return none
       if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then return none
-      if wLen == 18 then
+      if wLen == BatchVerifier.aggregationClaimLength then
         let some (w0, _) := readU64 p5 | return none
         if w0 == Aiur.functionChannel.n then
-          let mut words : Array Nat := Array.mkEmpty 8
-          for i in [0:8] do
+          let mut words : Array Nat := Array.mkEmpty 16
+          for i in [0:16] do
             let some (wi, _) := readU64 (p5 + (2 + i) * 8) | return none
             words := words.push wi
           return some words

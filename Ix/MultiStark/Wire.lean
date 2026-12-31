@@ -22,13 +22,9 @@ def serializeClaims (claims : Array (Array Aiur.G)) : ByteArray := Id.run do
       out := out ++ u64le g.val.toNat
   return ⟨out⟩
 
-/-- Pack the first 32 bytes of `B2M16(bytes)` (`Address.b2m16`) as eight little-endian
-`u32` Goldilocks elements, matching `B2M16::pack_digest` and `streams::digest_key`. -/
+/-- Full B2M16 commitment in the same order as the v7 aggregation circuit. -/
 def digestGs (bytes : ByteArray) : Array Aiur.G :=
-  let h := (Address.b2m16 bytes).hash.data
-  (Array.range 8).map fun i =>
-    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
-      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+  Aiur.packDigestWords (Address.b2m16 bytes)
 
 def verifierPubInput (vkBytes claimBytes : ByteArray) : Array Aiur.G :=
   digestGs vkBytes ++ digestGs claimBytes

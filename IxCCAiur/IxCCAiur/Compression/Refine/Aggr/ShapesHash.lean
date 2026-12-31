@@ -151,9 +151,9 @@ theorem packDigest_agree :
   prepare name hn := (packDigest_fn_agree name hn).1
   closed name hn := (packDigest_fn_agree name hn).2
 
-/-- Word `k` of the packed digest of the bytes of a chaining value is that word's value. -/
+/-- A historical BLAKE3 chaining value has eight words. Their indices embed into the full packer. -/
 theorem packDigest_cvBytes (cv : _root_.Blake3.Pure.CV) (k : Fin 8) :
-    IxVM.Refinement.packDigest ⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ k =
+    IxVM.Refinement.packDigest ⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ ⟨k.val, Nat.lt_trans k.isLt (by decide)⟩ =
       ((cv[k.val]).toNat : F) := by
   unfold IxVM.Refinement.packDigest
   dsimp only

@@ -118,10 +118,12 @@ private def logStage (t0 : Nat) (msg : String) : IO Unit := do
   IO.println s!"[+{(now - t0) / 1000}s] {msg}"
   (← IO.getStdout).flush
 
-private def pinned (pin : Lean.Json) (path field : String) : IO ByteArray := do
+/-- The closure, package and key columns contain 32-byte BLAKE3 file digests.
+Root addresses and the separate vk-b2m16 rows use the 64-byte address codec. -/
+private def readBlake3Pinned (pin : Lean.Json) (path field : String) : IO ByteArray := do
   let bytes ← IO.FS.readBinFile path
   let digest ← IO.ofExcept ((pin.getObjVal? field).bind Lean.Json.getStr?)
-  unless (Ixon.Address.blake3Pure bytes).toHex == digest do
+  unless Driver.blake3Hex bytes == digest do
     throw <| IO.userError s!"{path} does not match {field}"
   return bytes
 
@@ -955,7 +957,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}",
       "    {ex : Aiur.Execution.Export Fp} {sys : System Goldilocks Digest}",
       "    {fixedMaps : List FixedMapMeta} {pinnedVkDigest : ByteArray}",
-      "    (hProg : IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry cert)",
+      "    (hProg : IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry cert)",
       "    (hid : id = Ix.Cert.MultiStark.FormalKey.buildIdOf (certBytecodeOf cert ex))",
       "    (hfm : Ix.Cert.MultiStark.FormalKey.fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps)",
       "    (hRomW : Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan (certBytecodeOf cert ex) cert.plan = ixvmCRomWidths)",
@@ -970,9 +972,9 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    (hft : Ix.Cert.MultiStark.FormalKey.fixedTablesCheck (certBytecodeOf cert ex)",
       "      (Aiur.Optimized.Depth.system cert.cfg cert.prepared.system)",
       "      (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex)) = true)",
-      "    (hroot : IxCCAiur.IxVM.CompiledChain.rootChecksFields8B cert",
+      "    (hroot : IxCCAiur.IxVM.CompiledChain.rootChecksFields16B cert",
       "      (Ix.Cert.IxVMBridge.callableIndexFast (certBytecodeOf cert ex)) 0 = true)",
-      "    (ks : KeyStructuralHook ixvmCKey sys ConsumerKeyCheck.ixvmClaimLength)",
+      "    (ks : KeyStructuralHook ixvmCKey sys ConsumerKeyCheck.ixvmClaimLengthV7)",
       "    (fc : FixedCommitHook ixvmCKey sys",
       "      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys",
       "        (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables))",
@@ -981,7 +983,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys",
       "      (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables",
       "    KeyDigestHook (encodeKey ixvmCKey) pinnedVkDigest ∧",
-      "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey ixvmCKey) = true ∧",
+      "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey ixvmCKey) = true ∧",
       "    let prof := Ix.Cert.MultiStark.Pinned.aiurProfile ixvmCKey",
       "    let N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
       "    let NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
@@ -994,7 +996,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)",
       "          let p := Cryptix.CertiFRI.Oracle.OracleComp.prob (fun r l =>",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l r.1.1 (out r.1.2) ∧",
-      "              ∃ d : Ix.Cert.IxVMBridge.Digest8, Ix.Cert.IxVMBridge.ClaimsFor 0 d (out r.1.2).1 ∧",
+      "              ∃ d : Ix.Cert.IxVMBridge.Digest16, Ix.Cert.IxVMBridge.ClaimsFor 0 d (out r.1.2).1 ∧",
       "                ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ d)",
       "            (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyedAdversary ixvmCKey sys T adv)",
       "              fun p => (p.1, Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (out p.2).2.2)) []",
@@ -1013,7 +1015,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}",
       "    {ex : Aiur.Execution.Export Fp} {sys : System Goldilocks Digest}",
       "    {fixedMaps : List FixedMapMeta} {pinnedVkDigest : ByteArray}",
-      "    (hProg : IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry cert)",
+      "    (hProg : IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry cert)",
       "    (hid : id = Ix.Cert.MultiStark.FormalKey.buildIdOf (certBytecodeOf cert ex))",
       "    (hfm : Ix.Cert.MultiStark.FormalKey.fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps)",
       "    (hRomW : Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan (certBytecodeOf cert ex) cert.plan = ixvmCRomWidths)",
@@ -1028,9 +1030,9 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    (hft : Ix.Cert.MultiStark.FormalKey.fixedTablesCheck (certBytecodeOf cert ex)",
       "      (Aiur.Optimized.Depth.system cert.cfg cert.prepared.system)",
       "      (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex)) = true)",
-      "    (hroot : IxCCAiur.IxVM.CompiledChain.rootChecksFields8B cert",
+      "    (hroot : IxCCAiur.IxVM.CompiledChain.rootChecksFields16B cert",
       "      (Ix.Cert.IxVMBridge.callableIndexFast (certBytecodeOf cert ex)) 0 = true)",
-      "    (ks : KeyStructuralHook ixvmCKey sys ConsumerKeyCheck.ixvmClaimLength)",
+      "    (ks : KeyStructuralHook ixvmCKey sys ConsumerKeyCheck.ixvmClaimLengthV7)",
       "    (fc : FixedCommitHook ixvmCKey sys",
       "      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys",
       "        (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables))",
@@ -1039,7 +1041,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys",
       "      (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables",
       "    KeyDigestHook (encodeKey ixvmCKey) pinnedVkDigest ∧",
-      "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey ixvmCKey) = true ∧",
+      "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey ixvmCKey) = true ∧",
       "    let prof := Ix.Cert.MultiStark.Pinned.aiurProfile ixvmCKey",
       "    let N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
       "    let NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
@@ -1054,7 +1056,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "          let p := Cryptix.CertiFRI.Oracle.OracleComp.prob (fun out l =>",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l out.1.1 (outB out.1.2.1) ∧",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l out.1.1 (outA out.1.2.1) ∧",
-      "              ∃ dB dA : Ix.Cert.IxVMBridge.Digest8,",
+      "              ∃ dB dA : Ix.Cert.IxVMBridge.Digest16,",
       "                Ix.Cert.IxVMBridge.ClaimsFor 0 dB (outB out.1.2.1).1 ∧",
       "                Ix.Cert.IxVMBridge.ClaimsFor 0 dA (outA out.1.2.1).1 ∧",
       "                ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullTwoRunConclusion hΩ dA dB)",
@@ -1111,7 +1113,7 @@ def run (args : List String) : IO UInt32 := do
   let pinText ← IO.FS.readFile opts.pin
   let pin ← IO.ofExcept (Lean.Json.parse pinText)
   logStage t0 "checking closure BLAKE3 against pin..."
-  let bytes ← pinned pin opts.closure "closure_blake3"
+  let bytes ← readBlake3Pinned pin opts.closure "closure_blake3"
   let some (sched, _) ← IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)
     | throw <| IO.userError "missing embedded schedule"
   let ci := Driver.certifiedFrontInputs (some sched)
@@ -1159,7 +1161,7 @@ def run (args : List String) : IO UInt32 := do
     | some vkPath =>
       logStage t0 s!"loading pinned verifying key from {vkPath}..."
       let vkBytes ← IO.FS.readBinFile vkPath
-      let vkHex := (Ixon.Address.blake3Pure vkBytes).toHex
+      let vkHex := Driver.blake3Hex vkBytes
       unless expectedVkHex == some vkHex do
         throw <| IO.userError s!"--vk BLAKE3 mismatch: got {vkHex}, expected {expectedVkHex}"
       match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
@@ -1175,7 +1177,7 @@ def run (args : List String) : IO UInt32 := do
         logStage t0 s!"saved verifying key ({vkBytes.size} bytes) to {savePath}"
       pure k
   let vkBytes := encodeKey key
-  let vkHex := (Ixon.Address.blake3Pure vkBytes).toHex
+  let vkHex := Driver.blake3Hex vkBytes
   unless expectedVkHex == some vkHex do
     throw <| IO.userError s!"key BLAKE3 mismatch: got {vkHex}, expected {expectedVkHex}"
   if opts.fullGateChecks then
@@ -1191,7 +1193,7 @@ def run (args : List String) : IO UInt32 := do
   else
     logStage t0 "verifying fast pin & compile-chain invariants..."
     let pkgBytes ← IO.FS.readBinFile opts.package
-    let pkgHex := (Ixon.Address.blake3Pure pkgBytes).toHex
+    let pkgHex := Driver.blake3Hex pkgBytes
     let pinPkgHex := (pin.getObjValAs? String "package_blake3").toOption
     let keysPkgHex := ShippedLinkGate.keysField keysText "ixvm-c" 1
     unless pinPkgHex == some pkgHex && keysPkgHex == some pkgHex do

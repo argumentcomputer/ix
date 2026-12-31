@@ -5,7 +5,7 @@ set_option autoImplicit false
 /-! # Shared root-message checks for compiled programs
 
 The callable numbering and shape checks operate on bytecode and Goldilocks
-circuit data. Both the tuple and eight-field entry checks use these definitions.
+circuit data. Both the tuple and scalar entry checks use these definitions.
 -/
 
 namespace Ix.Cert.IxVMBridge
@@ -21,7 +21,7 @@ abbrev fieldTupleTy (n : ℕ) : Ty := .tuple (List.replicate n .field)
 def unitWireFp : WireValue Fp := ⟨fieldTupleTy 0, []⟩
 
 /-- The zero digest. -/
-def zeroDigest : Fin 8 → Fp := fun _ => 0
+def zeroDigest {n : Nat} : Fin n → Fp := fun _ => 0
 
 /-! ## A callable numbering computed once
 

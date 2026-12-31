@@ -3,26 +3,12 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtract
 import CryptixProofs.CertiFRI.P3.ByteTranscript
 
-/-! # End-to-end fixed 19-shape aggregation extraction and adaptive ROM risk bounds
+/-! # Fixed-tree observations and adaptive risk bounds
 
-Connects the deployed fixed-key verifier (`FixedVerifiedNode.extract`) and the
-well-founded 19-shape traversal (`FixedTraversal.extract_tree`, including
-Shapes `10–12` range trees and Shape `17` dynamic links) to compiled IxVM
-`VSet.{u}` leaf conclusions (`compiled_ixvm_leaf_sound_withCap_fromExport_perChip`).
-
-Every side condition is tracked explicitly rather than hidden or assumed:
-* per-node `VerifiedNode`, `retainedOkB (frequent cs) link.cert`, and
-  `SampleBound 64` (or `FixedSamples.Covered l cs`),
-* per-child `< 2^40` proof serialization bounds and optional strong
-  quotient-domain / `batchLogDegLeB 23` upgrades,
-* cryptographic leaf knowledge (`VmChildStatementWithCap`) and recursive
-  `TreeClosed` closure,
-* explicit BLAKE3 `Collision` on the exact hashed byte strings of the tree.
-
-For any `Q`-query adaptive adversary (without assuming independence across
-selected nodes), the joint event of a covered sampling miss on any node or a
-covered BLAKE3 collision among any tree's hashed bytes is bounded by
-`Q^2 / 2^257 + Q * (Q - 1) / 2^257`.
+This module proves trace extraction, key linkage and coverage for the legacy
+fixed traversal. `Collision64` concerns B2M16 prefixes in that format. The
+separate plain-input event uses BLAKE3. Applications to the full-width VM
+leaf theorem are kept in `CompiledIxVMFixedLegacy`.
 -/
 
 set_option autoImplicit false
@@ -41,13 +27,13 @@ open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteTranscript
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor callableIndexFast)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
-open IxCCAiur.IxVM.CompiledChain (VerifiedIxVMProgramFields8BoundedWithCap rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (VerifiedIxVMProgramFields16BoundedWithCap rootChecksFields16B)
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure WireBridge Refine.Lenient
 open Refine.Range (Collision Collision64)
 open Refine.Aggr.B2M16 (b2m16Prefix32Bytes)
@@ -387,139 +373,23 @@ theorem observations_of_deployed_fixed_fromExport_of_checks
   · exact .inr (.inl (by rwa [← hretEq cs]))
   · exact .inr (.inr hsamp)
 
-/-! ## Connecting reached IxVM leaves to compiled `VSet.{u}` conclusions -/
-
-/-- Upgrade any reached IxVM leaf `(leafOd, leafNode)` from `TreeSummary.leaves`
-(including Shape-12 assembled range roots) to `IxVMVSetFullLeafConclusion hΩ d`,
-given its `< 2^40` proof-size bound, the cryptographic leaf knowledge premise
-`VmChildStatementWithCap`, and the pinned per-chip compiled IxVM build. -/
-theorem leaf_vset_of_fixed_leaf
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {rowCap : Nat} {sourceV : Generic.Source Fp} {entryV : String}
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip sourceV entryV idV}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap sourceV entryV pcV.cert)
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip sourceV entryV groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hdecV : decodeKey kb = some kV)
-    (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    {leafOd : Digest32Words} {leafNode : ByteNode}
-    (hgates : LeafChildGates kA kV idxV kb leafOd leafNode)
-    (hfit : leafNode.2.2.size < 2 ^ 40)
-    (hknow : CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
-      (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
-        (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-      idxV leafNode) :
-    ∃ d : Digest8, leafOd = digest32OfDigest8 d ∧ IxVMVSetFullLeafConclusion hΩ d := by
-  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  obtain ⟨_, _, _, hsound⟩ := compiled_ixvm_leaf_sound_withCap_fromExport_perChip
-    Ix.Kernel.VSet.{u} hProg hbV hkV hsV hdecV hfixedV hrootV hpinV
-  obtain ⟨-, hvm, B, -, -, hsize, hsmall⟩ := hgates
+/-- At the same proof-size bound used for extraction, an actual legacy leaf
+gate recovers a ten-field row. Its bytes cannot instantiate a full-width VM
+claim, even if the entry index and all eight low words match. -/
+theorem legacy_fixed_leaf_excludes_v7 {od : Digest32Words} {node : ByteNode}
+    {idx : Nat} {d : Digest16} (gates : LeafChildGates kA kV idxV kb od node)
+    (hfit : node.2.2.size < 2 ^ 40) :
+    ¬ ClaimsFor idx d node.2.1 := by
+  obtain ⟨_, _, _, _, _, hsize, hsmall⟩ := gates
   rw [hsize] at hfit
-  obtain ⟨-, -, -, ⟨d, hcl, hod, -⟩, -⟩ := hsmall hfit
-  exact ⟨d, hod, ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ (hsound (hknow hvm d hcl))⟩
-
-/-- **Full 19-shape fixed aggregation E2E capstone.**
-From `StaticPolicy`, deployed fixed observations `read` (`observations_of_deployed_fixed`),
-a well-founded `TreeClosed` witness on `read`, and the per-chip compiled IxVM
-build checks, recover `sum : TreeSummary s` such that either there is an explicit
-BLAKE3 `Collision` on `sum.hashed`, or:
-1. every reached IxVM leaf (including Shape-12 assembled range roots) satisfies
-   `LeafChildGates`, and under its `< 2^40` size bound and `VmChildStatementWithCap`
-   yields `IxVMVSetFullLeafConclusion hΩ d`,
-2. every visited recursive child node satisfies `RecursiveChildGates`, and
-3. every Shape-17 dynamic link exposes its `ExternalCall` witness. -/
-theorem fixed_aggr_vset_of_treeClosed
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
-    {rowCap : Nat} {sourceV : Generic.Source Fp} {entryV : String}
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip sourceV entryV idV}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap sourceV entryV pcV.cert)
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip sourceV entryV groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
-    (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
-    ∃ sum : TreeSummary s,
-      (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision64 sum.hashed ∨
-        (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
-         ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-           CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
-             (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
-               (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-             idxV lf.2 →
-           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd)) := by
-  obtain ⟨sum, htr, hres⟩ := extract_tree P hclosed
-  refine ⟨sum, htr, ?_⟩
-  rcases hres with hcol | hval
-  · exact .inl hcol
-  · refine .inr ⟨hval, fun lf hlf hfit hknow => ?_⟩
-    exact leaf_vset_of_fixed_leaf hΩ hProg hbV hkV hsV P.decV hfixedV hrootV hpinV
-      (hval.1 lf hlf) hfit hknow
-
-/-- **Outer compact proof to fixed 19-shape aggregation tree.**
-Connects an outer compact step (`OuterCompactStepWitnessed`) targeting the
-pinned aggregation key `vkA` and claim bytes `cb` directly to the fixed
-19-shape traversal (`FixedTraversal.extract_tree`, including Shapes `10–12`
-range trees and Shape `17` dynamic links) and compiled IxVM `VSet.{u}` leaves,
-without going through the generic mirror that fails on IxVM-C circuit 134. -/
-theorem fixed_outer_aggr_of_known_target
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
-    {rowCap : Nat} {sourceV : Generic.Source Fp} {entryV : String}
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip sourceV entryV idV}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap sourceV entryV pcV.cert)
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip sourceV entryV groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
-    {cp : ByteArray × ByteArray} {m : ByteNode} {cb : ByteArray}
-    (hstep : Refine.EndToEnd.CompiledIxVMOuterExtract.OuterCompactStepWitnessed pre cp m)
-    (hlen : cb.size < 2 ^ 35)
-    (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
-      [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
-         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
-    {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
-    (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
-    (m.1 = vkA ∧ m.2.1 = cb ∧
-      ∃ sum : TreeSummary s,
-        (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
-        (Collision64 sum.hashed ∨
-          (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
-           ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-             CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
-               (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
-                 (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-               idxV lf.2 →
-             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
-    (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
-    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
-  rcases Refine.EndToEnd.CompiledIxVMOuterExtract.outerCompactStepWitnessed_knownTarget
-      hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
-  · exact .inl ⟨hk, hc, fixed_aggr_vset_of_treeClosed hΩ P hProg hbV hkV hsV hfixedV hrootV
-      hpinV hclosed⟩
-  · exact .inr hcol
+  obtain ⟨_, _, _, ⟨_, old, _, _⟩, _⟩ := hsmall hfit
+  exact fun current => Ix.Cert.IxVMBridge.claimsFor8_disjoint_claimsFor old current
 
 end Deployed
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.legacy_fixed_leaf_excludes_v7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms legacy_fixed_leaf_excludes_v7
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -560,18 +430,6 @@ end Deployed
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed_fromExport_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms observations_of_deployed_fixed_fromExport_of_checks
-
-/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms leaf_vset_of_fixed_leaf
-
-/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms fixed_aggr_vset_of_treeClosed
-
-/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms fixed_outer_aggr_of_known_target
 
 /-! ## Plain-input (`DomainSep.plainInput`) covered BLAKE3 collision bounds
 

@@ -1048,30 +1048,14 @@ module AggregationV7 {
 
   fn aggr_child_check_env_digest(kind: Field, key: Field,
         ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
-        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8]) -> [Field; 8] {
+        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 16]) -> [Field; 16] {
       let claim = match kind {
         0 => { aggr_only_claim(aggr_verify_child_fixed(ixvm_vk_addr, key)) } ,
         _ => {
           let sys = aggr_load_sys_v7(kind, ixvm_vk_addr, self_vk_addr);
           aggr_only_claim(aggr_verify_child_v7(sys, key)) } ,
       };
-      assert_eq!(aggr_claim_field(claim, 0), 1,
-        "aggr v7: child has the wrong claim channel");
-      match kind {
-        0 => {
-          assert_eq!(Lists::length(claim), 10,
-            "aggr v7: IxVM child must expose a 10-word verify_claim claim");
-          assert_eq!(aggr_claim_field(claim, 1), verify_idx,
-            "aggr v7: IxVM child has the wrong entrypoint");
-          aggr_claim_digest(claim, 2) } ,
-        _ => {
-          assert_eq!(Lists::length(claim), 18,
-            "aggr v7: recursive child must expose an 18-word ix_aggr_v7 claim");
-          assert_eq!(aggr_claim_field(claim, 1), aggr_idx,
-            "aggr v7: recursive child has the wrong entrypoint");
-          aggr_assert_digest(aggr_claim_digest(claim, 2), allowed_digest);
-          aggr_claim_digest(claim, 10) } ,
-      }
+      aggr_checked_child_digest(kind, claim, verify_idx, aggr_idx, allowed_digest)
     }
 
   fn aggr_verify_range_fixed_v7(headers: Lists::List<ProofDeserializeV7::ShardHeaderV7>,
@@ -1092,7 +1076,7 @@ module AggregationV7 {
     }
 
   fn aggr_range_leaf(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
-        out_claim_digest: [Field; 8]) -> () {
+        out_claim_digest: [Field; 16]) -> () {
       FixedIxvmKeyV7::assert_vk_digest(ixvm_vk_addr);
       let (d, lo_limb, hi_limb, r) = aggr_output_range_v7(out_claim_digest);
       let (headers, messages, pinned) = aggr_load_preamble_v7(0, d);
@@ -1114,8 +1098,8 @@ module AggregationV7 {
     }
 
   fn aggr_range_root(ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
-        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 8],
-        out_claim_digest: [Field; 8]) -> () {
+        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 16],
+        out_claim_digest: [Field; 16]) -> () {
       let (d, lo, hi, r) = aggr_child_range_v7(0,
         ixvm_vk_addr, self_vk_addr, verify_idx, aggr_idx, allowed_digest);
       FixedIxvmKeyV7::assert_vk_digest(ixvm_vk_addr);
@@ -1135,13 +1119,8 @@ module AggregationV7 {
       let total = BatchVerifierV7::messages_acc_v7(r, messages, lch, fch);
       assert_eq!(BatchVerifierV7::ext5_is_zero(total), 1, "aggr v7 range: the batch does not balance");
       let claim = aggr_only_claim(BatchVerifierV7::batch_claims(headers));
-      assert_eq!(Lists::length(claim), 10,
-        "aggr v7 range: batch must carry a 10-word verify_claim claim");
-      assert_eq!(aggr_claim_field(claim, 0), 1,
-        "aggr v7 range: batch claim has the wrong channel");
-      assert_eq!(aggr_claim_field(claim, 1), verify_idx,
-        "aggr v7 range: batch claim has the wrong entrypoint");
-      aggr_assert_digest(aggr_claim_digest(claim, 2), out_claim_digest)
+      aggr_assert_digest(aggr_checked_child_digest(0, claim, verify_idx, aggr_idx, allowed_digest),
+        out_claim_digest)
     }
 }
 ⟧

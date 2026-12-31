@@ -168,6 +168,12 @@ fn parse_args(args: &[String]) -> Result<CompareConfig, String> {
   })
 }
 
+/// Only for the v6 comparison tool and its historical fixture. The v7
+/// verifier never accepts this eight-word format.
+pub(crate) fn legacy_v6_digest(bytes: &[u8]) -> Vec<u64> {
+  packed_digest(bytes)[..8].to_vec()
+}
+
 /// Generate a matched pair of real Protocol v6 (`Parameters::DEFAULT`) 10-word
 /// `IxVM`-shaped leaf fixtures in `out_dir`:
 /// - `ixvm.vk` / `leaf.proof` / `leaf.claims` (honest `kind = 0` VK)
@@ -483,7 +489,7 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   );
 
   let make_pub = |allowed: &[u8]| -> Vec<u64> {
-    let mut args = packed_digest(allowed);
+    let mut args = legacy_v6_digest(allowed);
     args.extend_from_slice(&claim_digest);
     args
   };

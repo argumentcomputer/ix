@@ -13,8 +13,8 @@ parameter record `VerifyParams` (per `SOUNDNESS-REPORT.md` §4.1 and `rework/A2-
 * **Zero IO placeholders / zero placeholder BLAKE3 / zero Channel 8 flags:** Every frame
   supplied by the prover enters as first-order Lean data (`VerifyParams`), indexed once into
   path-compressed radix tries (`Store`) with zero upfront hashing. Authentication (`Store.readAuth`,
-  `Store.readClaim`) and all projection hashing (`H11`/`C3-3`) run pure total `Blake3.Pure.hash`
-  (`blake3PureWords`) with zero transitive references to `Wire.blake3Hash*` or `Wire.ioRead*`
+  `Store.readClaim`) and all projection hashing (`H11`/`C3-3`) run pure total `B2M16`
+  (`b2m16PureAddr64`) with zero transitive references to `Wire.blake3Hash*` or `Wire.ioRead*`
   (asserted at compile time in `RuntimeAudit.lean`). Absence of an assumed constant (`Store.absent`)
   replaces Channel 8 skip hints.
 * **Shared certified core:** Reuses `IxCCAiur.IxVM.Wire`, `IxCCAiur.IxVM.IxonWire`,
@@ -172,9 +172,9 @@ def Store.readBlob (s : Store) (k : Addr64) : Option ByteList :=
 def Store.readRole (s : Store) (k : Addr64) : Option ByteList :=
   Store.readAuth s.roles k
 
-/-- Claim authentication against the 8-word public claim digest `d` (`B2M16[..32]`). -/
-def Store.readClaim (s : Store) (d : DigestWords) : Option ByteList :=
-  match digestWordsEq (b2m16PureAddr64 s.claim).lo d with
+/-- Authenticate the claim against all 16 little-endian u32 words of its public B2M16 digest. -/
+def Store.readClaim (s : Store) (d : Addr64) : Option ByteList :=
+  match addr64Eq (b2m16PureAddr64 s.claim) d with
   | true => some s.claim
   | false => none
 
@@ -1287,9 +1287,9 @@ def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat 
                             | false => 0
 
 /-- Deterministic assumption-frontier extractor over pure `Store`. -/
-def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     Option (WRoleTable × LoadedEnv) :=
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => none
   | some claimBytes =>
     let hdr := parseClaimHeader claimBytes
@@ -1303,8 +1303,8 @@ def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
       | .reveal | .contains | .binding | .retired | .unknown => none
 
 /-- Unified pure claim dispatcher over indexed `Store`. -/
-def verifyClaimStore (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+def verifyClaimStore (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => 0
   | some claimBytes =>
     let hdr := parseClaimHeader claimBytes
@@ -1321,10 +1321,10 @@ def verifyClaimStore (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
       | .retired | .unknown => 0
 
 /-- **Unified pure `IxVM::verify` entrypoint** (`A2` §1.2):
-indexes `p : VerifyParams` once into radix tries, authenticates `p.claim` against `[d0..d7]`
-via pure `Blake3.Pure`, and verifies all 6 valid claim variants with zero IO placeholders. -/
-def verify (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  verifyClaimStore p.index d0 d1 d2 d3 d4 d5 d6 d7
+indexes `p : VerifyParams` once into radix tries, authenticates `p.claim` against `[d0..d15]`
+via pure `B2M16`, and verifies all 6 valid claim variants with zero IO placeholders. -/
+def verify (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+  verifyClaimStore p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-! ## Section 3: Pure Store Authentication & Indexing Lemmas (`A2` §1.2) -/
 
@@ -1367,16 +1367,16 @@ theorem readAuth_sound {t : KeyBlobTrie} {k : Addr64} {bs : ByteList}
       cases h
       exact ⟨rfl, addr64Eq_eq_true heq⟩
 
-theorem readClaim_sound {s : Store} {d : DigestWords} {bs : ByteList}
+theorem readClaim_sound {s : Store} {d : Addr64} {bs : ByteList}
     (h : s.readClaim d = some bs) :
-    bs = s.claim ∧ (b2m16PureAddr64 bs).lo = d := by
+    bs = s.claim ∧ b2m16PureAddr64 bs = d := by
   unfold Store.readClaim at h
-  cases heq : digestWordsEq (b2m16PureAddr64 s.claim).lo d with
+  cases heq : addr64Eq (b2m16PureAddr64 s.claim) d with
   | false => rw [heq] at h; exact nomatch h
   | true =>
     rw [heq] at h
     cases h
-    exact ⟨rfl, digestWordsEq_eq_true heq⟩
+    exact ⟨rfl, addr64Eq_eq_true heq⟩
 
 theorem readHint_lt (s : Store) (addr : Addr64) : s.readHint addr < 2 ^ 56 := by
   unfold Store.readHint
@@ -1906,9 +1906,9 @@ theorem index_with_advice (p : VerifyParams) (adv : List (DigestWords × ByteLis
     ({ p with advice := adv }).index = p.index := rfl
 
 theorem verify_with_advice (p : VerifyParams) (adv : List (DigestWords × ByteList))
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
-    verify { p with advice := adv } d0 d1 d2 d3 d4 d5 d6 d7 =
-      verify p d0 d1 d2 d3 d4 d5 d6 d7 := rfl
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
+    verify { p with advice := adv } d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 =
+      verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 := rfl
 
 /-- For validators `3` and `4`, `checkTrailingEvalRootStore` holds iff `rest = .nil`. -/
 theorem checkTrailingEvalRootStore_3_4 {s : Store} {v : Nat} {rest : ByteList}

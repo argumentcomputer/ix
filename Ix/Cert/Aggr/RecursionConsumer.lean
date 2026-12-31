@@ -50,7 +50,7 @@ namespace Ix.Cert.Aggr.RecursionConsumer
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 claimFp Consumer2 batchClaimsFp)
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest16 claimFp Consumer2 batchClaimsFp)
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -96,8 +96,8 @@ end Paths
 
 /-- **The consumer statement of one IxVM claim**: for every source statement the IxVM circuit is
 sound for, some observed derivation of `verify_claim(d)` has calls satisfying it. -/
-def ConsumerHolds (d : Digest8) : Prop :=
-  ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest8 → Prop, CircuitSound P →
+def ConsumerHolds (d : Digest16) : Prop :=
+  ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest16 → Prop, CircuitSound P →
     ∃ (value : Aiur.SourceValue IxVM_A.F) (heap : Aiur.Heap IxVM_A.F)
       (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
       Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world verifyClaim [digestValue d] [] value
@@ -107,7 +107,7 @@ def ConsumerHolds (d : Digest8) : Prop :=
 statement at the IxVM key's system and fixed traces, the message policy, the row bound, the trace
 heights, two-adicity, the lookup-row budget, and the claim of `verify_claim(d)`. -/
 def LeafFacts (kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
-    (idx : ℕ) (d : Digest8) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+    (idx : ℕ) (d : Digest16) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds
       pre ∧
     messagesOk kV pre.headers.size pre.messages = true ∧ batchRowsOk kV pre = true ∧
@@ -120,7 +120,7 @@ def LeafFacts (kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Gold
 
 /-- One batch with the facts gives the consumer statement of its claim. -/
 theorem consumerHolds_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
-    {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {d : Digest8}
+    {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {d : Digest16}
     {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} (h : LeafFacts kV sysV TV idx d pre) :
     ConsumerHolds d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -129,7 +129,7 @@ theorem consumerHolds_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
 /-- A `binding` batch and a typing batch with the facts give the two-run consumer statement;
 `IxVM.Refinement.Endpoint.circuitComposed` is the circuit's two-run statement. -/
 theorem consumer2_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
-    {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {dA dB : Digest8}
+    {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {dA dB : Digest16}
     {preA preB : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (hB : LeafFacts kV sysV TV idx dB preB) (hA : LeafFacts kV sysV TV idx dA preA) :
     Consumer2 dA dB := by
@@ -151,7 +151,7 @@ theorem leafFacts_of_accepted {kV : Key} {sysV : System Goldilocks Digest}
     (hfam : ∃ d, n.1 = encodeKey (keyWith kV d))
     (hacc : ∃ G : DomainSep.KeyedInput → Digest,
       (aiurProfile kV).verifyBytesPinnedOf G n.1 n.2.1 (proofMessagesBytes n.2.2) n.2.2 = true)
-    (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true) {idx : ℕ} {d : Digest8}
+    (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true) {idx : ℕ} {d : Digest16}
     (hcl : ClaimsFor idx d n.2.1)
     (hs : BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod
       (aiurProfile kV).bounds (pinnedBatchOf n.2.2).batch.preamble) :
@@ -189,10 +189,10 @@ two IxVM nodes below the root at depth at most `d` carry the claims of `verify_c
 `verify_claim(dA)` with `Consumer2 dA dB` false. -/
 def ConsumerFails (kA kV : Key) (idx : ℕ) (children : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
-  (∃ (p : List ℕ) (n : ByteNode) (dd : Digest8), p ≠ [] ∧ p.length ≤ d ∧
+  (∃ (p : List ℕ) (n : ByteNode) (dd : Digest16), p ≠ [] ∧ p.length ≤ d ∧
       nodeAt children l n₀ p = some n ∧ IsVmNode kA kV n ∧ ClaimsFor idx dd n.2.1 ∧
       ¬ ConsumerHolds dd) ∨
-    (∃ (pB pA : List ℕ) (nB nA : ByteNode) (dB dA : Digest8),
+    (∃ (pB pA : List ℕ) (nB nA : ByteNode) (dB dA : Digest16),
       pB ≠ [] ∧ pB.length ≤ d ∧ nodeAt children l n₀ pB = some nB ∧ IsVmNode kA kV nB ∧
       ClaimsFor idx dB nB.2.1 ∧
       pA ≠ [] ∧ pA.length ≤ d ∧ nodeAt children l n₀ pA = some nA ∧ IsVmNode kA kV nA ∧

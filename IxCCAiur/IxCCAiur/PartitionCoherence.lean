@@ -1563,8 +1563,7 @@ theorem compiledPartitionCoherence_of_topoOrdered (V0 : Type w) [SetTheory V0]
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (IxCCAiur.IxVM.PartitionGlue.VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -1602,11 +1601,11 @@ theorem ixvmC_partition_glued_of_runOk_coherent (V : Type w) [Ix.Kernel.SetTheor
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       IxVMKernelConclusion V pBind
-        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         IxVMKernelConclusion V ps
-          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -1652,11 +1651,11 @@ theorem ixvmC_partition_glued_of_runOk_coherent_VSet
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-        pBind (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        pBind (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-          ps (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          ps (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -1748,11 +1747,11 @@ theorem ixvmC_compiled_partition_glued_sound_coherent (V : Type w) [Ix.Kernel.Se
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       IxVMKernelConclusion V pBind
-        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         IxVMKernelConclusion V ps
-          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -1846,11 +1845,11 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-        pBind (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        pBind (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-          ps (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          ps (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -1993,12 +1992,11 @@ private theorem shardLeafInputs_of_runOk_sq8 (V : Type w) [Ix.Kernel.SetTheory V
         ParamsByteListOk s.params ∧
         Ix.Claim.de s.claimBytes = .ok s.claim ∧
         ShardClaimInScope b s.claim ∧
-        (let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-         IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+        (IxCCAiur.IxVM.PartitionGlue.VerifiedAt s.params (Address.blake3Pure s.claimBytes)) ∧
         ∃ ps : ParamsEntry.VerifyParams,
           s.params = toPureVerifyParams ps ∧
           IxVMKernelConclusion V ps
-            (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) := by
+            (addr64OfAddress (Address.blake3Pure s.claimBytes))) := by
   induction shardSpecs with
   | nil => exact ⟨[], rfl, fun _ h => nomatch h⟩
   | cons hd tl ih =>
@@ -2011,7 +2009,7 @@ private theorem shardLeafInputs_of_runOk_sq8 (V : Type w) [Ix.Kernel.SetTheory V
     intro s hs
     rcases List.mem_cons.mp hs with rfl | hmem
     · exact ⟨paramsByteListOk_toPureVerifyParams pHd, hDe, hScope,
-        hConcHd.2.2.2.2.1, pHd, rfl, hConcHd⟩
+        IxCC.AiurBackend.IxVMCertChain.verifiedAt_of_conclusion hConcHd, pHd, rfl, hConcHd⟩
     · exact hAllTl s hmem
 
 /-- **Move 1 Canonical Sharded Partition Gluing from `IxVMLeafRunOk`
@@ -2039,10 +2037,10 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.S
     ∃ (pBind : ParamsEntry.VerifyParams)
       (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
-      IxVMKernelConclusion V pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      IxVMKernelConclusion V pBind (addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
-        IxVMKernelConclusion V ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+        IxVMKernelConclusion V ps (addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (HashedCollision
           (partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -2061,7 +2059,7 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.S
   have hVerPart : VerifiedPartition (toPureVerifyParams pBind) bindRef b shards :=
     { bindOk := paramsByteListOk_toPureVerifyParams pBind
       bindDe := hBindDe
-      bindVer := hConcBind.2.2.2.2.1
+      bindVer := IxCC.AiurBackend.IxVMCertChain.verifiedAt_of_conclusion hConcBind
       shardsValid := fun s hs =>
         let ⟨hok, hde, hsc, hver, _⟩ := hShardFacts s hs
         ⟨hok, hde, hsc, hver⟩ }
@@ -2113,11 +2111,11 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
       (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-        pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        pBind (addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-          ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          ps (addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (HashedCollision
           (partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -2208,10 +2206,10 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Ke
     ∃ (pBind : ParamsEntry.VerifyParams)
       (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
-      IxVMKernelConclusion V pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      IxVMKernelConclusion V pBind (addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
-        IxVMKernelConclusion V ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+        IxVMKernelConclusion V ps (addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (HashedCollision
           (partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -2315,11 +2313,11 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
       (shards : List ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-        pBind (digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        pBind (addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
-          ps (digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          ps (addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (HashedCollision
           (partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨

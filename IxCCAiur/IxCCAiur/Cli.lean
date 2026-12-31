@@ -168,7 +168,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 64-HEX] [--expected-root-address 64-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 128-HEX] [--expected-root-address 128-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
 [--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -1465,8 +1465,8 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       | none => false
     let packageBytesPerChipOk :=
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex packageBytes
-    let rootChecksFields8Ok :=
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    let rootChecksFields16Ok :=
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx
     let fnCount := pc.cert.compiled.inlined.program.functions.length
     let maxExpand := pc.cert.compiled.inlined.maxExpandDepth
@@ -1483,7 +1483,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"entry_matches_linked: {entryMatchesLinked}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
       IO.println s!"pkg_blake3_matches_pin: {pkgDigestMatchesPin}"
-      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"root_checks_fields16_ok: {rootChecksFields16Ok}"
       IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
       IO.println s!"h_hfuel_ok: {hHfuelOk}"
       IO.println s!"formal_v7_key_ok: false ({err})"
@@ -1555,7 +1555,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
         v7HeaderValid &&
         decodeV7KeyOk &&
         packageBytesPerChipOk &&
-        rootChecksFields8Ok &&
+        rootChecksFields16Ok &&
         v7TensorKeyOk &&
         v7Cdhz25FloorOk &&
         fixedTraceOkBool &&
@@ -1579,7 +1579,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"v7_header_valid: {v7HeaderValid}"
       IO.println s!"decode_v7_key_ok: {decodeV7KeyOk}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
-      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"root_checks_fields16_ok: {rootChecksFields16Ok}"
       IO.println s!"v7_tensor_key_ok: {v7TensorKeyOk}"
       IO.println s!"v7_cdhz25_floor_ok: {v7Cdhz25FloorOk}"
       IO.println s!"fixed_trace_ok: {fixedTraceOkBool}"
@@ -1686,7 +1686,7 @@ private def runCutoverChecksIO (o : Options) (front : Driver.Front) (linked : Dr
       unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
       blake3World={cut.blake3WorldOk}, bytesWorld={cut.bytesPrimWorldOk}, codecWorld={cut.codecPrimWorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
-      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
+      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity17={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
       ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
       certifiedBindingsAllowlist={cut.certifiedBindingsAllowlistOk}, \
       fuelEraseNoExtRejects={cut.fuelEraseNoExtRejectsOk}"

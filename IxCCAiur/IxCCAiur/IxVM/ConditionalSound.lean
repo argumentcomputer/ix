@@ -3943,8 +3943,8 @@ private theorem absurd_zero_eq_one {P : Prop} (h : (0 : Nat) = 1) : P := by case
 
 /-- Exact semantic conclusion of an accepted sharded `Check` claim (`pAsm.hasAddr = true`). -/
 def CheckShardedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext)
     (pTarget : ParseAddr64) (pAsm : ParseOptAddr64)
     (rt : WRoleTable) (st : LoadedEnv) (asmLeaves : List Addr64)
@@ -3977,8 +3977,8 @@ def CheckShardedSemantic (V : Type w) [SetTheory V]
 
 /-- Exact semantic conclusion of an accepted sharded `CheckEnv` claim (`pAsm.hasAddr = true`). -/
 def CheckEnvShardedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext)
     (pRoot : ParseAddr64) (pAsm : ParseOptAddr64)
     (rt : WRoleTable) (st : LoadedEnv)
@@ -4014,8 +4014,8 @@ def CheckEnvShardedSemantic (V : Type w) [SetTheory V]
 
 /-- Exact semantic conclusion of an accepted sharded `Eval` claim (`pAsm.hasAddr = true`). -/
 def EvalShardedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext)
     (pIn pOut : ParseAddr64) (pAsm : ParseOptAddr64)
     (rt : WRoleTable) (_st : LoadedEnv) (asmLeaves : List Addr64)
@@ -4080,16 +4080,16 @@ private theorem trailingEvalRoot_sound_cs {p : VerifyParams} {validator : Nat} {
 /-- Sharded `Check` soundness directly from `IxCCAiur.IxVM.verify = 1`, parameterized by
 `ShardedLeafContract` at the frontier `(rt, st)` returned by `claimStoreFrontier`. -/
 theorem verify_check_sharded_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .check)
     {rt0 : WRoleTable} {st0 : LoadedEnv}
-    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = some (rt0, st0))
+    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    CheckShardedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    CheckShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4228,16 +4228,16 @@ theorem verify_check_sharded_semantic (V : Type w) [SetTheory V]
 /-- Sharded `CheckEnv` soundness directly from `IxCCAiur.IxVM.verify = 1`, parameterized by
 `ShardedLeafContract` at the frontier `(rt, st)` returned by `claimStoreFrontier`. -/
 theorem verify_checkEnv_sharded_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     {rt0 : WRoleTable} {st0 : LoadedEnv}
-    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = some (rt0, st0))
+    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    CheckEnvShardedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    CheckEnvShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4394,16 +4394,16 @@ theorem verify_checkEnv_sharded_semantic (V : Type w) [SetTheory V]
 /-- Sharded `Eval` soundness directly from `IxCCAiur.IxVM.verify = 1`, parameterized by
 `ShardedLeafContract` at the frontier `(rt, st)` returned by `claimStoreFrontier`. -/
 theorem verify_eval_sharded_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .eval)
     {rt0 : WRoleTable} {st0 : LoadedEnv}
-    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = some (rt0, st0))
+    (hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt0, st0))
     (hContract : ShardedLeafContract V
       (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt0 st0) :
-    EvalShardedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    EvalShardedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4577,7 +4577,7 @@ theorem verify_eval_sharded_semantic (V : Type w) [SetTheory V]
 /-- Unified non-vacuous semantic conclusion covering ALL kernel claim kinds
 (`Check`, `CheckEnv`, `Eval`, `Binding`), in BOTH self-contained and sharded modes. -/
 inductive VerifyKernelSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop where
+    (p : VerifyParams) (d : Addr64) : Prop where
   | checkSelfContained : CheckSelfContainedSemantic V p d → VerifyKernelSemantic V p d
   | checkEnvSelfContained : CheckEnvSelfContainedSemantic V p d → VerifyKernelSemantic V p d
   | evalSelfContained : EvalSelfContainedSemantic V p d → VerifyKernelSemantic V p d
@@ -4591,17 +4591,17 @@ covers both self-contained (`claimStoreFrontier = none`, no sharded assumption n
 sharded (`claimStoreFrontier = some (rt, st)`, parameterized by `ShardedLeafContract`) claims
 across all four kernel claim variants (`Check`, `CheckEnv`, `Eval`, `Binding`). -/
 theorem verify_kernel_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind :
       let hdr := parseClaimHeader p.claim
       hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding)
     (hSharded : ∀ rt st,
-      claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = some (rt, st) →
+      claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = some (rt, st) →
       ShardedLeafContract V
         (validatorAllowsNativePrims (parseClaimHeader p.claim).validator) rt st) :
-    VerifyKernelSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
-  cases hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 with
+    VerifyKernelSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
+  cases hFront : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 with
   | none =>
     rcases hKind with hk | hk | hk | hk
     · exact .checkSelfContained (verify_check_selfContained_semantic V h hk hFront)
@@ -4622,9 +4622,9 @@ theorem verify_kernel_semantic (V : Type w) [SetTheory V]
 with a full `KernelModelBundle V env`, `Nonempty (Ix.Kernel.Model V env)`, and
 `Ix.Kernel.Consistent env`. -/
 theorem verifyKernelSemantic_nonempty_env {V : Type w} [SetTheory V]
-    {p : VerifyParams} {d : DigestWords}
+    {p : VerifyParams} {d : Addr64}
     (h : VerifyKernelSemantic V p d) :
-    (b2m16PureAddr64 p.claim).lo = d ∧
+    b2m16PureAddr64 p.claim = d ∧
     ∃ env : Env .anon,
       env.consts ≠ [] ∧
       KernelModelBundle V env ∧

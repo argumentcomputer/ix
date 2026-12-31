@@ -1,8 +1,8 @@
 import Ix.Cert.ProgramBridge.CircuitRefinesCert
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
-import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMLeaf
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverDirect
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGateSound
 import IxCCAiur.ScalarGuard
 
@@ -40,7 +40,7 @@ architecture spanning:
    Compositional per-function / per-shard replay lemmas covering the entire `ixvm-c` compilation
    chain: `IxCC.Fir.lower` (`firLower_of_sharded`), FIR optimization passes (`FuelErase`,
    `PolyFunSpecialize`, `SplitFastpath`, `DeadJpErase`, `ScalarGuard`), FIR-to-Aiur lowering
-   (`BigLoweredWorld`, `StreamWorldBridgeN`, `verifiedFields8_of_sharded_chain_pinned`), and
+   (`BigLoweredWorld`, `StreamWorldBridgeN`, `verifiedFields16_of_sharded_chain_pinned`), and
    Aiur per-function compilation (`Aiur.typecheck`, `Inlining.Bodies.Valid`,
    `Optimized.ArtifactValid` across `2,519` functions, `Depth.Structural.{check,certify}`,
    `Grouping.PlanCertificate`, `Plan.WellFormedActivation` → `CompiledCertOf`).
@@ -61,14 +61,14 @@ open Aiur Aiur.MultiStarkSpec
 open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink
 open Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim
-open Cryptix.CertiFRI.P3.TightBound Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.TightBound
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (toFelt rowEval)
 open Ix.Cert.MultiStark.Pinned (aiurProfile keyRomWidths keyCircuitMemsegWidth? keyCircuitRowWeight)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.ProgramBridge.CircuitCert
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledDriverBridge
 open Refine.EndToEnd.CompiledIxVM128 (budget_60_of_bits_124 budget_80_of_bits_124
@@ -87,11 +87,11 @@ expected 32-byte BLAKE3 digest via pure Lean `Blake3.Pure.hash`. -/
 def KeyDigestHook (vkBytes : ByteArray) (expectedDigest : ByteArray) : Prop :=
   (Blake3.Pure.hash vkBytes).val.data = expectedDigest.data
 
-/-- Equivalence between `KeyDigestHook` and `IxCC.Ixon.Address.blake3Pure` hash equality. -/
+/-- This key pin is the 32-byte BLAKE3 value checked by `checkCompiledIxVMKeyPinPerChip`.
+The 64-byte Ixon address is a separate B2M16 commitment. -/
 theorem address_blake3Pure_data_of_keyDigestHook {vkBytes expectedDigest : ByteArray}
     (h : KeyDigestHook vkBytes expectedDigest) :
-    (IxCC.Ixon.Address.blake3Pure vkBytes).hash.data = expectedDigest.data := by
-  simpa [IxCC.Ixon.Address.blake3Pure, KeyDigestHook] using h
+    (_root_.AddressV05.blake3Pure vkBytes).hash.data = expectedDigest.data := h
 
 /-- **Key-structural hook matching Phase C2-A `KeyStructuralCert.KeyStructuralFacts`**:
 discharges every key-only structural, admissibility, wire-roundtrip, and verify-time obligation
@@ -1243,7 +1243,7 @@ private theorem checkExprR4_eq_slow (nodes : Array (Node Goldilocks))
   | main col | mainNext col | preprocessed col | isFirstRow | isLastRow | isTransition =>
     intro z h; unfold checkExprR4 checkExpr
     cases h <;> try rfl
-    rw [R4.get_ofList _ hnodes, Array.getElem?_toList]; rfl
+    rw [R4.get_ofList _ hnodes, Array.getElem?_toList]
   | add a b iha ihb =>
     intro z h; unfold checkExprR4 checkExpr
     cases h with
@@ -1290,7 +1290,6 @@ private theorem checkExprR4_eq_slow (nodes : Array (Node Goldilocks))
     | subZeroLCancel za ib hl hr =>
       simp only [isConstNodeR4_eq_slow _ hnodes, R4.get_ofList _ hnodes,
         Array.getElem?_toList, iha, ihb]
-      rfl
     | _ => rfl
   | mul a b iha ihb =>
     intro z h; unfold checkExprR4 checkExpr
@@ -1329,7 +1328,6 @@ private theorem checkExprR4_eq_slow (nodes : Array (Node Goldilocks))
       simp only [isConstNodeR4_eq_slow _ hnodes, iha]
     | negCancel ia ha =>
       simp only [R4.get_ofList _ hnodes, Array.getElem?_toList, iha]
-      rfl
     | _ => rfl
 
 private theorem rowEval_negOp_eq {R : Type} [CommRing R] (embed : Fp →+* R) (v : RowValues R)
@@ -2062,9 +2060,9 @@ theorem programLink_of_perCircuit_semRefines
     shaped := R.shaped
     ctxEmpty := R.ctxEmpty }, rfl, rfl⟩
 
-/-- `ixvm-c` 8-scalar-field (`rootChecksFields8B`) specialization of
+/-- `ixvm-c` 16-scalar-field (`rootChecksFields16B`) specialization of
 `programLink_of_perCircuit_semRefines`, discharging `L.result = .tuple []`. -/
-theorem programLink_of_perCircuit_semRefines_fields8
+theorem programLink_of_perCircuit_semRefines_fields16
     {source : Aiur.Generic.Source Fp} {entry : String}
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
@@ -2088,18 +2086,18 @@ theorem programLink_of_perCircuit_semRefines_fields8
         cert.plan fixedMaps
         (Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan (certBytecodeOf cert ex) cert.plan)
         2 true .vectorized))
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (Ix.Cert.IxVMBridge.callableIndexFast (certBytecodeOf cert ex)) entryIdx = true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     ∃ L : ProgramLink source entry key sys T entryIdx
-        (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d),
+        (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d),
       L.result = .tuple [] ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
   rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hroot
   obtain ⟨L, hres, hcert⟩ := programLink_of_perCircuit_semRefines hid hsys hidx hfm hplan hft href
-    (rootFactsFields8_of_checks hroot)
-  exact ⟨L, hres.trans (rootFactsFields8_of_checks_result hroot), hcert⟩
+    (rootFactsFields16_of_checks hroot)
+  exact ⟨L, hres.trans (rootFactsFields16_of_checks_result hroot), hcert⟩
 
 end PerCircuitSemRefines
 
@@ -2471,12 +2469,12 @@ def compiledCertOf_of_sharded
     simp only [hCertify, hCheck, decide_eq_true hBits, Bool.true_and]
     exact (Aiur.Optimized.Grouping.Plan.checkWellFormedActivation_iff _).mpr hAct
 
-/-- **Pinned-Dimension `VerifiedIxVMProgramFields8BoundedWithCap` from Sharded Compile-Chain Cert:**
+/-- **Pinned-Dimension `VerifiedIxVMProgramFields16BoundedWithCap` from Sharded Compile-Chain Cert:**
 discharges `hDepthCap` and `hHfuel` by `decide` at the shipped `ixvm-c` dimensions (`2,519`
 inlined functions, `maxExpandDepth = 3`, `fuelEraseMin = 2^62 - 1`, `constFold = true`,
 `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`, `rowCap = 2^39`), without
 requiring `ShippedLinkGate.ok`. -/
-theorem verifiedFields8_of_sharded_chain_pinned
+theorem verifiedFields16_of_sharded_chain_pinned
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelowStream front idx (fun d => (List.ofFn d).map .field)
       8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22))
@@ -2494,7 +2492,7 @@ theorem verifiedFields8_of_sharded_chain_pinned
     (hExpand : cert.compiled.inlined.maxExpandDepth = 5)
     (hRom : IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound
       cert.compiled.system cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744) :
-    VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39)
+    VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39)
       c.linked.prepared.environment.source c.publicEntry cert := by
   have hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
@@ -2634,21 +2632,21 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
     rw [hpb, Ix.Cert.IxVMBridge.batchClaimsFp_eq, hcl]
     simp [hcc]
 
-private theorem verifiedIxVMProgramFields8_cast {rowCap : Nat}
+private theorem verifiedIxVMProgramFields16_cast {rowCap : Nat}
     {source : Aiur.Generic.Source Fp} {entry : String}
     {id₁ id₂ : String → Except String Nat}
     {cert₁ : CompiledCertOf source entry id₁} {cert₂ : CompiledCertOf source entry id₂}
     (heq : (⟨id₁, cert₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, cert₂⟩)
-    (h : VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry cert₂) :
-    VerifiedIxVMProgramFields8BoundedWithCap rowCap source entry cert₁ := by
+    (h : VerifiedIxVMProgramFields16BoundedWithCap rowCap source entry cert₂) :
+    VerifiedIxVMProgramFields16BoundedWithCap rowCap source entry cert₁ := by
   cases heq
   exact h
 
 /-- **Closed `ixvm-c` Single-Run 124-Bit `VSet.{u}` Soundness from Sharded Compile-Chain &
 Per-Circuit Certificates (`G1` + `C2-A` Hook — ZERO `ShippedLinkGate.ok`):**
 composes:
-1. Sharded per-function compile-chain replay (`hProg : VerifiedIxVMProgramFields8BoundedWithCap`),
-2. Sharded `~317`-circuit `ProgramLink` (`programLink_of_perCircuit_semRefines_fields8`),
+1. Sharded per-function compile-chain replay (`hProg : VerifiedIxVMProgramFields16BoundedWithCap`),
+2. Sharded `~317`-circuit `ProgramLink` (`programLink_of_perCircuit_semRefines_fields16`),
 3. Phase C2-A `KeyStructuralHook`, `FixedCommitHook`, and `KeyDigestHook` (`NatBlake3Cert`),
 directly into the full 124-bit single-run `IxVMVSetFullLeafConclusion hΩ d` bound. -/
 theorem ixvmC_single_run_124_of_chain_and_circuit_certs
@@ -2658,7 +2656,7 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
     {fixedMaps : List FixedMapMeta} {pinnedVkDigest : ByteArray}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry cert)
+    (hProg : VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry cert)
     (hid : id = Ix.Cert.MultiStark.FormalKey.buildIdOf (certBytecodeOf cert ex))
     (hidx : key.preprocessedIndices = Ix.Cert.MultiStark.FormalKey.prepIndices key.circuits)
     (hfm : Ix.Cert.MultiStark.FormalKey.fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps)
@@ -2676,9 +2674,9 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
         cert.plan fixedMaps
         (Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan (certBytecodeOf cert ex) cert.plan)
         2 true .vectorized))
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (Ix.Cert.IxVMBridge.callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
-    (ks : KeyStructuralHook key sys ConsumerKeyCheck.ixvmClaimLength)
+    (ks : KeyStructuralHook key sys ConsumerKeyCheck.ixvmClaimLengthV7)
     (fc : FixedCommitHook key sys
       (FixedTables.fixedTrace sys
         (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables))
@@ -2687,7 +2685,7 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
     let T := FixedTables.fixedTrace sys
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     KeyDigestHook (encodeKey key) pinnedVkDigest ∧
-    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key) = true ∧
+    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey key) = true ∧
     let prof := aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
     let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
@@ -2700,7 +2698,7 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMVSetFullLeafConclusion hΩ d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -2711,9 +2709,9 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
     (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
   let : Ix.Kernel.SetTheory (Ix.Kernel.VSet.{u}) := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨L, hLUnit, hLcert⟩ :=
-    programLink_of_perCircuit_semRefines_fields8 hid ks.toSys hidx hfm hplan hft href hroot
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry L.cert :=
-    verifiedIxVMProgramFields8_cast hLcert hProg
+    programLink_of_perCircuit_semRefines_fields16 hid ks.toSys hidx hfm hplan hft href hroot
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry L.cert :=
+    verifiedIxVMProgramFields16_cast hLcert hProg
   obtain ⟨-, -, -, -, verifyM, hcomp, hbound⟩ :=
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight ks.dec ks.keyOk ks.keyedBaseOk
       ks.keyedPlainOk fc.noFixedFalse ks.toSys fc.fixedTraceOk fc.commit
@@ -2731,7 +2729,7 @@ theorem ixvmC_single_run_124_of_chain_and_circuit_certs
   refine ⟨hd, ks.verifyTimeKeyOnly, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   have hraw : prob (fun r l =>
       AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-      ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+      ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
         ¬ IxVMVSetFullLeafConclusion hΩ d)
       (byteExperiment verifyM (keyedAdversary key sys T adv)
         fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -2761,7 +2759,7 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
     {fixedMaps : List FixedMapMeta} {pinnedVkDigest : ByteArray}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry cert)
+    (hProg : VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry cert)
     (hid : id = Ix.Cert.MultiStark.FormalKey.buildIdOf (certBytecodeOf cert ex))
     (hidx : key.preprocessedIndices = Ix.Cert.MultiStark.FormalKey.prepIndices key.circuits)
     (hfm : Ix.Cert.MultiStark.FormalKey.fixedMapsOf (certBytecodeOf cert ex) = .ok fixedMaps)
@@ -2779,9 +2777,9 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
         cert.plan fixedMaps
         (Ix.Cert.MultiStark.FormalKey.romWidthsOfPlan (certBytecodeOf cert ex) cert.plan)
         2 true .vectorized))
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (Ix.Cert.IxVMBridge.callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
-    (ks : KeyStructuralHook key sys ConsumerKeyCheck.ixvmClaimLength)
+    (ks : KeyStructuralHook key sys ConsumerKeyCheck.ixvmClaimLengthV7)
     (fc : FixedCommitHook key sys
       (FixedTables.fixedTrace sys
         (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables))
@@ -2790,7 +2788,7 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
     let T := FixedTables.fixedTrace sys
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     KeyDigestHook (encodeKey key) pinnedVkDigest ∧
-    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey key) = true ∧
+    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLengthV7 (encodeKey key) = true ∧
     let prof := aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
     let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
@@ -2805,7 +2803,7 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
           let p := prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB)
@@ -2817,9 +2815,9 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
     (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
   let : Ix.Kernel.SetTheory (Ix.Kernel.VSet.{u}) := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨L, hLUnit, hLcert⟩ :=
-    programLink_of_perCircuit_semRefines_fields8 hid ks.toSys hidx hfm hplan hft href hroot
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap (2 ^ 39) source entry L.cert :=
-    verifiedIxVMProgramFields8_cast hLcert hProg
+    programLink_of_perCircuit_semRefines_fields16 hid ks.toSys hidx hfm hplan hft href hroot
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap (2 ^ 39) source entry L.cert :=
+    verifiedIxVMProgramFields16_cast hLcert hProg
   obtain ⟨-, -, -, -, verifyM, hcomp, hbound⟩ :=
     Pinned.soundness_verifyBatchBytes_imported_field_base_tight ks.dec ks.keyOk ks.keyedBaseOk
       ks.keyedPlainOk fc.noFixedFalse ks.toSys fc.fixedTraceOk fc.commit
@@ -2839,7 +2837,7 @@ theorem ixvmC_two_run_123_of_chain_and_circuit_certs
       prob (fun out l =>
           AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
           AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
             ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
             ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB)
@@ -2924,9 +2922,9 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms programLink_of_perCircuit_semRefines
 
-/-- info: 'Refine.EndToEnd.CompileChainCerts.programLink_of_perCircuit_semRefines_fields8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompileChainCerts.programLink_of_perCircuit_semRefines_fields16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms programLink_of_perCircuit_semRefines_fields8
+#print axioms programLink_of_perCircuit_semRefines_fields16
 
 /-- info: 'Refine.EndToEnd.CompileChainCerts.firLower_of_sharded' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
@@ -2944,9 +2942,9 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms compiledCertOf_of_sharded
 
-/-- info: 'Refine.EndToEnd.CompileChainCerts.verifiedFields8_of_sharded_chain_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompileChainCerts.verifiedFields16_of_sharded_chain_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms verifiedFields8_of_sharded_chain_pinned
+#print axioms verifiedFields16_of_sharded_chain_pinned
 
 /-- info: 'Refine.EndToEnd.CompileChainCerts.ixvmC_single_run_124_of_chain_and_circuit_certs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

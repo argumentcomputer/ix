@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Oracle.RefG.PcsCalleesG
 import IxCCAiur.Compression.Oracle.ObsFnGBridge
 import IxCCAiur.Compression.Oracle.CallsLogBase
 import IxCCAiur.Compression.Oracle.CallsLog
@@ -95,6 +96,10 @@ open StarkWire CompressWrapPure CompressWrapPureG RecursionEntryPure
 open Oracle.ObsFnGBridge
 open CallsLogBase
 open Refine.LenientG
+open Refine.Aggr (KeysAt)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr allowedV64 allowedA64 b2m16KeyDigest)
+open RefineG.AggrSlice (keys_of_observationG keys_cons keys_append keys_header
+  entry_blobG load_observed PinnedChildG64)
 open Refine (Canon natV extV ExtOk FieldArgsBounded callBound
   RepBytes RepNatList RepU64List RepU64List3 RepU64ListList
   RepMerkleCap RepMerkleCapList RepExtList RepExtListList
@@ -108,18 +113,17 @@ open Refine.StarkVerifier (SysOk OodKeyOk HeaderOk MessagesOk ClaimsTotalOk Clai
 open Refine.SysDes (readClaimsLax)
 open Refine.Aggr (RepIface avcName readSystemName readClaimsName verifyBatchName
   loadSysName dynLinkName nextCall lastCall streamArg batchArg pinOf childAt checkIdx
-  childDec idxOf idxOf_spec wordsV keyDigest nextCall_append_left nextCall_append_right
+  childDec idxOf idxOf_spec wordsV keyDigest Proj8 nextCall_append_left nextCall_append_right
   lastCall_append_left lastCall_append_right lastCall_split nextCall_split
   find?_append_some find?_append_of_none find?_reverse_none repBytes_nil
   ne_of_leaf ne_avc_of_beq_false streamBytes_of_stream
   leafNames leafNames_closed innerNames innerNames_closed InnerSeg avcName_not_inner
   readClaims_body readSystem_body envelope_body AllIn
   obs_calls_mem_of_body obs_calls_mem_of_closed body_of_check
-  ExternalCheck ofUInt8List_eq_ofBytes digestWordsEqNat_self EntryLeaves)
-open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr b2m16KeyDigest allowedV64 allowedA64
-  bytes_to_addr_b2m16_refines address64_eq_refines)
+  allowedV allowedA ExternalCheck ofUInt8List_eq_ofBytes
+  digestWordsEqNat_self proj8_wordsV keyDigest_canon addrWords_canon EntryLeaves)
 open RefineG.AggrSlice (TracePredMono ChildFactsG CheckOkG GoodG IxAggrGoodGOn
-  ChildAcceptedInCircuitG CoreAcceptedG WeakLeafG ChildWeakBridgeG
+  CoreAcceptedG WeakLeafG ChildWeakBridgeG
   verifyBatchBytesCoreG_of_steps verifyBatchBytesCoreGWithLog_snd_of_steps
   aggrVerifyChildBytesGWithLog_snd_subset verifyBatchWithFloorGF_claims_eq
   batchProofWf_of_acceptGF obsG_calls_mem_of_body obsG_calls_mem_of_closed)
@@ -145,30 +149,10 @@ open Refine.Aggr (nil_of_load bytesToAddrClosedNames bytesToAddrClosedNames_clos
 
 /-! ## Section 1: Sampler-Bound Bridge and Callee Instantiations -/
 
-/-- Upgrade `RefineG.Transcript.SampleBoundG` to `RefineG.PcsSmall.SampleBoundG` using the
-unconditional query-log inclusion of `RefineG.Transcript.ch_sample_ext_refinesGF`. -/
-theorem pcsSmallSampleBoundG_of_transcript {G : ByteOracleFn} {fuel : Nat} {cs : List (Call F)}
-    (hs : RefineG.Transcript.SampleBoundG G fuel cs) :
-    RefineG.PcsSmall.SampleBoundG G fuel cs := by
-  intro st ip op r h h' cs' log' hsub hrep ob
-  obtain ⟨ext, hok, hr, hlog⟩ := RefineG.Transcript.ch_sample_ext_refinesGF hrep (hs.mono hsub) ob
-  exact ⟨hok, ext, hr, fun _ => hlog⟩
-
 /-- `fun cs _ => RefineG.Transcript.SampleBoundG G fuel cs` is downward closed as a `TracePred`. -/
 theorem sampleBoundG_tracePredMono (G : ByteOracleFn) (fuel : Nat) :
     TracePredMono (fun cs _ => RefineG.Transcript.SampleBoundG G fuel cs) :=
   fun hsub _ hs => hs.mono hsub
-
-/-- Closed instantiation of `RefineG.PcsSmall.SmallCalleesG G fuel`. -/
-theorem smallCalleesG (G : ByteOracleFn) (fuel : Nat) :
-    RefineG.PcsSmall.SmallCalleesG G fuel where
-  ch_sample_ext hrep hok ob := by
-    obtain ⟨ext, hr, hlog⟩ := RefineG.Transcript.ch_sample_ext_fuel_refinesG fuel hrep hok ob
-    exact ⟨ext, hr, fun _ => hlog⟩
-  ch_sample_bits hrep hn ob :=
-    RefineG.Transcript.ch_sample_bits_refinesG hrep hn ob
-  mmcs_verify_multi hcap hrows hl hi hp hlm hok hlens ob :=
-    RefineG.Mmcs.mmcs_verify_multi_refinesG hcap hrows hl hi hp hlm hok hlens ob
 
 private theorem canon_of_le_32 {g : Nat} (hg : g ≤ 32) : Canon g := by
   unfold Canon Refine.p Aiur.Library.U32.Goldilocks.modulus
@@ -746,9 +730,6 @@ private theorem drop_leafBody {G : ByteOracleFn} {name : String}
   (obsFnG_v6_toObsFn_of_no_oracle ob hroot fun c hc =>
     v6IsOracle_false_of_leaf (obsG_calls_mem_of_body leafNames_closed ob hbody c hc)).1
 
-open private RefineG.StarkVerifier.drop_sym RefineG.StarkVerifier.isSafeSym
-  from IxCCAiur.Compression.Oracle.RefG.StarkVerifierG
-
 private theorem innerSeg_of_obsG {G : ByteOracleFn} {name : String} {args : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)} {log : List V6Entry}
     (ob : ObsFnV6 W G name args h r h' cs log) (hn : name ∈ innerNames) : InnerSeg cs :=
@@ -761,9 +742,9 @@ local macro "inner_segG" : tactic =>
     | refine InnerSeg.cons (by dsimp only; decide +kernel) ?_
     | exact innerSeg_of_obsG (by assumption) (by decide +kernel)))
 
-private def ExtCheckOkG (G : ByteOracleFn) (aV aA : Addr64)
+private def ExtCheckOkG (G : ByteOracleFn) (dV dA : Addr64)
     (cs : List (Call F)) (log : List V6Entry) (j : Nat) : Prop :=
-  CheckOkG aggrRepIface G aV aA cs log j ∨
+  CheckOkG aggrRepIface G dV dA cs log j ∨
     (∃ cE, lastCall (fun c => c.name == loadSysName || c.name == dynLinkName) cs j = some cE ∧
       cE.name = dynLinkName) ∧
     ∃ (cK cC : Call F) (kb cb : List UInt8),
@@ -771,44 +752,44 @@ private def ExtCheckOkG (G : ByteOracleFn) (aV aA : Addr64)
       nextCall readClaimsName cs j = some cC ∧ streamArg cC = some cb ∧
       2 ^ 35 ≤ cb.length
 
-private def ExtGoodG (G : ByteOracleFn) (aV aA : Addr64)
+private def ExtGoodG (G : ByteOracleFn) (dV dA : Addr64)
     (cs : List (Call F)) (log : List V6Entry) : Prop :=
-  ∀ j c, cs[j]? = some c → c.name = avcName → ExtCheckOkG G aV aA cs log j
+  ∀ j c, cs[j]? = some c → c.name = avcName → ExtCheckOkG G dV dA cs log j
 
-private theorem extCheckOkG_mono_log {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extCheckOkG_mono_log {G : ByteOracleFn} {dV dA : Addr64}
     {cs : List (Call F)} {log₁ log₂ : List V6Entry} {j : Nat}
-    (h : ExtCheckOkG G aV aA cs log₁ j) (hinf : log₁ <:+: log₂) :
-    ExtCheckOkG G aV aA cs log₂ j :=
+    (h : ExtCheckOkG G dV dA cs log₁ j) (hinf : log₁ <:+: log₂) :
+    ExtCheckOkG G dV dA cs log₂ j :=
   h.elim (fun h => Or.inl (h.mono_log hinf)) Or.inr
 
-private theorem extGoodG_mono_log {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_mono_log {G : ByteOracleFn} {dV dA : Addr64}
     {cs : List (Call F)} {log₁ log₂ : List V6Entry}
-    (h : ExtGoodG G aV aA cs log₁) (hinf : log₁ <:+: log₂) :
-    ExtGoodG G aV aA cs log₂ :=
+    (h : ExtGoodG G dV dA cs log₁) (hinf : log₁ <:+: log₂) :
+    ExtGoodG G dV dA cs log₂ :=
   fun j c hc hn => extCheckOkG_mono_log (h j c hc hn) hinf
 
-private theorem extCheckOkG_append_left {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extCheckOkG_append_left {G : ByteOracleFn} {dV dA : Addr64}
     {l r : List (Call F)} {log : List V6Entry} {j : Nat} (hj : j < l.length)
-    (h : ExtCheckOkG G aV aA l log j) : ExtCheckOkG G aV aA (l ++ r) log j := by
+    (h : ExtCheckOkG G dV dA l log j) : ExtCheckOkG G dV dA (l ++ r) log j := by
   rcases h with h | ⟨⟨cE, hE, hEn⟩, cK, cC, kb, cb, h1, h2, h3, h4, hge⟩
   · exact Or.inl (h.append_left hj)
   · exact Or.inr ⟨⟨cE, by rw [lastCall_append_left hj.le]; exact hE, hEn⟩,
       cK, cC, kb, cb, by rw [lastCall_append_left hj.le]; exact h1, h2,
       nextCall_append_left hj h3, h4, hge⟩
 
-private theorem extCheckOkG_append_right {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extCheckOkG_append_right {G : ByteOracleFn} {dV dA : Addr64}
     {l r : List (Call F)} {log : List V6Entry} {j : Nat}
-    (h : ExtCheckOkG G aV aA r log j) : ExtCheckOkG G aV aA (l ++ r) log (l.length + j) := by
+    (h : ExtCheckOkG G dV dA r log j) : ExtCheckOkG G dV dA (l ++ r) log (l.length + j) := by
   rcases h with h | ⟨⟨cE, hE, hEn⟩, cK, cC, kb, cb, h1, h2, h3, h4, hge⟩
   · exact Or.inl h.append_right
   · exact Or.inr ⟨⟨cE, lastCall_append_right hE, hEn⟩,
       cK, cC, kb, cb, lastCall_append_right h1, h2,
       by rw [nextCall_append_right]; exact h3, h4, hge⟩
 
-private theorem extGoodG_append {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_append {G : ByteOracleFn} {dV dA : Addr64}
     {l r : List (Call F)} {log : List V6Entry}
-    (hl : ExtGoodG G aV aA l log) (hr : ExtGoodG G aV aA r log) :
-    ExtGoodG G aV aA (l ++ r) log := by
+    (hl : ExtGoodG G dV dA l log) (hr : ExtGoodG G dV dA r log) :
+    ExtGoodG G dV dA (l ++ r) log := by
   intro j c hc hn
   by_cases hj : j < l.length
   · rw [List.getElem?_append_left hj] at hc
@@ -817,31 +798,31 @@ private theorem extGoodG_append {G : ByteOracleFn} {aV aA : Addr64}
     rw [List.getElem?_append_right (by omega), show l.length + k - l.length = k by omega] at hc
     exact extCheckOkG_append_right (hr k c hc hn)
 
-private theorem extGoodG_nil (G : ByteOracleFn) (aV aA : Addr64) (log : List V6Entry) :
-    ExtGoodG G aV aA [] log :=
+private theorem extGoodG_nil (G : ByteOracleFn) (dV dA : Addr64) (log : List V6Entry) :
+    ExtGoodG G dV dA [] log :=
   fun _ _ hc _ => by simp at hc
 
-private theorem extGoodG_of_forall {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_of_forall {G : ByteOracleFn} {dV dA : Addr64}
     {cs : List (Call F)} {log : List V6Entry} (h : ∀ c ∈ cs, c.name ≠ avcName) :
-    ExtGoodG G aV aA cs log :=
+    ExtGoodG G dV dA cs log :=
   fun _ c hc hn => absurd hn (h c (List.mem_of_getElem? hc))
 
-private theorem extGoodG_cons {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_cons {G : ByteOracleFn} {dV dA : Addr64}
     {c : Call F} {cs : List (Call F)} {log : List V6Entry}
-    (hc : c.name ≠ avcName) (h : ExtGoodG G aV aA cs log) : ExtGoodG G aV aA (c :: cs) log := by
+    (hc : c.name ≠ avcName) (h : ExtGoodG G dV dA cs log) : ExtGoodG G dV dA (c :: cs) log := by
   have : c :: cs = [c] ++ cs := rfl
   rw [this]
   exact extGoodG_append (extGoodG_of_forall (by simpa using hc)) h
 
-private theorem extGoodG_of_inner {G : ByteOracleFn} {aV aA : Addr64}
-    {cs : List (Call F)} {log : List V6Entry} (h : InnerSeg cs) : ExtGoodG G aV aA cs log :=
+private theorem extGoodG_of_inner {G : ByteOracleFn} {dV dA : Addr64}
+    {cs : List (Call F)} {log : List V6Entry} (h : InnerSeg cs) : ExtGoodG G dV dA cs log :=
   extGoodG_of_forall fun c hc he => avcName_not_inner (he ▸ h c hc)
 
-private theorem extGoodG_of_split {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_of_split {G : ByteOracleFn} {dV dA : Addr64}
     {pre post : List (Call F)} {c : Call F} {log : List V6Entry}
     (hpre : ∀ x ∈ pre, x.name ≠ avcName) (hpost : ∀ x ∈ post, x.name ≠ avcName)
-    (hok : ExtCheckOkG G aV aA (pre ++ c :: post) log pre.length) :
-    ExtGoodG G aV aA (pre ++ c :: post) log := by
+    (hok : ExtCheckOkG G dV dA (pre ++ c :: post) log pre.length) :
+    ExtGoodG G dV dA (pre ++ c :: post) log := by
   intro j x hx hn
   rcases Nat.lt_trichotomy j pre.length with hj | rfl | hj
   · rw [List.getElem?_append_left hj] at hx
@@ -852,11 +833,11 @@ private theorem extGoodG_of_split {G : ByteOracleFn} {aV aA : Addr64}
     rw [hk, List.getElem?_cons_succ] at hx
     exact absurd hn (hpost x (List.mem_of_getElem? hx))
 
-private theorem extGoodG_of_split' {G : ByteOracleFn} {aV aA : Addr64}
+private theorem extGoodG_of_split' {G : ByteOracleFn} {dV dA : Addr64}
     {pre post : List (Call F)} {c : Call F} {log : List V6Entry}
-    (hpre : ∀ x ∈ pre, x.name ≠ avcName) (hpost : ExtGoodG G aV aA post log)
-    (hok : ExtCheckOkG G aV aA (pre ++ c :: post) log pre.length) :
-    ExtGoodG G aV aA (pre ++ c :: post) log := by
+    (hpre : ∀ x ∈ pre, x.name ≠ avcName) (hpost : ExtGoodG G dV dA post log)
+    (hok : ExtCheckOkG G dV dA (pre ++ c :: post) log pre.length) :
+    ExtGoodG G dV dA (pre ++ c :: post) log := by
   intro j x hx hn
   rcases Nat.lt_trichotomy j pre.length with hj | rfl | hj
   · rw [List.getElem?_append_left hj] at hx
@@ -1004,63 +985,20 @@ private theorem verify_child_segG_closed {G : ByteOracleFn}
       find?_append_of_none (fun c hc => by simpa using (ne_of_leaf (hl4 c hc)).2.2.2.1),
       List.find?_cons_of_neg (by simp [verifyBatchName]), hfind]
 
-private theorem load_sys_segG_closed {G : ByteOracleFn} {aV aA : Addr64}
+private theorem load_sys_segG_closed {G : ByteOracleFn}
     {kindV dv da r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
+    {vm aggr : Addr64} (hv : RepAddr64 h vm dv) (ha : RepAddr64 h aggr da)
     (ob : ObsFnV6 W G "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) :
     Heap.Extends h h' ∧ ∃ (cK : Call F) (kb : List UInt8),
       cs.reverse.find? (·.name == readSystemName) = some cK ∧ streamArg cK = some kb ∧
       (readSystem (WireBridge.ofBytes kb)).ok = 1 ∧
       Refine.RepSys h' (readSystem (WireBridge.ofBytes kb)).val r ∧
-      (b2m16Addr kb = aV ∨ b2m16Addr kb = aA) ∧
-      ∀ c ∈ cs, c.name ∈ leafNames ∨ c.name = readSystemName := by
-  have hall : ∀ c ∈ cs, c.name ∈ leafNames ∨ c.name = readSystemName :=
-    obsG_calls_mem_of_body Refine.Aggr.closed_leaf_readSystem ob fun _ _ _ hp =>
-      (body_of_check (L := readSystemName :: leafNames)
-        MultiStarkSource.Aggregate.Aggregation.aggr_load_sys.lookup (by decide +kernel) _ _ _ _
-        hp).mono fun _ h => (List.mem_cons.1 h).elim Or.inr Or.inl
-  rcases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_load_sys».obsG rfl ob with
-    ⟨k, sidx, slen, vb, m1, cs1, lg1, vd, mp, csP, lgP, vseg, mseg, csSeg, lgSeg,
-      m7, cs7, lg7, sys, srest, -, -, ev1, evh, hseg, evs, ld, rfl, rfl, hcalls, hlog⟩
-  subst hcalls hlog
-  have ev10 := drop_leaf (by decide +kernel) ev1
-  have evh0 := drop_leaf (by decide +kernel) evh
-  have evs0 := drop_leafBody rfl evs (readSystem_body _)
-  obtain ⟨e1, l, hll, hs⟩ := Refine.Outer.read_byte_stream_bounded ev10
-    (hb.mono fun x hx => by simp [hx])
-  have hlt56 : l.length < 2 ^ 56 := lt_of_le_of_lt hll (by decide)
-  obtain ⟨ep, hvd⟩ := bytes_to_addr_b2m16_refines hlt56 hs evh0
-  obtain ⟨hpin, rfl⟩ :
-      (b2m16Addr l = aV ∨ b2m16Addr l = aA) ∧ mseg = mp := by
-    cases hseg with
-    | n0 vq m2 cs' lg' _ ev hq _ hm2 _ _ =>
-      have ev0 := drop_leaf (by decide +kernel) ev
-      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd (hdv.mono (e1.trans ep)) ev0
-      have heq : b2m16Addr l = aV := by
-        by_contra hne; rw [hr] at hq; simp [hne] at hq
-      exact ⟨Or.inl heq, hm2⟩
-    | other vq m2 cs' lg' _ ev hq _ hm2 _ _ =>
-      have ev0 := drop_leaf (by decide +kernel) ev
-      obtain ⟨hr, rfl⟩ := address64_eq_refines hvd (hda.mono (e1.trans ep)) ev0
-      have heq : b2m16Addr l = aA := by
-        by_contra hne; rw [hr] at hq; simp [hne] at hq
-      exact ⟨Or.inr heq, hm2⟩
-  have hs' := Aiur.Library.Bytes.repByteStream_heapMono₂ _ ep hs
-  obtain ⟨e7, sysV', restV, rb, hv, hrb, himp⟩ :=
-    Refine.SystemDeserialize.read_system_refines evs0.erase ⟨l, rfl, hs'⟩
-  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hv
-  obtain ⟨rfl, rfl⟩ := hv
-  obtain rfl := repBytes_nil hrb ld
-  obtain ⟨hok, hrep⟩ := himp rfl
-  have hl7 := obs_calls_mem_of_body leafNames_closed evs0 (readSystem_body _)
-  have hn7 : cs7.reverse.find? (·.name == readSystemName) = none :=
-    List.find?_eq_none.2 fun c hc => by
-      simpa using (ne_of_leaf (hl7 c (List.mem_reverse.1 hc))).2.1
-  refine ⟨e1.trans (ep.trans e7), ⟨"SystemDeserialize::read_system", [vb], mseg⟩, l, ?_,
-    by simp [streamArg, streamBytes_of_stream hs'], hok, hrep, hpin, hall⟩
-  simp only [readSystemName] at hn7 ⊢
-  simp [List.reverse_append, List.find?_append, hn7]
+      (b2m16Addr kb = vm ∨ b2m16Addr kb = aggr) ∧
+      ∀ c ∈ cs, c.name ∈ leafNames ∨ c.name = readSystemName :=
+  Refine.Aggr.load_sys_seg (rep := Refine.RepSys)
+    (fun ev hs => Refine.SystemDeserialize.read_system_refines ev hs)
+    hv ha (load_observed ob) hb
 
 private theorem only_claim_okG {G : ByteOracleFn} {cv r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry} {xss : U64ListList}
@@ -1075,11 +1013,24 @@ private theorem len_u64_drop {G : ByteOracleFn} {v r : SourceValue F} {h h' : He
     ObsFn W MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 8]>» [v] h r h' cs :=
   RefineG.PcsFri.dropLenU64 ev
 
-private theorem check_extGoodG_of_len {G : ByteOracleFn} {aV aA : Addr64}
+private def ExtScoped (G : ByteOracleFn) (v a : SourceValue F)
+    (cs : List (Call F)) (log : List V6Entry) : Prop :=
+  ∀ vm aggr, KeysAt v a vm aggr cs → ExtGoodG G vm aggr cs log
+
+private theorem extScopedInner {G : ByteOracleFn} {v a : SourceValue F}
+    {cs : List (Call F)} {log : List V6Entry} (h : InnerSeg cs) : ExtScoped G v a cs log :=
+  fun _ _ _ => extGoodG_of_inner h
+
+private theorem realize {G : ByteOracleFn} {v a : SourceValue F}
+    {h : Heap F} {vm aggr : Addr64} {cs : List (Call F)} {log : List V6Entry}
+    (_v : RepAddr64 h vm v) (_a : RepAddr64 h aggr a)
+    (keys : KeysAt v a vm aggr cs) (checked : ExtScoped G v a cs log) : ExtGoodG G vm aggr cs log :=
+  checked vm aggr keys
+
+private theorem check_extGoodG_of_len {G : ByteOracleFn}
     {kindV keyV dv da sysV vc voc : SourceValue F} {h mls mvc moc mcf mlen : Heap F}
     {csL csV csO csLen rest : List (Call F)} {lgL lgV lgO lgLen log : List V6Entry}
     {width : Nat}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (evL : ObsFnV6 W G "Aggregation::aggr_load_sys" [kindV, dv, da] h sysV mls csL lgL)
     (evV : ObsFnV6 W G "Aggregation::aggr_verify_child" [sysV, keyV] mls vc mvc csV lgV)
     (evO : ObsFnV6 W G "Aggregation::aggr_only_claim" [vc] mvc voc moc csO lgO)
@@ -1090,10 +1041,12 @@ private theorem check_extGoodG_of_len {G : ByteOracleFn} {aV aA : Addr64}
     (hbL : FieldArgsBounded csL callBound) (hbV : FieldArgsBounded csV callBound)
     (hsV : RefineG.Transcript.SampleBoundG G 64 csV) (hinfV : lgV <:+: log)
     (hrest : InnerSeg rest) :
-    ExtGoodG G aV aA (⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: (csL ++
+    ExtScoped G dv da (⟨"Aggregation::aggr_load_sys", [kindV, dv, da], h⟩ :: (csL ++
       ⟨"Aggregation::aggr_verify_child", [sysV, keyV], mls⟩ :: (csV ++
         ⟨"Aggregation::aggr_only_claim", [vc], mvc⟩ :: (csO ++ rest)))) log := by
-  obtain ⟨-, cK, kb, hK, hkb, hsys, hrs, hpin, hallL⟩ := load_sys_segG_closed hdv hda evL hbL
+  intro vm aggr keys
+  obtain ⟨hv, ha⟩ := keys ⟨loadSysName, [kindV, dv, da], h⟩ List.mem_cons_self rfl
+  obtain ⟨-, cK, kb, hK, hkb, hsys, hrs, hpin, hallL⟩ := load_sys_segG_closed hv ha evL hbL
   obtain ⟨-, cC, cb, hC, hcb, hbound, hlaxOk, hlaxRest, hlaxRep, hinV, hsmallImp⟩ :=
     verify_child_segG_closed evV hbV hsV hsys hrs
   have hcbSz : (⟨cb.toArray⟩ : ByteArray).size = 16 + 8 * width :=
@@ -1135,226 +1088,213 @@ private theorem check_extGoodG_of_len {G : ByteOracleFn} {aV aA : Addr64}
       · exact Or.inl hp
       · exact Or.inr (Or.inl hp)
 
-private theorem cced_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem cced_extGoodG {G : ByteOracleFn}
     {kindV keyV dv da vi ai ad r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_child_check_env_digest"
       [kindV, keyV, dv, da, vi, ai, ad] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_child_check_env_digest».obsG rfl ob
   · subst_vars
-    refine check_extGoodG_of_len (width := 10) ?_ ?_ (by assumption) (by assumption) (by assumption)
+    refine check_extGoodG_of_len (width := 10) (by assumption) (by assumption) (by assumption)
       (obsFnG_v6_heap_extends (by assumption)) (by simpa [natV] using ‹ObsFnV6 W G
         MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 8]>» _ _ _ _ _ _›)
       (by decide)
       (hb.mono fun x hx => by simp [hx]) (hb.mono fun x hx => by simp [hx])
-      (hs.mono fun x hx => by simp [hx]) (by solve_log_infix) (by inner_segG) <;> rep_addr64G
+      (hs.mono fun x hx => by simp [hx]) (by solve_log_infix) (by inner_segG)
   · subst_vars
-    refine check_extGoodG_of_len (width := 18) ?_ ?_ (by assumption) (by assumption) (by assumption)
+    refine check_extGoodG_of_len (width := 18) (by assumption) (by assumption) (by assumption)
       (obsFnG_v6_heap_extends (by assumption)) (by simpa [natV] using ‹ObsFnV6 W G
         MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 8]>» _ _ _ _ _ _›)
       (by decide)
       (hb.mono fun x hx => by simp [hx]) (hb.mono fun x hx => by simp [hx])
-      (hs.mono fun x hx => by simp [hx]) (by solve_log_infix) (by inner_segG) <;> rep_addr64G
+      (hs.mono fun x hx => by simp [hx]) (by solve_log_infix) (by inner_segG)
 
 private theorem extGoodG_append_fab {G : ByteOracleFn}
-    {aV aA : Addr64} {l r : List (Call F)} {log : List V6Entry}
+    {dV dA : SourceValue F} {l r : List (Call F)} {log : List V6Entry}
     (hb : FieldArgsBounded (l ++ r) callBound)
     (hs : RefineG.Transcript.SampleBoundG G 64 (l ++ r))
     (hl : FieldArgsBounded l callBound → RefineG.Transcript.SampleBoundG G 64 l →
-      ExtGoodG G aV aA l log)
+      ExtScoped G dV dA l log)
     (hr : FieldArgsBounded r callBound → RefineG.Transcript.SampleBoundG G 64 r →
-      ExtGoodG G aV aA r log) :
-    ExtGoodG G aV aA (l ++ r) log :=
-  extGoodG_append
-    (hl (hb.mono fun _ h => List.mem_append_left _ h) (hs.mono fun _ h => List.mem_append_left _ h))
-    (hr (hb.mono fun _ h => List.mem_append_right _ h) (hs.mono fun _ h => List.mem_append_right _ h))
+      ExtScoped G dV dA r log) :
+    ExtScoped G dV dA (l ++ r) log :=
+  fun vm aggr keys => extGoodG_append
+    (hl (hb.mono fun _ h => List.mem_append_left _ h) (hs.mono fun _ h => List.mem_append_left _ h) vm aggr
+      (keys.subset (fun _ h => List.mem_append_left _ h)))
+    (hr (hb.mono fun _ h => List.mem_append_right _ h) (hs.mono fun _ h => List.mem_append_right _ h) vm aggr
+      (keys.subset (fun _ h => List.mem_append_right _ h)))
 
 private theorem extGoodG_cons_fab {G : ByteOracleFn}
-    {aV aA : Addr64} {n : String} {args : List (SourceValue F)} {h : Heap F}
+    {dV dA : SourceValue F} {n : String} {args : List (SourceValue F)} {h : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
     (hb : FieldArgsBounded (⟨n, args, h⟩ :: cs) callBound)
     (hs : RefineG.Transcript.SampleBoundG G 64 (⟨n, args, h⟩ :: cs))
     (hn : n ≠ avcName)
     (hcs : FieldArgsBounded cs callBound → RefineG.Transcript.SampleBoundG G 64 cs →
-      ExtGoodG G aV aA cs log) :
-    ExtGoodG G aV aA (⟨n, args, h⟩ :: cs) log :=
-  extGoodG_cons hn
+      ExtScoped G dV dA cs log) :
+    ExtScoped G dV dA (⟨n, args, h⟩ :: cs) log :=
+  fun vm aggr keys => extGoodG_cons hn
     (hcs (hb.mono fun _ hm => List.mem_cons_of_mem _ hm)
-      (hs.mono fun _ hm => List.mem_cons_of_mem _ hm))
+      (hs.mono fun _ hm => List.mem_cons_of_mem _ hm) vm aggr
+      (keys.subset (fun _ hm => List.mem_cons_of_mem _ hm)))
 
 private theorem extGoodG_of_sub {G : ByteOracleFn}
-    {aV aA : Addr64} {cs : List (Call F)} {lg log : List V6Entry}
-    (hg : ExtGoodG G aV aA cs lg) (hinf : lg <:+: log) :
-    ExtGoodG G aV aA cs log :=
-  extGoodG_mono_log hg hinf
+    {dV dA : SourceValue F} {cs : List (Call F)} {lg log : List V6Entry}
+    (hg : ExtScoped G dV dA cs lg) (hinf : lg <:+: log) :
+    ExtScoped G dV dA cs log :=
+  fun vm aggr keys => extGoodG_mono_log (hg vm aggr keys) hinf
 
 local macro "ext_segG_cced" hb:ident "," hs:ident "," lg:ident : tactic =>
   `(tactic| (revert $hb $hs; repeat (first
-    | (intro _ _; exact extGoodG_nil _ _ _ _)
+    | (intro _ _; exact fun _ _ _ => extGoodG_nil _ _ _ _)
     | (intro hb' hs'; refine extGoodG_append_fab hb' hs' ?_ ?_)
     | (intro hb' hs'; refine extGoodG_cons_fab hb' hs'
         (by first | exact ne_avc_of_beq_false rfl | (dsimp only [avcName]; decide +kernel)) ?_)
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine cced_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (cced_extGoodG (by assumption) hb' hs')
           (by try subst $lg; solve_log_infix))
-    | (intro _ _; exact extGoodG_of_inner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
+    | (intro _ _; exact extScopedInner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
 
-private theorem child_range_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem child_range_extGoodG {G : ByteOracleFn}
     {key dv da vi ai ad r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_child_range" [key, dv, da, vi, ai, ad] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_child_range».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG_cced hb, hs, log
 
-private theorem bridge_cert_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem bridge_cert_extGoodG {G : ByteOracleFn}
     {sp bd cc dv da vi ai ad r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_verify_bridge_cert"
       [sp, bd, cc, dv, da, vi, ai, ad] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_verify_bridge_cert».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG_cced hb, hs, log
 
 local macro "ext_segG" hb:ident "," hs:ident "," lg:ident : tactic =>
   `(tactic| (revert $hb $hs; repeat (first
-    | (intro _ _; exact extGoodG_nil _ _ _ _)
+    | (intro _ _; exact fun _ _ _ => extGoodG_nil _ _ _ _)
     | (intro hb' hs'; refine extGoodG_append_fab hb' hs' ?_ ?_)
     | (intro hb' hs'; refine extGoodG_cons_fab hb' hs'
         (by first | exact ne_avc_of_beq_false rfl | (dsimp only [avcName]; decide +kernel)) ?_)
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine cced_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (cced_extGoodG (by assumption) hb' hs')
           (by try subst $lg; solve_log_infix))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine child_range_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (child_range_extGoodG (by assumption) hb' hs')
           (by try subst $lg; solve_log_infix))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine bridge_cert_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (bridge_cert_extGoodG (by assumption) hb' hs')
           (by try subst $lg; solve_log_infix))
-    | (intro _ _; exact extGoodG_of_inner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
+    | (intro _ _; exact extScopedInner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
 
-private theorem wrap_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem wrap_extGoodG {G : ByteOracleFn}
     {kd dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_wrap" [kd, dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_wrap».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem pair_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem pair_extGoodG {G : ByteOracleFn}
     {lk rk dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_pair" [lk, rk, dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_pair».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem pair_structural_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem pair_structural_extGoodG {G : ByteOracleFn}
     {lk rk dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_pair_structural"
       [lk, rk, dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_pair_structural».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem discharge_binding_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem discharge_binding_extGoodG {G : ByteOracleFn}
     {kd dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_discharge_binding"
       [kd, dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_discharge_binding».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem cross_binding_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem cross_binding_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_cross_binding"
       [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_cross_binding».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem catalog_join_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem catalog_join_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_catalog_join"
       [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_catalog_join».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
 set_option maxHeartbeats 4000000 in
-private theorem discharge_eval_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem discharge_eval_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_discharge_eval"
       [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_discharge_eval».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem range_join_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem range_join_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_range_join"
       [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_range_join».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem range_root_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem range_root_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_range_root"
       [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA cs log := by
+    ExtScoped G dv da cs log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_range_root».obsG rfl ob
   all_goals try subst cs
   all_goals ext_segG hb, hs, log
 
-private theorem ext_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
-    {dargs : List (SourceValue F)} {h0 : Heap F}
+private theorem ext_extGoodG {G : ByteOracleFn}
+    {dv da : SourceValue F} {dargs : List (SourceValue F)} {h0 : Heap F}
     {sidx slen vb va sys srest venv vvc voc : SourceValue F}
     {h m1 m2 m7 menv mvc moc : Heap F}
     {cs1 cs2 cs7 csE csV csO post : List (Call F)}
@@ -1369,8 +1309,8 @@ private theorem ext_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
     (evO : ObsFnV6 W G "Aggregation::aggr_only_claim" [vvc] mvc voc moc csO lgO)
     (hb1 : FieldArgsBounded cs1 callBound) (hbV : FieldArgsBounded csV callBound)
     (hsV : RefineG.Transcript.SampleBoundG G 64 csV) (hinfV : lgV <:+: log)
-    (hpost : ExtGoodG G aV aA post log) :
-    ExtGoodG G aV aA (⟨"Aggregation::aggr_dynamic_link", dargs, h0⟩ ::
+    (hpost : ExtScoped G dv da post log) :
+    ExtScoped G dv da (⟨"Aggregation::aggr_dynamic_link", dargs, h0⟩ ::
       ⟨"StarkIO::read_byte_stream", [.field 1, sidx, slen], h⟩ :: (cs1 ++
       ⟨"B2M16::bytes_to_addr", [vb], m1⟩ :: (cs2 ++
       ⟨"SystemDeserialize::read_system", [vb], m2⟩ :: (cs7 ++
@@ -1413,6 +1353,9 @@ private theorem ext_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
         ⟨"Aggregation::aggr_only_claim", [vvc], mvc⟩ :: (csO ++ post))))))) =
       pre ++ mid :: suf := by
     simp [pre, mid, suf, List.append_assoc]
+  intro vm aggr keys
+  have tailOK : ExtGoodG G vm aggr post log := hpost vm aggr
+    (keys.subset (fun _ hx => by simp [hx]))
   rw [hsplit]
   have hlastK : lastCall (·.name == readSystemName) (pre ++ mid :: suf) pre.length =
       some ⟨"SystemDeserialize::read_system", [vb], m2⟩ := by
@@ -1460,7 +1403,7 @@ private theorem ext_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
     · simp [avcName]
     · exact (ne_of_leaf (lE x hx)).1
   · exact extGoodG_append (extGoodG_of_inner hinV)
-      (extGoodG_cons (by simp [avcName]) (extGoodG_append (extGoodG_of_inner hinO) hpost))
+      (extGoodG_cons (by simp [avcName]) (extGoodG_append (extGoodG_of_inner hinO) tailOK))
   · by_cases hsmall : cb.length < 2 ^ 35
     · obtain ⟨cB, B, hB, hbatch, hcok, hcrep, hshort, hbok, hvok, hasc,
         ⟨bv, r', h'', cs', log', hargs, hrs6, hrb6, hev6, hb6, hli6, hsub6⟩⟩ := hsmallImp hsmall
@@ -1478,21 +1421,20 @@ private theorem ext_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
         hlastK, by simp [streamArg, streamBytes_of_stream hs2], hnextC, hcb, by omega⟩
 
 private theorem extGoodG_of_fab_sub {G : ByteOracleFn}
-    {aV aA : Addr64} {sub cs : List (Call F)} {log : List V6Entry}
+    {dv da : SourceValue F} {sub cs : List (Call F)} {log : List V6Entry}
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs)
     (hsub : ∀ x ∈ sub, x ∈ cs)
     (h : FieldArgsBounded sub callBound → RefineG.Transcript.SampleBoundG G 64 sub →
-      ExtGoodG G aV aA sub log) :
-    ExtGoodG G aV aA sub log :=
+      ExtScoped G dv da sub log) :
+    ExtScoped G dv da sub log :=
   h (hb.mono hsub) (hs.mono hsub)
 
-private theorem dynamic_link_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem dynamic_link_extGoodG {G : ByteOracleFn}
     {dv da vi ai ad od r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} {log : List V6Entry}
-    (hdv : RepAddr64 h aV dv) (hda : RepAddr64 h aA da)
     (ob : ObsFnV6 W G "Aggregation::aggr_dynamic_link" [dv, da, vi, ai, ad, od] h r h' cs log)
     (hb : FieldArgsBounded cs callBound) (hs : RefineG.Transcript.SampleBoundG G 64 cs) :
-    ExtGoodG G aV aA (⟨"Aggregation::aggr_dynamic_link", [dv, da, vi, ai, ad, od], h⟩ :: cs) log := by
+    ExtScoped G dv da (⟨"Aggregation::aggr_dynamic_link", [dv, da, vi, ai, ad, od], h⟩ :: cs) log := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_dynamic_link».obsG rfl ob <;>
     try subst cs
   · apply ext_extGoodG
@@ -1515,7 +1457,7 @@ private theorem dynamic_link_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
             (List.mem_cons_of_mem _ (List.mem_append_right _
               (List.mem_cons_of_mem _ (List.mem_append_left _ hx)))))))))
     · try subst log; solve_log_infix
-    · exact extGoodG_of_inner (by inner_segG)
+    · exact extScopedInner (by inner_segG)
   · apply ext_extGoodG
     · assumption
     · assumption
@@ -1546,80 +1488,48 @@ private theorem dynamic_link_extGoodG {G : ByteOracleFn} {aV aA : Addr64}
         fun hpost hspost => ?_
       ext_segG hpost, hspost, log
 
-private theorem entry_blobG_closed {G : ByteOracleFn} (E : EntryLeaves)
-    {aidx vb dh vpd addr1 as1 w1 as2 addr2 as3 w2 astop : SourceValue F}
-    {h m1 mh mpd m2 m3 m4 m5 : Heap F}
-    {cs1 csh cspd c2 c3 c4 c5 : List (Call F)}
-    {lg1 lgh lgpd lg2 lg3 lg4 lg5 : List V6Entry}
-    (ev1 : ObsFnV6 W G "StarkIO::read_byte_stream" [.field 3, aidx, .field 144] h vb m1 cs1 lg1)
-    (evh : ObsFnV6 W G "B2M16::hash" [vb] m1 dh mh csh lgh)
-    (evp : ObsFnV6 W G "B2M16::pack_digest" [dh] mh vpd mpd cspd lgpd)
-    (era1 : ObsFnV6 W G "Aggregation::aggr_read_address" [vb] mpd (.tuple [addr1, as1]) m2 c2 lg2)
-    (eu1 : ObsFnV6 W G "ProofDeserialize::read_u64" [as1] m2 (.tuple [w1, as2]) m3 c3 lg3)
-    (era2 : ObsFnV6 W G "Aggregation::aggr_read_address" [as2] m3 (.tuple [addr2, as3]) m4 c4 lg4)
-    (eu2 : ObsFnV6 W G "ProofDeserialize::read_u64" [as3] m4 (.tuple [w2, astop]) m5 c5 lg5) :
-    ∃ blob : List UInt8, blob.length = 144 ∧ vpd = wordsV (b2m16KeyDigest blob) ∧
-      RepAddr64 m5 (allowedV64 blob) addr1 ∧ RepAddr64 m5 (allowedA64 blob) addr2 := by
-  have ev10 := drop_leaf (by decide +kernel) ev1
-  have evh0 := drop_leaf (by decide +kernel) evh
-  have evp0 := drop_leaf (by decide +kernel) evp
-  have era10 := RefineG.StarkVerifier.drop_sym era1 (by decide +kernel)
-  have eu10 := drop_leaf (by decide +kernel) eu1
-  have era20 := RefineG.StarkVerifier.drop_sym era2 (by decide +kernel)
-  have eu20 := drop_leaf (by decide +kernel) eu2
-  exact Refine.Aggr.entry_blob E ev10 evh0 evp0 era10 eu10 era20 eu20
-
 local macro "ext_segG_entry" hb:ident "," hs:ident "," lg:ident : tactic =>
   `(tactic| (revert $hb $hs; repeat (first
-    | (intro _ _; exact extGoodG_nil _ _ _ _)
+    | (intro _ _; exact fun _ _ _ => extGoodG_nil _ _ _ _)
     | (intro hb' hs';
         exact extGoodG_of_sub
-          (by refine dynamic_link_extGoodG ?_ ?_ (by assumption)
-                (hb'.mono fun _ h => List.mem_cons_of_mem _ h)
-                (hs'.mono fun _ h => List.mem_cons_of_mem _ h) <;> rep_addr64G)
+          (dynamic_link_extGoodG (by assumption)
+            (hb'.mono fun _ h => List.mem_cons_of_mem _ h)
+            (hs'.mono fun _ h => List.mem_cons_of_mem _ h))
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs'; refine extGoodG_append_fab hb' hs' ?_ ?_)
     | (intro hb' hs'; refine extGoodG_cons_fab hb' hs'
         (by first | exact ne_avc_of_beq_false rfl | (dsimp only [avcName]; decide +kernel)) ?_)
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine wrap_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (wrap_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine pair_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (pair_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine pair_structural_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (pair_structural_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine discharge_binding_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (discharge_binding_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine cross_binding_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (cross_binding_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine catalog_join_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (catalog_join_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine discharge_eval_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (discharge_eval_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine range_join_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (range_join_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro hb' hs';
-        exact extGoodG_of_sub
-          (by refine range_root_extGoodG ?_ ?_ (by assumption) hb' hs' <;> rep_addr64G)
+        exact extGoodG_of_sub (range_root_extGoodG (by assumption) hb' hs')
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
-    | (intro _ _; exact extGoodG_of_inner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
+    | (intro _ _; exact extScopedInner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 16000000 in
 private theorem ix_aggr_extGoodG {G : ByteOracleFn}
     {ad od r : SourceValue F} {h : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (ob : ObsFnV6 W G "MultiStark::ix_aggr" [ad, od] [] r h cs log)
@@ -1628,11 +1538,26 @@ private theorem ix_aggr_extGoodG {G : ByteOracleFn}
       ExtGoodG G (allowedV64 blob) (allowedA64 blob) cs log := by
   generalize hlogAmb : log = logAmb
   replace hlogAmb : log <:+: logAmb := hlogAmb ▸ List.infix_rfl
-  cases MultiStarkSource.Aggregate.Obs.«MultiStark::ix_aggr».obsG rfl ob <;> subst_vars <;>
-  · obtain ⟨blob, hl, had, hv, ha⟩ := entry_blobG_closed Refine.Aggr.entryLeaves_closed
-      (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
-      (by assumption) (by assumption)
-    exact ⟨blob, hl, had, by ext_segG_entry hb, hs, hlogAmb⟩
+  cases MultiStarkSource.Aggregate.Obs.«MultiStark::ix_aggr».obsG rfl ob
+  all_goals
+    rename_i m _ _ calls slog _ _ alen stream hash pack digest addr1 idx1 addr2 idx2 _ vi ai
+      _ _ _ hintStream hintRead _ hintToField shape trace hlog
+    subst alen
+    obtain ⟨blob, size, pinned, vRep, aRep, _, _, _, _⟩ :=
+      entry_blobG stream hash pack addr1 idx1 addr2 idx2 vi ai
+    have ext := (obsFnG_v6_heap_extends hintStream).trans
+      ((obsFnG_v6_heap_extends hintRead).trans (obsFnG_v6_heap_extends hintToField))
+    have hv := vRep.mono ext
+    have ha := aRep.mono ext
+    have controller := keys_of_observationG hv ha shape
+    subst cs log
+    refine ⟨blob, size, digest.symm.trans pinned, realize hv ha ?_ ?_⟩
+    · repeat first
+        | exact controller
+        | refine keys_cons (by decide +kernel) ?_
+        | refine keys_append ?_ ?_
+        | exact keys_header (by assumption) (by decide +kernel)
+    · ext_segG_entry hb, hs, hlogAmb
 
 private theorem exists_idxOf_of_getElem? {α : Type} (p : α → Bool) :
     ∀ (xs : List α) {j : Nat} {c : α}, xs[j]? = some c → p c = true →
@@ -1649,12 +1574,12 @@ private theorem exists_idxOf_of_getElem? {α : Type} (p : α → Bool) :
     · exact ⟨i + 1, by simp [hx]; omega, by simp [idxOf, hx, hidx]⟩
     · exact ⟨i, by simp [hx, hi], by simp [idxOf, hx, hidx]⟩
 
-private theorem checkOkG_of_extCheckOkG {G : ByteOracleFn} {aV aA : Addr64}
+private theorem checkOkG_of_extCheckOkG {G : ByteOracleFn} {dV dA : Addr64}
     {cs : List (Call F)} {log : List V6Entry} {i j : Nat}
     (hidx : checkIdx cs i = some j)
-    (hok : ExtCheckOkG G aV aA cs log j)
+    (hok : ExtCheckOkG G dV dA cs log j)
     (hsmall : ExternalCheck cs i → (childDec aggrRepIface cs i).2.1.size < 2 ^ 35) :
-    CheckOkG aggrRepIface G aV aA cs log j := by
+    CheckOkG aggrRepIface G dV dA cs log j := by
   rcases hok with hok | ⟨⟨cE, hE, hEn⟩, cK, cC, kb, cb, h1, h2, h3, h4, hge⟩
   · exact hok
   · have hlt := hsmall ⟨j, cE, hidx, hE, hEn⟩
@@ -1678,7 +1603,7 @@ theorem ix_aggr_goodG_on_extSmall (G : ByteOracleFn) :
 
 /-- **Callback-free child acceptance of `MultiStark::ix_aggr` under `ObsFnV6 W G`** with no
 `ExtClaimsSmall` hypothesis. Every pinned child (shapes 0–16, 18, and Shape 17's `SomeBridge`
-bridge-certificate child) is unconditionally accepted by `ChildAcceptedInCircuitG` with a
+bridge-certificate child) has a checked full key and verifier core with a
 child sub-log `childLog <:+: log` covering all oracle queries; Shape 17's external child is
 guarded solely by `n.2.1.size < 2 ^ 35`. -/
 theorem ix_aggr_children_acceptedG_closed {G : ByteOracleFn}
@@ -1689,11 +1614,7 @@ theorem ix_aggr_children_acceptedG_closed {G : ByteOracleFn}
       ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length,
         let n := childDec aggrRepIface cs i
         ∃ childLog : List V6Entry, childLog <:+: log ∧
-          ((ChildAcceptedInCircuitG G (allowedV64 blob) (allowedA64 blob) n ∧
-              (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
-                  (CompressWrapSpec.ofUInt8List n.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.2.data.toList)).2, e ∈ childLog) ∧
+          ((PinnedChildG64 G blob n childLog ∧
               (∀ kind' dV dA,
                 ∀ e ∈ (aggrVerifyChildBytesGWithLog G kind' dV dA
                     (CompressWrapSpec.ofUInt8List n.1.data.toList)
@@ -1733,9 +1654,10 @@ theorem ix_aggr_children_acceptedG_closed {G : ByteOracleFn}
         Option.map_some, Option.getD_some]
     dsimp only
     rw [hdec]
-    have hcore' : CoreAcceptedG G
-        (⟨kb.toArray⟩, ⟨cb.toArray⟩, ⟨(aggrRepIface.encodeProof (pinOf kb) B).toArray⟩) := by
-      simpa only [CoreAcceptedG, ofUInt8List_eq_ofBytes] using hcore
+    have hcore' : verifyBatchBytesCoreG G 1 (CompressWrapSpec.ofUInt8List kb)
+        (CompressWrapSpec.ofUInt8List cb)
+        (CompressWrapSpec.ofUInt8List (aggrRepIface.encodeProof (pinOf kb) B)) = 1 := by
+      simpa only [ofUInt8List_eq_ofBytes] using hcore
     have hlogC' : ∀ e ∈ (verifyBatchBytesCoreGWithLog G 1 (CompressWrapSpec.ofUInt8List kb)
         (CompressWrapSpec.ofUInt8List cb)
         (CompressWrapSpec.ofUInt8List (aggrRepIface.encodeProof (pinOf kb) B))).2, e ∈ childLog := by
@@ -1752,9 +1674,12 @@ theorem ix_aggr_children_acceptedG_closed {G : ByteOracleFn}
       fun kind dV dA _ he => hli.subset (hallChild kind dV dA _ he)
     refine ⟨childLog, hli, ?_⟩
     rcases hpin with hV | hA | ⟨cE, hE, hEn⟩
-    · exact Or.inl ⟨⟨Or.inl hV, hcore'⟩, hlogC', hallChild, hallParent⟩
-    · exact Or.inl ⟨⟨Or.inr hA, hcore'⟩, hlogC', hallChild, hallParent⟩
-    · exact Or.inr ⟨⟨j, cE, hidx, hE, hEn⟩, fun _ => ⟨hcore', hlogC', hallChild, hallParent⟩⟩
+    · exact Or.inl ⟨⟨Or.inl (by simpa using hV), by simpa [CoreAcceptedG] using hcore', hlogC'⟩,
+        hallChild, hallParent⟩
+    · exact Or.inl ⟨⟨Or.inr (by simpa using hA), by simpa [CoreAcceptedG] using hcore', hlogC'⟩,
+        hallChild, hallParent⟩
+    · exact Or.inr ⟨⟨j, cE, hidx, hE, hEn⟩, fun _ =>
+        ⟨by simpa [CoreAcceptedG] using hcore', hlogC', hallChild, hallParent⟩⟩
   · refine ⟨[], List.nil_infix, Or.inr ⟨⟨j, cE, hidx, hE, hEn⟩, fun hlt => ?_⟩⟩
     simp only [childDec, checkIdx, hidx, childAt, h1, h2, h3, h4, Option.bind_some, Option.getD_some,
       ByteArray.size, List.size_toArray] at hlt
@@ -1771,11 +1696,7 @@ theorem ix_aggr_children_acceptedG_of_extSmall {G : ByteOracleFn}
       ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length,
         let n := childDec aggrRepIface cs i
         ∃ childLog : List V6Entry, childLog <:+: log ∧
-          ((ChildAcceptedInCircuitG G (allowedV64 blob) (allowedA64 blob) n ∧
-              (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
-                  (CompressWrapSpec.ofUInt8List n.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.2.data.toList)).2, e ∈ childLog)) ∨
+          (PinnedChildG64 G blob n childLog ∨
             (ExternalCheck cs i ∧ CoreAcceptedG G n ∧
               (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
                   (CompressWrapSpec.ofUInt8List n.1.data.toList)
@@ -1808,11 +1729,7 @@ theorem ix_aggr_children_acceptedG_of_oracleGate {G : ByteOracleFn}
       ∀ i < (Ix.Cert.Aggr.RecursionIx.childChecks cs').length,
         let n := childDec aggrRepIface cs' i
         ∃ childLog : List V6Entry, childLog <:+: log ∧
-          ((ChildAcceptedInCircuitG G (allowedV64 blob) (allowedA64 blob) n ∧
-              (∀ e ∈ (verifyBatchBytesCoreGWithLog G 1
-                  (CompressWrapSpec.ofUInt8List n.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.1.data.toList)
-                  (CompressWrapSpec.ofUInt8List n.2.2.data.toList)).2, e ∈ childLog) ∧
+          ((PinnedChildG64 G blob n childLog ∧
               (∀ kind' dV dA,
                 ∀ e ∈ (aggrVerifyChildBytesGWithLog G kind' dV dA
                     (CompressWrapSpec.ofUInt8List n.1.data.toList)

@@ -1,4 +1,5 @@
 import Lean
+import Ix.Address.Pure
 
 /-! # EP1 verifier ELF build and Route D verification (`Scripts/VerifyEp1Elf.lean`)
 
@@ -15,7 +16,7 @@ Prerequisites at the repository root:
 Hardened trust boundaries:
 - Never reads `IX` or `B3SUM` from the environment: always invokes
   `<repo>/.lake/build/bin/ix` directly and hashes closures/ELFs in-process via
-  pure-Lean BLAKE3.
+  pure-Lean B2M16. The separate ELF byte manifest uses BLAKE3.
 - Never scrapes Route D stdout as the source of truth for the ELF digest: hashes
   the ELF bytes directly from disk and cross-checks Route D's reported digest.
 - `--closures-only` returns exit code `5` (non-zero partial check, never `0`)
@@ -24,18 +25,19 @@ Hardened trust boundaries:
 Unified Mode `0x03` (`--nat-cells`): seeds each profile's exact reached `Nat` library
 definitions and canonical equation theorems (`IxCC.NatEntry.{op,op_eqn}`) plus the four
 `IxCC.NatRep` representation equations into both closures, compiles with
-`ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --max-blobs 65536 --max-record-bytes 1048576 --stdin --rc on --opt --embed-cert`,
+`ixcc compile --nat-cells --max-total-bytes 268435456 --max-records 65536 --max-blobs 65536 --max-record-bytes 1048576 --stdin --rc on --opt --embed-cert`,
 and runs `ixcc check-cert --nat-cells --stdin`, `ixcc verify-exe`, and the Route D checker
-(`IxCC/tools/VerifyRouteD.lean`) against the committed Mode `0x03` pins for all eight profiles
+(`IxCC/tools/VerifyRouteD.lean`) with the same binary budget. All eight profiles require
+four reviewed 64-byte B2M16 pins. Historical 32-byte values are rejected
 (`compact`, `balanced`, `tiling2-compact`, `tiling2-balanced`, `claim-compact`, `claim-balanced`,
 `claim-tiling2-compact`, `claim-tiling2-balanced`). `--nat-cells --derive-pins` prints the
-Mode `0x03` pins for any profile.
+Mode `0x03` pins for review. It does not install them.
 
 Usage:
-  `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--nat-cells] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
-  `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --closures-only`
-  `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --derive-pins`
-  `lean --run Scripts/VerifyEp1Elf.lean --self-test`
+  `lake env lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--nat-cells] [--max-total-bytes N] [--max-theorem-bytes N] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
+  `lake env lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --closures-only`
+  `lake env lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --derive-pins`
+  `lake env lean --run Scripts/VerifyEp1Elf.lean --self-test`
 
 Exit status: `0` on full ELF + Route D success (or `--derive-pins` / `--self-test`),
 `2` on a usage error or missing pins, `3` when Route D rejects or digest cross-check fails,
@@ -49,139 +51,14 @@ open System (FilePath)
 private def usage : String :=
   "usage: Scripts/VerifyEp1Elf.lean [--profile compact|balanced|tiling2-compact|tiling2-balanced|" ++
   "claim-compact|claim-balanced|claim-tiling2-compact|claim-tiling2-balanced] " ++
-  "[--nat-cells] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
+  "[--nat-cells] [--max-total-bytes N] [--max-theorem-bytes N] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
   "[existing-ELF|--closures-only|--derive-pins|--self-test]"
 
-/-! ## In-Process Pure-Lean BLAKE3 (eliminates `B3SUM` env var & stdout scraping) -/
+/-- The historical ELF file manifest has a separate 32-byte BLAKE3 checksum. -/
+private def blake3Hex (bytes : ByteArray) : String := toString (AddressV05.blake3Pure bytes)
 
-private def blake3Iv : Array UInt32 := #[
-  0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-  0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19
-]
-
-private def blake3Perm : Array Nat := #[
-  2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8
-]
-
-private def blake3ChunkStart : UInt32 := 1
-private def blake3ChunkEnd   : UInt32 := 2
-private def blake3Parent     : UInt32 := 4
-private def blake3Root       : UInt32 := 8
-
-@[inline] private def rotr32 (x n : UInt32) : UInt32 :=
-  (x >>> n) ||| (x <<< (32 - n))
-
-@[inline] private def blake3G (s : Array UInt32) (a b c d : Nat) (mx my : UInt32) : Array UInt32 :=
-  let sa := s[a]! + s[b]! + mx
-  let sd := rotr32 (s[d]! ^^^ sa) 16
-  let sc := s[c]! + sd
-  let sb := rotr32 (s[b]! ^^^ sc) 12
-  let sa := sa + sb + my
-  let sd := rotr32 (sd ^^^ sa) 8
-  let sc := sc + sd
-  let sb := rotr32 (sb ^^^ sc) 7
-  (((s.set! a sa).set! b sb).set! c sc).set! d sd
-
-private def blake3Round (s m : Array UInt32) : Array UInt32 :=
-  let s := blake3G s 0 4 8  12 m[0]!  m[1]!
-  let s := blake3G s 1 5 9  13 m[2]!  m[3]!
-  let s := blake3G s 2 6 10 14 m[4]!  m[5]!
-  let s := blake3G s 3 7 11 15 m[6]!  m[7]!
-  let s := blake3G s 0 5 10 15 m[8]!  m[9]!
-  let s := blake3G s 1 6 11 12 m[10]! m[11]!
-  let s := blake3G s 2 7 8  13 m[12]! m[13]!
-  blake3G s 3 4 9 14 m[14]! m[15]!
-
-private def blake3Permute (m : Array UInt32) : Array UInt32 :=
-  blake3Perm.map fun idx => m[idx]!
-
-private def blake3Compress (cv block : Array UInt32) (counter : UInt64)
-    (blockLen flags : UInt32) : Array UInt32 := Id.run do
-  let mut s : Array UInt32 := #[
-    cv[0]!, cv[1]!, cv[2]!, cv[3]!, cv[4]!, cv[5]!, cv[6]!, cv[7]!,
-    blake3Iv[0]!, blake3Iv[1]!, blake3Iv[2]!, blake3Iv[3]!,
-    counter.toUInt32, (counter >>> 32).toUInt32, blockLen, flags
-  ]
-  let mut m := block
-  for r in [0:7] do
-    s := blake3Round s m
-    if r < 6 then
-      m := blake3Permute m
-  let mut out := Array.mkEmpty 8
-  for i in [0:8] do
-    out := out.push (s[i]! ^^^ s[i + 8]!)
-  return out
-
-private def loadBlockWords (bs : ByteArray) (offset len : Nat) : Array UInt32 := Id.run do
-  let mut words := Array.mkEmpty 16
-  for w in [0:16] do
-    let base := w * 4
-    let b0 : UInt32 := if base < len then (bs[offset + base]!).toUInt32 else 0
-    let b1 : UInt32 := if base + 1 < len then (bs[offset + base + 1]!).toUInt32 else 0
-    let b2 : UInt32 := if base + 2 < len then (bs[offset + base + 2]!).toUInt32 else 0
-    let b3 : UInt32 := if base + 3 < len then (bs[offset + base + 3]!).toUInt32 else 0
-    words := words.push (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24))
-  return words
-
-private def chunkCv (bs : ByteArray) (chunkStart chunkLen : Nat) (chunkCounter : UInt64)
-    (isRoot : Bool) : Array UInt32 := Id.run do
-  let mut cv := blake3Iv
-  if chunkLen == 0 then
-    let block := Array.replicate 16 (0 : UInt32)
-    let flags := blake3ChunkStart ||| blake3ChunkEnd ||| (if isRoot then blake3Root else 0)
-    return blake3Compress cv block chunkCounter 0 flags
-  let numBlocks := (chunkLen + 63) / 64
-  for bi in [0:numBlocks] do
-    let bOff := bi * 64
-    let bLen := min 64 (chunkLen - bOff)
-    let block := loadBlockWords bs (chunkStart + bOff) bLen
-    let mut flags : UInt32 := 0
-    if bi == 0 then flags := flags ||| blake3ChunkStart
-    if bi + 1 == numBlocks then
-      flags := flags ||| blake3ChunkEnd
-      if isRoot then flags := flags ||| blake3Root
-    cv := blake3Compress cv block chunkCounter bLen.toUInt32 flags
-  return cv
-
-private def parentCv (left right : Array UInt32) (isRoot : Bool) : Array UInt32 :=
-  let block := left ++ right
-  let flags := blake3Parent ||| (if isRoot then blake3Root else 0)
-  blake3Compress blake3Iv block 0 64 flags
-
-private def wordsToHex (ws : Array UInt32) : String := Id.run do
-  let mut chars : Array Char := Array.mkEmpty 64
-  for w in ws do
-    for shift in #[0, 8, 16, 24] do
-      let byte := ((w >>> shift.toUInt32) &&& 0xFF).toNat
-      chars := chars.push (Nat.digitChar (byte / 16))
-      chars := chars.push (Nat.digitChar (byte % 16))
-  return String.ofList chars.toList
-
-private def blake3Hex (bs : ByteArray) : String := Id.run do
-  if bs.size ≤ 1024 then
-    return wordsToHex (chunkCv bs 0 bs.size 0 true)
-  let numChunks := (bs.size + 1023) / 1024
-  let mut stack : Array (Array UInt32) := #[]
-  for ci in [0:numChunks - 1] do
-    let off := ci * 1024
-    let mut cv := chunkCv bs off 1024 ci.toUInt64 false
-    let mut totalChunks := ci + 1
-    while (totalChunks &&& 1) == 0 do
-      let left := stack.back!
-      stack := stack.pop
-      cv := parentCv left cv false
-      totalChunks := totalChunks >>> 1
-    stack := stack.push cv
-  let lastIdx := numChunks - 1
-  let lastOff := lastIdx * 1024
-  let lastLen := bs.size - lastOff
-  let mut cv := chunkCv bs lastOff lastLen lastIdx.toUInt64 false
-  while stack.size > 1 do
-    let left := stack.back!
-    stack := stack.pop
-    cv := parentCv left cv false
-  let left := stack.back!
-  return wordsToHex (parentCv left cv true)
+/-- All four consumer pins, including the theorem envelope, are 64-byte addresses. -/
+private def addressHex (bytes : ByteArray) : String := toString (Address.b2m16Pure bytes)
 
 /-- The 13 `Nat` primitives reached by all 8 EP1 verifiers (probed across `compact`, `balanced`,
 `tiling2-{compact,balanced}`, `claim-{compact,balanced}`, `claim-tiling2-{compact,balanced}`).
@@ -200,10 +77,10 @@ private def natCellsSeedsOf (prims : List String) : List String :=
   (["toLimbs_zero", "toLimbs_succ", "ofLimbs_nil", "ofLimbs_cons"].map fun s =>
     s!"IxCC.NatRep.{s}_eqn")
 
-/-- The `ixcc` environment decode caps for Mode `0x03` closures (matching `VerifyRouteD`'s
-`binaryLimits`): seeding the `Nat` library takes an EP1 binary closure past the 16 MiB default
-(about 21 MiB measured). -/
-private def natCellsMaxTotalBytes : String := "67108864"
+/-- Mirror the maximum binary envelope size accepted by IxCC.Recheck.decodeCaps.
+The independent consumer takes its limit directly from Recheck.maxDecodeTotalBytes. -/
+private def maxBinaryBytes : Nat := 256 * 1024 * 1024
+private def maxTheoremBytes : Nat := maxBinaryBytes
 private def natCellsMaxRecords : String := "65536"
 private def natCellsMaxBlobs : String := "65536"
 private def natCellsMaxRecordBytes : String := "1048576"
@@ -402,9 +279,22 @@ private structure Opts where
   mode : RunMode := .build
   help : Bool := false
   natCells : Bool := false
+  binaryBytes : Nat := maxBinaryBytes
+  theoremBytes : Nat := maxTheoremBytes
 
 private def parseOpts : List String → Opts → Except String Opts
   | [], o => .ok o
+  | "--max-total-bytes" :: raw :: rest, o => do
+    unless raw.length ≤ 9 do throw usage
+    let some n := raw.toNat? | throw usage
+    unless 0 < n ∧ n ≤ maxBinaryBytes do throw usage
+    parseOpts rest { o with binaryBytes := n }
+  | "--max-theorem-bytes" :: raw :: rest, o => do
+    unless raw.length ≤ 9 do throw usage
+    let some n := raw.toNat? | throw usage
+    unless 0 < n ∧ n ≤ maxTheoremBytes do throw usage
+    parseOpts rest { o with theoremBytes := n }
+  | ["--max-total-bytes"], _ | ["--max-theorem-bytes"], _ => .error usage
   | "--region" :: v :: rest, o => parseOpts rest { o with region? := some v }
   | ["--region"], _ => .error usage
   | "--stack" :: v :: rest, o => parseOpts rest { o with stack? := some v }
@@ -478,14 +368,14 @@ private def runWithLargeStackTee (cmd : String) (args : Array String)
   IO.eprint out.stderr
   return (out.exitCode, out.stdout)
 
-private def isLowerHex64 (s : String) : Bool :=
-  s.length == 64 && s.toList.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
+private def isLowerHex (n : Nat) (s : String) : Bool :=
+  s.length == n && s.toList.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
 private def parseElfDigestFromRouteOut (text : String) : Option String :=
   (text.splitOn "\n").findSome? fun line =>
     let trimmed := line.trimAscii.toString
-    match (trimmed.dropPrefix? "ELF BLAKE3 ").map (·.toString) with
-    | some hex => if isLowerHex64 hex then some hex else none
+    match (trimmed.dropPrefix? "ELF B2M16 ").map (·.toString) with
+    | some hex => if isLowerHex 128 hex then some hex else none
     | none => none
 
 private def lookupExpectedDigest (digestsText key : String) : Option String :=
@@ -552,8 +442,8 @@ private def runSelfTest : IO Unit := do
   for p in ["compact", "balanced", "tiling2-compact", "tiling2-balanced"] do
     match lookupProfile? p with
     | some spec =>
-      unless isLowerHex64 spec.target && isLowerHex64 spec.envRoot &&
-          isLowerHex64 spec.thmDigest && isLowerHex64 spec.spec && !spec.bindsClaim do
+      unless isLowerHex 64 spec.target && isLowerHex 64 spec.envRoot &&
+          isLowerHex 64 spec.thmDigest && isLowerHex 64 spec.spec && !spec.bindsClaim do
         throw <| IO.userError s!"VerifyEp1Elf legacy profile {p} pin check failed"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing legacy profile {p}"
   for p in ["claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
@@ -565,6 +455,20 @@ private def runSelfTest : IO Unit := do
   -- Mode `0x03` (`--nat-cells`): exact 13 reached `Nat` primitives (def + `_eqn` each = 26) +
   -- 4 `NatRep` representation equations = 30 distinct seeds, and all eight profiles carry
   -- committed Mode `0x03` Route D pins.
+  for raw in ["0", "-1", "268435457", "9999999999", "large"] do
+    if (parseOpts ["--max-total-bytes", raw] {}).isOk then
+      throw <| IO.userError s!"invalid binary budget accepted {raw}"
+    if (parseOpts ["--max-theorem-bytes", raw] {}).isOk then
+      throw <| IO.userError s!"invalid theorem budget accepted {raw}"
+  let lower ← IO.ofExcept (parseOpts ["--max-theorem-bytes", "134217728", "--max-total-bytes", "67108864"] {})
+  let defaults ← IO.ofExcept (parseOpts [] {})
+  unless lower.binaryBytes == 67108864 && lower.theoremBytes == 134217728 &&
+      defaults.binaryBytes == 268435456 && defaults.theoremBytes == 268435456 do
+    throw <| IO.userError "closure budget defaults or overrides drifted"
+  unless parseElfDigestFromRouteOut s!"ELF B2M16 {addressHex ByteArray.empty}" ==
+        some (addressHex ByteArray.empty) &&
+      (parseElfDigestFromRouteOut s!"ELF B2M16 {blake3Hex ByteArray.empty}").isNone do
+    throw <| IO.userError "Route D digest width mismatch"
   let defaultSeeds := natCellsSeedsOf defaultEp1NatPrims
   unless defaultSeeds.length == 30 && defaultSeeds.eraseDups.length == 30 do
     throw <| IO.userError "VerifyEp1Elf --nat-cells default seed list must hold 30 distinct constants"
@@ -576,9 +480,9 @@ private def runSelfTest : IO Unit := do
       unless pSeeds.length == spec.natCellsPrims.length * 2 + 4 &&
           pSeeds.eraseDups.length == pSeeds.length do
         throw <| IO.userError s!"VerifyEp1Elf profile {p} --nat-cells seeds must be distinct"
-      unless isLowerHex64 spec.m03Target && isLowerHex64 spec.m03EnvRoot &&
-          isLowerHex64 spec.m03ThmDigest && isLowerHex64 spec.m03Spec do
-        throw <| IO.userError s!"VerifyEp1Elf profile {p} Mode 0x03 pin check failed"
+      unless isLowerHex 128 spec.m03Target && isLowerHex 128 spec.m03EnvRoot &&
+          isLowerHex 128 spec.m03ThmDigest && isLowerHex 128 spec.m03Spec do
+        throw <| IO.userError s!"VerifyEp1Elf profile {p} needs four 128-hex B2M16 pins for Mode 0x03"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing profile {p}"
   match parseOpts ["--nat-cells", "--profile", "tiling2-compact"] {} with
   | .ok o =>
@@ -586,9 +490,9 @@ private def runSelfTest : IO Unit := do
       throw <| IO.userError "VerifyEp1Elf --nat-cells option parse mismatch"
   | .error e => throw <| IO.userError s!"VerifyEp1Elf --nat-cells option parse failed: {e}"
   -- Keep Mode `0x03` closure decode limits aligned with `IxCC/tools/VerifyRouteD.lean`'s
-  -- `binaryLimits` (`maxRecords := 65536`, `maxBlobs := 65536`, `maxTotalBytes := 64 MiB`,
+  -- `binaryLimits` (`maxRecords := 65536`, `maxBlobs := 65536`, `maxTotalBytes := 256 MiB`,
   -- `maxRecordBytes := 1 MiB`).
-  unless natCellsMaxTotalBytes == "67108864" && natCellsMaxRecords == "65536" &&
+  unless maxBinaryBytes == 268435456 && natCellsMaxRecords == "65536" &&
       natCellsMaxBlobs == "65536" && natCellsMaxRecordBytes == "1048576" do
     throw <| IO.userError "VerifyEp1Elf Mode 0x03 closure limits drifted from VerifyRouteD.binaryLimits"
 
@@ -640,6 +544,10 @@ def run (args : List String) : IO UInt32 := do
     if opts.natCells then (prof.m03Target, prof.m03EnvRoot, prof.m03ThmDigest, prof.m03Spec)
     else (prof.target, prof.envRoot, prof.thmDigest, prof.spec)
   let routePinned := !pTarget.isEmpty
+  if opts.mode != .derive && routePinned &&
+      ![pTarget, pEnvRoot, pThmDigest, pSpec].all (isLowerHex 128) then
+    IO.eprintln "Route D requires four reviewed 128-hex B2M16 addresses. Regenerate and review the selected pins."
+    return 2
   -- A `--nat-cells` build without committed Mode `0x03` pins is a partial check (exit 5); every
   -- other mode except `--derive-pins` needs the pins.
   let partialBuild := opts.natCells && opts.mode == .build && !routePinned
@@ -719,6 +627,10 @@ def run (args : List String) : IO UInt32 := do
       "--out", thmIxe.toString, prof.theoremSrc
     ]
 
+    if (← binIxe.metadata).byteSize.toNat > opts.binaryBytes ||
+        (← thmIxe.metadata).byteSize.toNat > opts.theoremBytes then
+      IO.eprintln "EP1 closure exceeds its byte budget"
+      return 3
     if opts.mode == .derive then
       let thmNamedIxe := work / "thm-named.ixe"
       runChecked "lake" #[
@@ -732,11 +644,13 @@ def run (args : List String) : IO UInt32 := do
       ]).trimAscii.toString
       let reportJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile binReport))
       let dEnvRoot ← IO.ofExcept (reportJson.getObjValAs? String "root")
-      -- Hash the anonymous theorem closure in-process via pure BLAKE3 (no `B3SUM` env var).
-      let dThmDigest := blake3Hex (← IO.FS.readBinFile thmIxe)
+      -- Hash the anonymous theorem closure in-process via pure B2M16 (no `B3SUM` env var).
+      let dThmDigest := addressHex (← IO.FS.readBinFile thmIxe)
       let dSpec := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", theoremName, "--ixe", thmNamedIxe.toString
       ]).trimAscii.toString
+      unless [dTarget, dEnvRoot, dThmDigest, dSpec].all (isLowerHex 128) do
+        throw <| IO.userError "invalid derived Route D address"
       IO.println s!"Route D pins of the current sources ({prof.name}{if opts.natCells then ", Mode 0x03 --nat-cells" else ""}):"
       IO.println s!"    target={dTarget}"
       IO.println s!"    env_root={dEnvRoot}"
@@ -749,7 +663,7 @@ def run (args : List String) : IO UInt32 := do
       runChecked "lake" #["build", "ixcc"] (cwd := some ixccDir)
       let certPath := work / "ep1.cert"
       let cellsLimitArgs : Array String :=
-        #["--max-total-bytes", natCellsMaxTotalBytes, "--max-records", natCellsMaxRecords,
+        #["--max-total-bytes", toString opts.binaryBytes, "--max-records", natCellsMaxRecords,
           "--max-blobs", natCellsMaxBlobs, "--max-record-bytes", natCellsMaxRecordBytes]
       let cellsArgs : Array String :=
         if opts.natCells then
@@ -802,6 +716,7 @@ def run (args : List String) : IO UInt32 := do
       (cwd := some ixccDir)
 
     let (routeRc, routeOut) ← runWithLargeStackTee routeBin.toString #[
+      "--max-total-bytes", toString opts.binaryBytes, "--max-theorem-bytes", toString opts.theoremBytes,
       elfArg, binIxe.toString, thmIxe.toString,
       pTarget, pEnvRoot, pThmDigest, pSpec
     ] (cwd := some ixccDir)
@@ -818,13 +733,14 @@ def run (args : List String) : IO UInt32 := do
     -- and cross-check that Route D's reported digest agrees.
     let elfBytes ← IO.FS.readBinFile (FilePath.mk elfArg)
     let digest := blake3Hex elfBytes
+    let contentAddress := addressHex elfBytes
     match parseElfDigestFromRouteOut routeOut with
     | some routeDigest =>
       unless routeDigest == digest do
-        IO.eprintln s!"ELF BLAKE3 cross-check failed: disk={digest}, routeD={routeDigest}"
+        IO.eprintln s!"ELF B2M16 cross-check failed: disk={contentAddress}, routeD={routeDigest}"
         return 3
     | none =>
-      IO.eprintln "Route D did not report an ELF BLAKE3 digest"
+      IO.eprintln "Route D did not report an ELF B2M16 digest"
       return 3
     let elfSize := elfBytes.size
     let shortProfile :=

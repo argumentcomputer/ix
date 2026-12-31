@@ -5,7 +5,7 @@
   real BLAKE3 (`blake3HashWords` / parameterized `hashWords`), fail-closed on
   every flag and kind (`E2`).
 
-  The certified 9-argument `IxCCAiur.IxVM.VerifyParams` (`d0..d7 : Nat`) circuit
+  The certified 17-argument `IxCCAiur.IxVM.VerifyParams` (`d0..d15 : Nat`) circuit
   entrypoints live in `IxCCAiur/IxCCAiur/Frontend/Entry.lean`, reusing
   `ParamsEntrySound` and `IxCCAiur.IxVM.blake3PureWords` (`blake3.hash_words`).
 

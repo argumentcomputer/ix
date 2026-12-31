@@ -2,7 +2,7 @@
 
 <!-- GENERATED DETERMINISTICALLY BY `check-trusted-externs --sync` (`IxCC/IxCC/Tools/TrustLedger.lean`). DO NOT EDIT BY HAND. -->
 
-The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v2, last reviewed `2026-12-02`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 00 06` pin digest via `--emit-ixon`).
+The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (schema v2, last reviewed `2026-12-29`); [`IxCCTests/Scripts/CheckTrustedExterns.lean`](../IxCCTests/Scripts/CheckTrustedExterns.lean) validates it fail-closed and `--sync` regenerates this Markdown view (plus optional canonical `IxON` `E9 12 00 06` pin digest via `--emit-ixon`).
 
 ## Summary
 
@@ -10,7 +10,7 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | --- | --- |
 | Lean toolchain | `leanprover/lean4:v4.37.1` (`4.37.1`) |
 | Native interfaces (`@[extern]` / C FFI) | **0** (`native_interfaces: []`) |
-| Project `@[csimp]` theorems | **25** |
+| Project `@[csimp]` theorems | **39** |
 | Pure Lean dependencies | **1** |
 | Proof-only dependencies | **1** |
 | Seed & build trust entries | **4** |
@@ -20,7 +20,7 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `2d7a831da5ed0f66d0db0ea54e6835f2b0cd17db240bc27f3d03d919566da84b2e3a2238bba87a80447ac30405dcdb3b08436b636f5bc2916f341a8dfc4a1eb9` |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `705b59b575c98c6b2ee1081b95141afd555f8a89a3eb57e0f931a7e41b25850ae082488e6518c845e369384706c1745b53be691efdc3e8cc7b2c4b7125a37747` |
 
 ## No native interface
 
@@ -30,6 +30,8 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 
 | File | Theorem | Replaces | Replacement |
 | --- | --- | --- | --- |
+| `IxCC/Anf/Budget.lean` | `backWork_eq_fast` | `backWork` | `backWorkFast` |
+| `IxCC/Anf/Budget.lean` | `mapMWithin_eq_fast` | `mapMWithin` | `mapMWithinFast` |
 | `IxCC/Anf/Shrink.lean` | `runGlobals_eq_fast` | `runGlobals` | `runGlobalsFast` |
 | `IxCC/Backend.lean` | `finish_csimp` | `finish` | `finishFast` |
 | `IxCC/Cfg/Rc/ArrayInline.lean` | `lowerPublic_eq_fast` | `lowerPublic` | `lowerPublicFast` |
@@ -38,12 +40,24 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 | `IxCC/Cfg/Rc/ArrayNative.lean` | `verifiedArrLayoutCells_eq_fast` | `verifiedArrLayoutCells` | `verifiedArrLayoutCellsFast` |
 | `IxCC/Cfg/Rc/ArrayNative.lean` | `consumeAll_eq_fast` | `consumeAll` | `consumeAllFast` |
 | `IxCC/Cfg/Rc/NatCells.lean` | `lowerFunctions_eq_fast` | `lowerFunctions` | `lowerFunctionsFast` |
+| `IxCC/Crypto/B2M16.lean` | `compress_eq_unboxed` | `compress` | `compressUnboxed` |
+| `IxCC/Crypto/B2M16.lean` | `root_eq_fast` | `root` | `rootFast` |
+| `IxCC/Crypto/B2M16.lean` | `Digest64.toBytes_eq_fast` | `Digest64.toBytes` | `digestToBytesFast` |
+| `IxCC/Crypto/B2M16.lean` | `AddressV1.b2m16Pure_eq_fast` | `AddressV1.b2m16Pure` | `b2m16PureFast` |
+| `IxCC/Fir/Shape.lean` | `check_eq_fast` | `check` | `checkFast` |
+| `IxCC/Fir/ShapeInfer.lean` | `flowsOkArr_eq_fast` | `flowsOkArr` | `flowsOkArrFast` |
+| `IxCC/Lam/Erase/Input.lean` | `hasArray_eq_fast` | `hasArray` | `hasArrayFast` |
+| `IxCC/Lam/Erase/Input.lean` | `isArrayInd_eq_fast` | `isArrayInd` | `isArrayIndFast` |
 | `IxCC/Lir/Opt/Check.lean` | `checkFuncWithPlan_eq_fast` | `checkFuncWithPlan` | `checkFuncWithPlanFast` |
 | `IxCC/Lir/SplitEdges.lean` | `programSplitCriticalEdges_eq_fast` | `Program.splitCriticalEdges` | `Program.splitCriticalEdgesFast` |
 | `IxCC/Lir/SplitEdges.lean` | `funcSplitCriticalEdges_eq_fast` | `splitCriticalEdges` | `splitCriticalEdgesFast` |
 | `IxCC/Lir/WellFormed.lean` | `programCheck_eq_fast` | `Program.check` | `Program.checkFast` |
 | `IxCC/Lir/WellFormed.lean` | `funcCheckSsa_eq_fast` | `checkSsa` | `checkSsaFast` |
+| `IxCC/Recheck/NatLib.lean` | `check_eq_fast` | `check` | `checkFast` |
 | `IxCC/Src/KernelFront/Accept.lean` | `resourceModeCheckCore_eq_fast` | `resourceModeCheckCore` | `resourceModeCheckCoreFast` |
+| `IxCC/Src/Table/Check.lean` | `sharedConsts_eq_fast` | `Shared.consts` | `sharedConstsFast` |
+| `IxCC/Src/Table/Check.lean` | `termConstsBudget_eq_fast` | `Term.constsBudget` | `termConstsBudgetFast` |
+| `IxCC/Src/Table/Check.lean` | `declRefs_eq_fast` | `declRefs` | `declRefsFast` |
 | `IxCC/X86/BlockSharing.lean` | `shareStep_csimp` | `shareStep` | `shareStepFast` |
 | `IxCC/X86/CompactK.lean` | `checkWithStreamK_csimp` | `checkWithStreamK` | `checkWithIndexed` |
 | `IxCC/X86/CompactK.lean` | `encodeKWith_csimp` | `encodeKWith` | `encodeWith` |
@@ -60,13 +74,13 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 
 | ID | Package | Source kind | Imported modules | Closure files | `@[csimp]` | `implemented_by` | `native_decide` |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `ix-kernel` | `«ix-ck»` | `workspace_path` | `IxCK.Ixon.Canonical`, `IxCK.Ixon.Codec`, `IxCK.Ixon.ModeRead`, `IxCK.Ixon.Types.Modes`, `IxCK.Kernel.Key`, `IxCK.Kernel.Admission.Tier`, `IxCK.Kernel.Cached.CoreC`, `IxCK.Kernel.Ixon.Prelude`, `IxCK.Kernel.Core`, `IxCK.Kernel.DeclCheck`, `IxCK.Kernel.Denotes`, `IxCK.Kernel.Level`, `IxCK.Kernel.Verify.Level`, `IxCK.Host.Limits`, `IxCK.Resource.Check` | 123 | 58 | 4 | 0 |
+| `ix-kernel` | `«ix-ck»` | `workspace_path` | `IxCK.Ixon.Canonical`, `IxCK.Ixon.Codec`, `IxCK.Ixon.ModeRead`, `IxCK.Ixon.Types.Modes`, `IxCK.Kernel.Key`, `IxCK.Kernel.Admission.Tier`, `IxCK.Kernel.Cached.CoreC`, `IxCK.Kernel.Ixon.Prelude`, `IxCK.Kernel.Core`, `IxCK.Kernel.DeclCheck`, `IxCK.Kernel.Denotes`, `IxCK.Kernel.Level`, `IxCK.Kernel.Verify.Level`, `IxCK.Host.Limits`, `IxCK.Resource.Check` | 123 | 82 | 4 | 0 |
 
 ## Proof-only dependencies
 
 | ID | Package | Importers | Closure files | `closure_blake3` |
 | --- | --- | --- | ---: | --- |
-| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 546 | `c41f4626c32d52499dd7641d0273ef7071c2e8bea95bd4336d4b968eb5fd6b66b74a092f4b1b6e5e36e4874d096b73822879a608e843ec38386e776ad05600d0` |
+| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 546 | `52d171bc0aff5b42b55c6976d3620c67ebab8ec789860ef94ee1cad3673bbbfb4ca2f6aa349fb9f70b5c83e75acc4ec7a31eeee0dff1cf688bc647960aa70f65` |
 
 ## Seed, runtime, and build trust
 

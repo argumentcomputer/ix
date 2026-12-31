@@ -16,14 +16,14 @@ namespace Ix.Cert.IxVMBridge
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.Tiling.Grouped (allChips)
 
-/-- The argument of `verify_claim(d)`: the tuple of the eight words of `d`. -/
-def digestWire (d : (Fin 8 → IxVM_A.F)) : WireValue IxVM_A.F := ⟨fieldTupleTy 8, List.ofFn d⟩
+/-- The argument of `verify_claim(d)`: the tuple of the sixteen words of `d`. -/
+def digestWire (d : (Fin 16 → IxVM_A.F)) : WireValue IxVM_A.F := ⟨fieldTupleTy 16, List.ofFn d⟩
 
 /-- The source message of `verify_claim(d)`. -/
-def entryMessage (d : (Fin 8 → IxVM_A.F)) : Message IxVM_A.F := ⟨IxVM_A.entry, [digestWire d], unitWireFp⟩
+def entryMessage (d : (Fin 16 → IxVM_A.F)) : Message IxVM_A.F := ⟨IxVM_A.entry, [digestWire d], unitWireFp⟩
 
 /-- The root message of `verify_claim(d)`: its message in the compiled system. -/
-def rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id) (d : (Fin 8 → IxVM_A.F)) :
+def rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id) (d : (Fin 16 → IxVM_A.F)) :
     Message IxVM_A.F :=
   Erasure.message cert.compiled.system (entryMessage d)
 

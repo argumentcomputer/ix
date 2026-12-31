@@ -56,13 +56,16 @@ Live end-to-end dry-runs of both `tiling2-compact` (`verifyEp1Tiling2CompactPinn
      all 13 reached primitives plus the four `IxCC.NatRep.{toLimbs_zero,toLimbs_succ,ofLimbs_nil,
      ofLimbs_cons}_eqn` theorems (**30 distinct seeds**) into **both** closures (so Route D's
      sub-reading check holds).
-2. **Raised environment decode limits (`64 MiB` / `65,536` records).**
-   Seeding the checked `Nat` library takes an EP1 4-hop binary closure from 9.75 MB to ~21.5 MB
-   (`9,396`–`9,418` constants; theorem closure ~86.3–86.9 MB, `62,184`–`62,440` constants), past
-   the 16 MiB default decoder cap. `Scripts/VerifyEp1Elf.lean --nat-cells` passes
-   `--max-total-bytes 67108864 --max-records 65536` to `ixcc compile`, `ixcc check-cert`, and
-   `ixcc verify-exe`, matching `IxCC/tools/VerifyRouteD.lean`'s `binaryLimits` (`jcb/ixcc-ep1-cells`
-   `2445f0b923`). Note that `verify-exe` at default limits still fails closed (`rc=3`).
+2. **Closure budgets.**
+   The checked Nat library can take the binary past the old 64 MiB budget.
+   `Scripts/VerifyEp1Elf.lean --nat-cells` defaults to the decoder ceiling of
+   268,435,456 bytes. Use `--max-total-bytes N` to lower it. The driver passes
+   one value to compilation, certificate replay, executable verification and
+   Route D. The binary keeps its 65,536-record limit. The anonymous compact
+   theorem export contains 68,351 records in 206,168,520 bytes. Its separate
+   budget allows 131,072 records and 268,435,456 bytes. Lower the latter with
+   `--max-theorem-bytes N`. The historical 32-byte consumer pins need review
+   and regeneration as 64-byte B2M16 addresses before full verification.
 3. **Cells-route producer and `Ep1Bridge.SubReading` updates (`jcb/ixcc-ep1-cells`).**
    - `7228a2d64b`: `Recheck.NatCells.cellsMaxBackWork := 2^29` and post-P8
      `Anf.DictSpec.separateRootGroupsPost` separate user and library helpers so `NatLib` limb
@@ -138,7 +141,7 @@ lake exe ep1-pinned-keys
 
 # Runtime boundary self-tests
 lean --run Scripts/Ep1/Accept.lean --self-test
-lean --run Scripts/VerifyEp1Elf.lean --self-test
+lake env lean --run Scripts/VerifyEp1Elf.lean --self-test
 ```
 
 Confirm negative controls fail with exit code `1` by mutating `aggregation-c` in a temporary copy
@@ -174,7 +177,7 @@ done
 Each invocation:
 1. Rebuilds `bin.ixe` and anonymous `thm.ixe` from the pinned Lean sources, with the `Nat` library
    seeded into both (§1.1).
-2. Compiles `.lake/ep1/ep1-<profile>.elf` via `IxCC` (`--nat-cells --max-total-bytes 67108864
+2. Compiles `.lake/ep1/ep1-<profile>.elf` via `IxCC` (`--nat-cells --max-total-bytes 268435456
    --max-records 65536 --emit-cert <tmp>/ep1.cert --stdin --rc on --opt --embed-cert`, with
    `--region 1073741824` for 1-hop `claim-{compact,balanced}` and default region for 4-hop
    `claim-tiling2-{compact,balanced}`); `ixcc` writes the ELF only after its grounded Mode `0x03`
@@ -255,4 +258,4 @@ Run mandatory adversarial negative controls (every case must exit `1`):
   - `lake env lean --run Scripts/CheckEp1ClaimPins.lean`
   - `lake env lean --run Scripts/CheckEp1Tiling2PinnedKeys.lean`
   - `lean --run Scripts/Ep1/Accept.lean --self-test`
-  - `lean --run Scripts/VerifyEp1Elf.lean --self-test`
+  - `lake env lean --run Scripts/VerifyEp1Elf.lean --self-test`

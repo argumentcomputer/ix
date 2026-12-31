@@ -6,7 +6,7 @@ import Ix.Frontend.Elab.CorePure
 /-! # Pure First-Order `VerifyParams` Frontend Circuit Entrypoints (`IxCCAiur.Frontend.Entry`)
 
 Pure, total, Mathlib-free, IO-placeholder-free frontend verifiers over `IxCCAiur.IxVM.VerifyParams`
-under the exact 9-argument certified `--params-entry` ABI (`p : VerifyParams`, `d0..d7 : Nat`):
+under the exact 17-argument certified `--params-entry` ABI (`p : VerifyParams`, `d0..d15 : Nat`):
 
 * **Zero IO placeholders / zero fake BLAKE3:** Every prover-supplied byte stream enters via
   `IxCCAiur.IxVM.VerifyParams` (`p.claim` for serialized `ElabClaim`, `p.blobs` for UTF-8 `.ix`
@@ -109,17 +109,17 @@ def encodeExportsPure (env : IxElabEnv) : Ix.Frontend.Circuit.Wire.ByteList :=
 /-! ## Section 2: Certified `VerifyParams` Circuit Entrypoints -/
 
 /-- **Parse-only certified entrypoint (`IxCCAiur.Frontend.verifyParsePure`)**:
-    1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
+    1. Indexes `p : VerifyParams` and B2M16-authenticates `p.claim` against `[d0..d15]`.
     2. Parses `ElabClaim` and fails closed on `kind ≠ 0` or any flag
        (`seedPrelude`, `hasImports`, `hasSyntax`, `hasExports`).
-    3. BLAKE3-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
+    3. B2M16-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
     4. Validates strict RFC 3629 UTF-8 and runs `parseModuleBytesRaw` (`parseFuel = 2^55`).
     5. Checks `blake3PureWords (toIxvmByteList (encodeSyntaxAcc stx .nil)) == claim.outputAddr`.
     Returns `1` iff valid, `0` otherwise. -/
 def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -139,9 +139,9 @@ def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
             if IxCCAiur.IxVM.Wire.addr64Eq outDig (ofFeDigest claim.outputAddr) then 1 else 0
 
 /-- **Full elaboration certified entrypoint (`IxCCAiur.Frontend.verifyElabPure`)**:
-    1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
+    1. Indexes `p : VerifyParams` and B2M16-authenticates `p.claim` against `[d0..d15]`.
     2. Fails closed on `!claim.ok || claim.hasImports`.
-    3. BLAKE3-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
+    3. B2M16-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
     4. Validates strict RFC 3629 UTF-8 and runs `parseModuleBytesRaw` (`parseFuel = 2^55`).
     5. Dispatches on `claim.kind`:
        - `0` (`.parseOnly`): fails closed on `seedPrelude`/`hasSyntax`/`hasExports`;
@@ -151,9 +151,9 @@ def verifyParsePure (p : IxCCAiur.IxVM.VerifyParams)
          `outputAddr`, and checks `exportsAddr` (when `hasExports`).
        - Otherwise: returns `0`. -/
 def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -199,16 +199,16 @@ def verifyElabPure (p : IxCCAiur.IxVM.VerifyParams)
             else 0
 
 /-- **Compositional elaboration-from-syntax certified entrypoint (`IxCCAiur.Frontend.verifyElabStxPure`)**:
-    1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
+    1. Indexes `p : VerifyParams` and B2M16-authenticates `p.claim` against `[d0..d15]`.
     2. Fails closed on `kind ≠ 1`, `!hasSyntax`, `hasImports`, or non-zero `sourceAddr`.
-    3. BLAKE3-authenticates canonical `Stx` wire bytes from `p.blobs` against `claim.syntaxAddr`.
+    3. B2M16-authenticates canonical `Stx` wire bytes from `p.blobs` against `claim.syntaxAddr`.
     4. Decodes `Stx` via `decodeSyntax` (zero Parser in circuit closure!).
     5. Runs `elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude` and checks
        `outputAddr` (and `exportsAddr` when `hasExports`). -/
 def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)
@@ -243,10 +243,10 @@ def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
     Binds UTF-8 Lean surface source all the way to canonical `Ixon` v5 content addresses
     composable with `IxVM` `Check` (`kind = 3`, `.singleConst`) and `CheckEnv` (`kind = 2`,
     `.ixonEnv` canonical `AssumptionTree` Merkle root):
-    1. Indexes `p : VerifyParams` and BLAKE3-authenticates `p.claim` against `[d0..d7]`.
+    1. Indexes `p : VerifyParams` and B2M16-authenticates `p.claim` against `[d0..d15]`.
     2. Fails closed on `!claim.ok || claim.hasImports`, unknown `kind ∉ {2, 3}`, or
        `hasExports` on `kind = 3`.
-    3. BLAKE3-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
+    3. B2M16-authenticates UTF-8 source bytes from `p.blobs` against `claim.sourceAddr`.
     4. Validates strict RFC 3629 UTF-8 and runs `parseModuleBytesRaw` (`parseFuel = 2^55`).
     5. Checks `syntaxAddr` (when `hasSyntax`), elaborates via `elabModuleSyntaxCorePure`,
        and compiles via `IxonLite.compileClosedEnvLiteWith blake3FeDigest`.
@@ -256,9 +256,9 @@ def verifyElabStxPure (p : IxCCAiur.IxVM.VerifyParams)
        - `3` (`.singleConst`): verifies final named declaration's canonical `Ixon.Constant`
          content address against `outputAddr`. -/
 def verifyElabIxonLitePure (p : IxCCAiur.IxVM.VerifyParams)
-    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
   let s := p.index
-  match s.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  match s.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => 0
   | some claimIxvm =>
     let claim := Ix.Frontend.Circuit.Wire.parseElabClaim (ofIxvmByteList claimIxvm)

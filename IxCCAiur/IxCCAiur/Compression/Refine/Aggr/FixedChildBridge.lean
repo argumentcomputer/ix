@@ -33,7 +33,7 @@ open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFR
 open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.MultiStarkAggrPcd
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
@@ -250,8 +250,8 @@ def LeafChildGates (kA kV : Key) (idxV : Nat) (kb : ByteArray)
       verifyBatchBytesPinnedWeak node.1 node.2.1 node.2.2 = true ∧
       familyGateWeak (aiurProfile kV) kV proofMessagesBytes node = true ∧
       batchPolicyOk kV (proofMessagesBytes node.2.2) node.2.2 = true ∧
-      (∃ d : Digest8, ClaimsFor idxV d node.2.1 ∧ od = digest32OfDigest8 d ∧
-        batchClaimsFp (pinnedBatchOf node.2.2).batch.preamble = [claimFp idxV d]) ∧
+      (∃ d : Digest8, ClaimsFor8 idxV d node.2.1 ∧ od = digest32OfDigest8 d ∧
+        batchClaimsFp (pinnedBatchOf node.2.2).batch.preamble = [claimFp8 idxV d]) ∧
       ((WireBridge.batchQuotientDomainOk kV node.2.2 = true ∨
           batchLogDegLeB 23 node.2.2 = true) →
         verifyBatchBytesPinned node.1 node.2.1 node.2.2 = true ∧

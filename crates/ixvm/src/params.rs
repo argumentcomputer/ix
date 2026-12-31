@@ -11,7 +11,7 @@ use std::{collections::HashSet, sync::Arc};
 pub const PARAMS_CLAIM_LEN_CHANNEL: &str = "ixvm.params.claim_len";
 /// Per-channel stream count hint (`Field -> Field`, key `ch ∈ {1,2,3,4,6,7}`).
 pub const PARAMS_COUNT_CHANNEL: &str = "ixvm.params.count";
-/// Indexed 32-byte address key packed as 8 LE `u32` words
+/// Indexed address prefix (not a public claim) packed as 8 LE `u32` words
 /// (`(Field, Field) -> (Field; 8)`).
 pub const PARAMS_KEY_CHANNEL: &str = "ixvm.params.key";
 /// Indexed byte-stream arena span `(offset, len)` for `ch ∈ {1,2,4,6,7}`
@@ -135,11 +135,13 @@ fn decode_addr_u64s(words: &[u64]) -> Result<[u8; 64], String> {
   Ok(addr)
 }
 
-fn pack_digest_words<B: FieldBackend>(
+fn pack_lookup_prefix<B: FieldBackend>(
   field: B,
   addr: &[u8; 64],
 ) -> Result<[B::Element; 8], String> {
-  let (chunks, _) = addr.as_chunks::<4>();
+  // ixvm.params.key returns the existing 32-byte lookup prefix.
+  // The claim metadata uses all 16 words independently of this hint.
+  let (chunks, _) = addr[..32].as_chunks::<4>();
   let mut out = [field.zero(); 8];
   for (slot, chunk) in out.iter_mut().zip(chunks) {
     let word = u32::from_le_bytes(*chunk);
@@ -206,25 +208,29 @@ pub(super) fn register<'a, B: FieldBackend>(
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
-  let claim_key_type = Type::Tuple { items: vec![Type::Field; 8] };
+  let claim_key_type =
+    Type::Tuple { items: vec![Type::Field; crate::CLAIM_WORDS] };
   let pair_type = Type::Tuple { items: vec![Type::Field; 2] };
   let addr64_type = Type::Tuple { items: vec![Type::Field; 64] };
   let addr_key_type =
     Type::Tuple { items: vec![Type::Field, addr64_type.clone()] };
 
-  let mut seen_claims: FxHashMap<[u64; 8], [u64; 2]> = FxHashMap::default();
+  let mut seen_claims: FxHashMap<[u64; crate::CLAIM_WORDS], [u64; 2]> =
+    FxHashMap::default();
   let mut claim_spans: Vec<(u64, B::Element)> = Vec::new();
   for entry in claim_entries {
     if entry.key_type != claim_key_type
       || entry.r#type != pair_type
-      || entry.key.len() != 8
+      || entry.key.len() != crate::CLAIM_WORDS
+      || entry.key.iter().any(|&word| word > u64::from(u32::MAX))
       || entry.output.len() != 2
     {
       return Err("invalid ixvm.io.claim hint entry signature".into());
     }
     field.decode(&entry.key)?;
     let decoded_out = field.decode(&entry.output)?;
-    let key_arr: [u64; 8] = std::array::from_fn(|i| entry.key[i]);
+    let key_arr: [u64; crate::CLAIM_WORDS] =
+      std::array::from_fn(|i| entry.key[i]);
     let out = [entry.output[0], entry.output[1]];
     if let Some(&prev) = seen_claims.get(&key_arr) {
       if prev != out {
@@ -359,7 +365,7 @@ pub(super) fn register<'a, B: FieldBackend>(
   channels.insert_fixed::<2, 8>(
     PARAMS_KEY_CHANNEL,
     pair_type.clone(),
-    claim_key_type,
+    Type::Tuple { items: vec![Type::Field; 8] },
     move |[ch, idx]| {
       let ch = field.try_to_u64(ch)?;
       let idx = parse_index(field, idx, PARAMS_KEY_CHANNEL)?;
@@ -378,7 +384,7 @@ pub(super) fn register<'a, B: FieldBackend>(
           "missing hint data: unknown {PARAMS_KEY_CHANNEL} channel {ch}"
         ));
       };
-      pack_digest_words(field, addr)
+      pack_lookup_prefix(field, addr)
     },
   )?;
 

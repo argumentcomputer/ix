@@ -178,6 +178,9 @@ pub extern "C" fn rs_read_file_fast(
     return LeanIOResult::error_string("file exceeds address space");
   };
 
+  if len > isize::MAX as usize {
+    return LeanIOResult::error_string("file exceeds slice length limit");
+  }
   let arr = LeanByteArray::alloc(len);
   if len == 0 {
     let mut probe = [0u8; 1];
@@ -192,6 +195,9 @@ pub extern "C" fn rs_read_file_fast(
   // of capacity and size, so `lean_sarray_cptr` points to `len` writable bytes.
   let buf: &mut [u8] = unsafe {
     let ptr = lean_ffi::include::lean_sarray_cptr(arr.as_raw());
+    // Lean allocates storage without initializing the payload. A Rust
+    // byte slice and Read::read_exact both require initialized elements.
+    ptr.write_bytes(0, len);
     std::slice::from_raw_parts_mut(ptr, len)
   };
 

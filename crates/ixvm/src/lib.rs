@@ -36,6 +36,9 @@ pub use params::{
 };
 pub mod pin;
 
+/// 64-byte B2M16 claim commitment packed as little-endian u32 limbs.
+pub const CLAIM_WORDS: usize = 16;
+
 /// Canonical public entrypoint of the compiled IxVM verifier.
 pub const IXVM_ENTRY: &str = "IxVM::verify_claim";
 
@@ -55,17 +58,17 @@ pub fn is_ixvm_entry(name: &str) -> bool {
 /// Prefers [`IXVM_ENTRY`] (`"IxVM::verify_claim"`), falling back to
 /// [`PARAMS_ENTRY`] (`"Prog::verify_claim"`) for unaliased `paramsEntryFn`
 /// artifacts. Fails closed if neither entrypoint exists or its flattened ABI
-/// is not 8 field inputs returning unit.
+/// is not 16 field inputs returning unit.
 pub fn resolve_entry<B: FieldBackend>(
   program: &CheckedProgram<B>,
 ) -> Result<&'static str, String> {
   for name in ENTRY_NAMES {
     if let Ok(entry) = program.entry(name) {
-      if program.input_width(entry.function) != Some(8)
+      if program.input_width(entry.function) != Some(CLAIM_WORDS)
         || program.output_width(entry.function) != Some(0)
       {
         return Err(format!(
-          "entrypoint {name:?} must take 8 field inputs and return unit"
+          "entrypoint {name:?} must take 16 field inputs and return unit"
         ));
       }
       return Ok(name);
@@ -559,11 +562,17 @@ fn bind_stream_metadata<B: FieldBackend>(
   )?;
   let claim_entries = arenas.metadata(
     "ixvm.io.claim",
-    &Type::Tuple { items: vec![Type::Field; 8] },
+    &Type::Tuple { items: vec![Type::Field; CLAIM_WORDS] },
     Some(0),
     |channel, _| channel == 0,
     false,
   )?;
+  if claim_entries.iter().any(|entry| {
+    entry.key.len() != CLAIM_WORDS
+      || entry.key.iter().any(|&word| word > u64::from(u32::MAX))
+  }) {
+    return Err("expected 16 u32 words in ixvm.io.claim key".into());
+  }
   let tag_entries = arenas.metadata(
     "ixvm.io.tag",
     &address_key,
@@ -914,7 +923,7 @@ mod tests {
   #[test]
   fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
     let field = NativeField::<Val>::new();
-    let claim_digest = [10u64, 20, 30, 40, 50, 60, 70, 80];
+    let claim_digest = std::array::from_fn::<_, 16, _>(|i| 10 * (i as u64 + 1));
     let addr_c0 = addr_from_seed(0x11);
     let addr_c1 = addr_from_seed(0x55);
     let addr_role = addr_from_seed(0xA3);
@@ -958,7 +967,7 @@ mod tests {
     let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
     let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
-    let mut b = Builder::new(8);
+    let mut b = Builder::new(16);
     // 1. claim_len(0) == 3, read claim bytes 0..3.
     let zero = b.lit(0);
     let claim_len = b.hint1(PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
@@ -1066,7 +1075,7 @@ mod tests {
       b.assert_eq_lit(tag, expected_tag, "ch3 tag mismatch");
     }
 
-    let program = b.finish(IXVM_ENTRY, 8).check_field::<Val>().unwrap();
+    let program = b.finish(IXVM_ENTRY, 16).check_field::<Val>().unwrap();
     let args = field.decode(&claim_digest).unwrap();
 
     // Path 1: prepare_streams (compact Advice).
@@ -1102,7 +1111,7 @@ mod tests {
     let entries = vec![
       HintEntry {
         channel: "ixvm.io.claim".into(),
-        key_type: words8.clone(),
+        key_type: Type::Tuple { items: vec![Type::Field; 16] },
         key: claim_digest.to_vec(),
         r#type: pair.clone(),
         output: vec![0, 3],
@@ -1219,7 +1228,7 @@ mod tests {
 
     // Non-zero key to claim_len fails closed even when channel 0 exists.
     let with_claim_streams = Streams(vec![
-      Stream { channel: 0, key: vec![0; 8], values: vec![1] },
+      Stream { channel: 0, key: vec![0; 16], values: vec![1] },
       Stream { channel: 2, key: addr_key_u64s(&addr), values: vec![1, 2] },
       Stream { channel: 3, key: addr_key_u64s(&addr), values: vec![9] },
     ]);
@@ -1240,8 +1249,8 @@ mod tests {
     // Non-zero channel-0 offset fails closed on claim_len query.
     let nonzero_off_entries = vec![HintEntry {
       channel: "ixvm.io.claim".into(),
-      key_type: words8.clone(),
-      key: vec![0; 8],
+      key_type: Type::Tuple { items: vec![Type::Field; 16] },
+      key: vec![0; 16],
       r#type: pair.clone(),
       output: vec![4, 1],
     }];
@@ -1351,7 +1360,7 @@ mod tests {
   fn entry_resolution_supports_canonical_and_unaliased_params_entry() {
     let unit = Some(IoType::Tuple { items: vec![] });
 
-    let canonical_none = dummy_program(&[(IXVM_ENTRY, 8, false, None)]);
+    let canonical_none = dummy_program(&[(IXVM_ENTRY, 16, false, None)]);
     assert_eq!(resolve_entry(&canonical_none).unwrap(), IXVM_ENTRY);
     assert_eq!(
       resolve_invocation_entry(&canonical_none, IXVM_ENTRY).unwrap(),
@@ -1362,10 +1371,11 @@ mod tests {
       IXVM_ENTRY
     );
 
-    let canonical_unit = dummy_program(&[(IXVM_ENTRY, 8, false, unit.clone())]);
+    let canonical_unit =
+      dummy_program(&[(IXVM_ENTRY, 16, false, unit.clone())]);
     assert_eq!(resolve_entry(&canonical_unit).unwrap(), IXVM_ENTRY);
 
-    let unaliased = dummy_program(&[(PARAMS_ENTRY, 8, false, unit.clone())]);
+    let unaliased = dummy_program(&[(PARAMS_ENTRY, 16, false, unit.clone())]);
     assert_eq!(resolve_entry(&unaliased).unwrap(), PARAMS_ENTRY);
     assert_eq!(
       resolve_invocation_entry(&unaliased, IXVM_ENTRY).unwrap(),
@@ -1377,16 +1387,16 @@ mod tests {
     );
 
     let both = dummy_program(&[
-      (PARAMS_ENTRY, 8, false, unit.clone()),
-      (IXVM_ENTRY, 8, false, unit.clone()),
+      (PARAMS_ENTRY, 16, false, unit.clone()),
+      (IXVM_ENTRY, 16, false, unit.clone()),
     ]);
     assert_eq!(resolve_entry(&both).unwrap(), IXVM_ENTRY);
 
-    let wrong_arity = dummy_program(&[(IXVM_ENTRY, 3, false, None)]);
+    let wrong_arity = dummy_program(&[(IXVM_ENTRY, 8, false, None)]);
     assert!(resolve_entry(&wrong_arity).is_err());
 
     let wrong_return =
-      dummy_program(&[(PARAMS_ENTRY, 8, true, Some(IoType::Field))]);
+      dummy_program(&[(PARAMS_ENTRY, 16, true, Some(IoType::Field))]);
     assert!(resolve_entry(&wrong_return).is_err());
 
     let other = dummy_program(&[("Other::helper", 2, false, unit)]);

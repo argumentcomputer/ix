@@ -82,18 +82,21 @@ private def emit (name : Name) (type value : Lean.Expr) : CommandElabM Unit := d
     name, levelParams := [], type, value, hints := .regular 0, safety := .safe })
   liftCoreM <| enableRealizationsForConst name
 
-private def emitAdded [ToExpr MultiStark.F] (ns : Name)
+private def emitAdded (quoteField : ToExpr MultiStark.F) (ns : Name)
     (stmt root : Generic.Function MultiStark.F) : CommandElabM Unit := do
+  let quoteFn : Generic.Function MultiStark.F → Lean.Expr :=
+    letI : ToExpr MultiStark.F := quoteField
+    toExpr
   let functionType := mkApp (mkConst ``Generic.Function) (mkConst ``MultiStark.F)
-  emit (MultiStarkSource.Elab.functionName ns stmt.name) functionType (toExpr stmt)
-  emit (MultiStarkSource.Elab.functionName ns root.name) functionType (toExpr root)
+  emit (MultiStarkSource.Elab.functionName ns stmt.name) functionType (quoteFn stmt)
+  emit (MultiStarkSource.Elab.functionName ns root.name) functionType (quoteFn root)
 
 /-- `#wide_cw_program` emits the two functions of `addedFunctions` under `MultiStarkSource.WideCW`. -/
 elab "#wide_cw_program" : command => Modules.Frontend.uncounted do
   let (stmt, root) ← ofExcept addedFunctions
   let quoteField ← liftTermElabM
     (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : MultiStark.F => x.val))
-  @emitAdded quoteField `MultiStarkSource.WideCW stmt root
+  emitAdded quoteField `MultiStarkSource.WideCW stmt root
 
 end MultiStarkSource.WideCWElab
 

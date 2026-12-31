@@ -521,11 +521,8 @@ theorem addr_set_build_spec {as : List Address64} {S : List _root_.Address}
 /-! ## `digestValue` injectivity -/
 
 theorem digestValue_inj {d₁ d₂ : Digest} (h : digestValue d₁ = digestValue d₂) : d₁ = d₂ := by
-  simp only [digestValue, List.ofFn_succ, List.ofFn_zero, Fin.isValue, Value.tuple.injEq,
-    List.cons.injEq, Value.field.injEq, and_true] at h
-  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
-  funext ⟨i, hi⟩
-  interval_cases i <;> assumption
+  funext i
+  exact Value.field.inj (congrFun (List.ofFn_injective (Value.tuple.inj h)) i)
 
 /-! ## `Ixon` `GetM` alignment for `get_address`, `get_opt_addr`, `get_claim_context` -/
 

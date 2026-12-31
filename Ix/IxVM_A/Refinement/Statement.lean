@@ -24,8 +24,8 @@ metadata and compares the full program, static tables, and exported bytecode.
 The lookup facts, mirrors and path lemmas the proofs use are derived from
 `IxVM_A.source` where their modules are elaborated (`Aiur.Generic.Derive`).
 
-`verify_claim(digest: [Field; 8])` reads the claim's bytes on IO channel 0,
-checks that their BLAKE3 digest packs to `digest`, decodes the claim and
+`verify_claim(digest: [Field; 16])` reads the claim's bytes on IO channel 0,
+checks that their B2M16 digest packs to `digest`, decodes the claim and
 checks it (`KernelClaim::run_claim`).
 
 ## The semantics
@@ -48,26 +48,26 @@ every claim byte string whose digest packs to `d`, and every authentic view
 that covers the claim, the claim holds in the view, **or the derivation
 hashed a second preimage** of the claim's bytes or of data the view holds, or a
 preimage of the zero padding address (`View.HashedCollision`): a byte string
-passed to the program's BLAKE3 (`Blake3::hash`) in that derivation, with the
-same pure BLAKE3 hash as the data and different from it; or the projection
+passed to the program's B2M16 (`B2M16::hash`) in that derivation, with the
+same pure B2M16 hash as the data and different from it; or the projection
 record of an inductive member or a constructor of a block whose bytes the
 derivation hashed, which the derivation addresses by its hash without hashing
-it, with the same pure BLAKE3 hash as the data and different from it (or a held
+it, with the same pure B2M16 hash as the data and different from it (or a held
 or hashed preimage of `Ix.HostAdmission.Merkle.padding`). Fooling a reader
 therefore requires computing a second preimage of the reader's data, a block
 one of whose projection records is such a second preimage, or a preimage of
 zero.
 
 **An existential form is false** in this semantics, so it is not stated:
-that some environment, addressed by BLAKE3, is accepted by IxCK for
+that some environment, addressed by B2M16, is accepted by IxCK for
 the claim. IxVM loads a record each time it needs one
 (`Ingress::get_ci` → `load_verified_constant`, with no per-run cache), and two
-loads of one address may return different bytes that both pass the BLAKE3
+loads of one address may return different bytes that both pass the B2M16
 check. Such pairs exist by counting, including two valid records
 `def x : Nat := n` and `def x : Nat := m` with `n ≠ m` and one address. A
 derivation that unfolds `x` to `n` in one place and to `m` in another accepts
 `t : x = n ∧ x = m`, which no consistent environment makes IxCK accept. A
-disjunct "or some BLAKE3 collision exists" would not help: one exists by
+disjunct "or some B2M16 collision exists" would not help: one exists by
 counting, so the disjunct says nothing. The escape here is a byte string
 the derivation itself hashed.
 
@@ -113,30 +113,30 @@ def blake3Hash : String := "B2M16::hash"
 
 /-- **The byte-stream enum** of the prepared program: the instance symbol of
 `Lists::Node<UInt8::U8>` (`UInt8::U8` is an opaque `Field`), the enum
-`Blake3::hash`'s parameter points to. The audit checks it against the
+`B2M16::hash`'s parameter points to. The audit checks it against the
 prepared program. -/
 def byteStreamEnum : String := "${\"name\":\"Lists::Node\",\"types\":[\"field\"]}"
 
 /-- **A byte string the derivation hashed**: the input of one of its calls to
 `blake3Hash`, read off the heap at the call as a byte stream of
 `byteStreamEnum` (`Aiur.Library.Bytes.RepByteStream`): exactly the bytes
-`Blake3::hash` received. -/
+`B2M16::hash` received. -/
 def Hashed (calls : List (Call IxVM_A.F)) (bytes : ByteArray) : Prop :=
   ∃ c ∈ calls, c.name = blake3Hash ∧ ∃ input : Aiur.SourceValue IxVM_A.F,
     c.args = [input] ∧ Aiur.Library.Bytes.RepByteStream byteStreamEnum c.heap bytes.data.toList input
 
 /-- **A second preimage the derivation hashed or addressed, or a preimage of the
 zero padding address**: a byte string the derivation hashed (`Hashed`) that has
-the same pure BLAKE3 hash as data the view holds (`View.Preimage`), as one of
+the same pure B2M16 hash as data the view holds (`View.Preimage`), as one of
 `extra` (the claim's bytes), or as another byte string the derivation hashed,
 and differs from it; or, in place of the byte string the derivation hashed, a
 projection image of a block it hashed: the serialization of the projection
 record, with empty tables, of member `i` as an inductive (`iPrj`) or of
 constructor `j` of member `i` (`cPrj`), at any indices, of the block at the pure
-BLAKE3 hash of bytes `blk` the derivation hashed that decode exactly to a block
+B2M16 hash of bytes `blk` the derivation hashed that decode exactly to a block
 record (the derivation computes the address of such a record from the block and
 an index without hashing the record); or a byte string held by the view or
-hashed by the derivation whose pure BLAKE3 hash is
+hashed by the derivation whose pure B2M16 hash is
 `Ix.HostAdmission.Merkle.padding` (the zero address). -/
 def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call IxVM_A.F)) : Prop :=
   (∃ (x : Address) (held bytes : ByteArray),
@@ -163,7 +163,7 @@ def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call
 /-! ## What acceptance means -/
 
 /-- **`verify_claim` accepting `d`, with the calls `calls`, for every reader**:
-for every byte string whose pure BLAKE3 digest packs to `d` and that decodes
+for every byte string whose pure B2M16 digest packs to `d` and that decodes
 (`Ix.Claim.de`) to a claim `c`, and every authentic view that covers `c`: the
 claim holds in the view, or the calls hashed a second preimage of those bytes
 or of the view's data. -/

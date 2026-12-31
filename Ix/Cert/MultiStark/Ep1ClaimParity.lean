@@ -9,15 +9,13 @@ import Ix.Cert.MultiStark.Ep1Claim
    `Aggr.allowedOfDigests` on the pinned `ixvm-c` and `aggregation-c` digests is byte-for-byte
    identical to `Ep1Claim.ep1Allowed`.
 2. Proves `serializeClaims_buildClaim_eq_ep1StatementWith` and
-   `serializeClaims_buildClaim_blake3_eq_ep1Statement`: the host CLI's
+   `serializeClaims_buildClaim_blake3_eq_ep1Statement`: the legacy v6 encoding
    `MultiStark.serializeClaims #[Aiur.buildClaim aggrIdx (digestGsOf (h allowed) ++ digestGsOf (h c)) #[]]`
    equals `Ep1Claim.ep1StatementWith h allowed aggrIdx c` for every hash function `h` and every
    `aggrIdx < Aiur.gSize.toNat`, with zero `native_decide` or Rust-BLAKE3 axioms.
-3. Executes `#guard` differential checks confirming Rust-vs-pure-Lean BLAKE3 agreement between
-   `MultiStark.serializeClaims #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed c) #[]]`
-   and `Ep1Claim.ep1Statement c`, plus concrete adversarial claim mutations (root, `axioms`,
-   `assumptions`, and `bindingAssumed` validator byte) for both 1-hop (`ep1OuterClaims`) and
-   4-hop (`ep1Tiling2OuterClaims`). -/
+3. Proves `digestGsOf_eq_take` relating the legacy eight-limb EP1 packing to the
+   first half of the v7 full-width packing. Concrete parity controls live in
+   `Tests/Ix/FormalProdGuards.lean`. -/
 
 set_option autoImplicit false
 
@@ -63,12 +61,19 @@ theorem allowedOfDigests_eq_ep1Allowed :
 
 /-! ## Section 2: `serializeClaims` / `ep1StatementWith` Parity -/
 
-/-- Pure unpacking of a 32-byte digest into 8 packed-4-byte `Aiur.G` elements, matching
-`MultiStark.digestGs` verbatim modulo the hash backend. -/
+/-- Legacy v6 EP1 packing of bytes 0–31 into eight little-endian words. -/
 def digestGsOf (digest : ByteArray) : Array Aiur.G :=
   (Array.range 8).map fun i =>
     .ofNat (digest.data[4*i]!.toNat + 256 * digest.data[4*i+1]!.toNat
       + 65536 * digest.data[4*i+2]!.toNat + 16777216 * digest.data[4*i+3]!.toNat)
+
+/-- The legacy EP1 words are exactly the low half of the v7 packing for the same digest. -/
+theorem digestGsOf_eq_take (bs : ByteArray) :
+    digestGsOf (Address.b2m16Pure bs).hash = (MultiStark.digestGs bs).extract 0 8 := by
+  apply Array.ext
+  · simp [digestGsOf, MultiStark.digestGs, Aiur.packDigestWords]
+  · intro i hi hj
+    simp [digestGsOf, MultiStark.digestGs, Aiur.packDigestWords, Address.b2m16]
 
 private theorem byteArray_append_mk (a b : Array UInt8) :
     ByteArray.mk a ++ ByteArray.mk b = ByteArray.mk (a ++ b) := by

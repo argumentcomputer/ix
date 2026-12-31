@@ -586,8 +586,8 @@ def run : IO UInt32 := do
       "ixvm.params.span",
       "ixvm.params.tagkey"
     ]
-    let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
-    let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params true
+    let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 all5Params false
+    let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 all5Params true
     let goodProgDigest := AddressV05.blake3 goodProgOnly
     let goodPkgDigest := AddressV05.blake3 goodPkg
     let attackerVk := "attacker-vk-bytes".toUTF8
@@ -1000,7 +1000,7 @@ def run : IO UInt32 := do
     expectPinErr "wrong program_blake3" "program_blake3" (mkPinJson [("program_blake3", Lean.toJson fakeHex)])
     expectPinErr "wrong entry_index" "disagrees with pin entry_index" (mkPinJson [("entry_index", Lean.toJson (3 : Nat))])
 
-    let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params.drop 1) false
+    let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 (all5Params.drop 1) false
     let missingParamPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 missingParamPkg))),
       ("package_bytes", Lean.toJson missingParamPkg.size),
@@ -1009,7 +1009,7 @@ def run : IO UInt32 := do
     ]
     expectPinErr "missing ixvm.params channel" "missing --params-entry hint channel" missingParamPin missingParamPkg
 
-    let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params ++ ["ixcc.guess.foo"]) false
+    let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 (all5Params ++ ["ixcc.guess.foo"]) false
     let guessPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 guessPkg))),
       ("package_bytes", Lean.toJson guessPkg.size),
@@ -1018,14 +1018,14 @@ def run : IO UInt32 := do
     ]
     expectPinErr "uncertified ixcc.guess channel" "uncertified guess hint channel" guessPin guessPkg
 
-    let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 7 all5Params false
+    let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
     let badAbiPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("package_bytes", Lean.toJson badAbiPkg.size),
       ("program_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("program_bytes", Lean.toJson badAbiPkg.size)
     ]
-    expectPinErr "wrong entry arity (7 instead of 8)" "must take 8 Field inputs" badAbiPin badAbiPkg
+    expectPinErr "wrong entry arity (8 instead of 16)" "must take 16 Field inputs" badAbiPin badAbiPkg
 
     -- P1 #1 proof-side C6-weighted shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
     let u8b (n : Nat) : ByteArray := ByteArray.mk #[UInt8.ofNat (n % 256)]

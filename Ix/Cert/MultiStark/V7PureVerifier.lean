@@ -94,6 +94,23 @@ against dense layout-9 `vkBytes` and bincode-serialized `claimsBytes`. Zero FFI.
 def verifyProtocolV7ZkBytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   MultiStark.V7.PureVerifierV7.verifyProtocolV7ZkBytesWith ixV7RomPolicy vkBytes claimsBytes proofBytes
 
+/-- Public claim rows in the canonical verifier's batch order. -/
+abbrev bodyClaims := MultiStark.V7.PureVerifierV7.bodyClaims
+
+/-- The transparent verifier binds the actual rows of the pinned proof. -/
+theorem verifyProtocolV7Bytes_claims {vk wire body : ByteArray}
+    (ok : verifyProtocolV7Bytes vk wire body = true) :
+    ∃ rows, Cryptix.CertiFRI.P3.Wire.decodeClaims wire = some rows ∧
+      bodyClaims false body = some rows :=
+  MultiStark.V7.PureVerifierV7.verifyProtocolV7BytesWith_claims ixV7RomPolicy ok
+
+/-- The hiding verifier binds the actual rows of the pinned proof. -/
+theorem verifyProtocolV7ZkBytes_claims {vk wire body : ByteArray}
+    (ok : verifyProtocolV7ZkBytes vk wire body = true) :
+    ∃ rows, Cryptix.CertiFRI.P3.Wire.decodeClaims wire = some rows ∧
+      bodyClaims true body = some rows :=
+  MultiStark.V7.PureVerifierV7.verifyProtocolV7ZkBytesWith_claims ixV7RomPolicy ok
+
 /-- Check a 141-byte `F9 00 00 06` (`zk = false`) or `F9 02 00 06` (`zk = true`) wire
 envelope header and verify its full STARK proof body purely in Lean under `ixV7RomPolicy`. -/
 def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : ByteArray) :

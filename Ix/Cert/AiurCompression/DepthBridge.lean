@@ -199,7 +199,9 @@ theorem structural_depth_calls {artifact : Artifact F} (prepared : Physical.Prep
           | exact ((of_decide_eq_true slot).2.1).symm
       · have hk : p.2 = .plain := by
           have hb := hExempt.1.1.1.1.1
-          cases hp2 : p.2 <;> rw [hp2] at hb <;> first | rfl | exact absurd hb (by decide)
+          cases hp2 : p.2 with
+          | plain => rfl
+          | _ => rw [hp2] at hb; exact absurd hb (by decide)
         have hnr : cfg.recursive p.1.channel = false := by
           simpa using hExempt.1.1.1.2
         rw [hk]
@@ -510,7 +512,7 @@ theorem wide_heap_sound_goldilocks_structural
     shaped := Shaped.of_check shaped
     romPacked := WideStage.rawROM_packed rom
     tableSupport := fun t ht => by
-      simp only [tables, Finsupp.add_apply] at ht
+      simp only [tables, add_apply] at ht
       by_cases hm : WideStage.stageLedger (WideStage.mapAirs claims mapCap) mainM t = 0
       · rw [hm, zero_add] at ht
         exact Or.inr (WideStage.romAirs_support roms mainR t ht)
@@ -672,7 +674,7 @@ theorem grouped_heap_sound_core_structural {F : Type} [Field F] [DecidableEq F]
       exact romWidths x.1 (List.fst_mem_of_mem_zipIdx hx)
     memWidth := memWidth
     tableSupport := fun t ht => by
-      simp only [tables, Finsupp.add_apply] at ht
+      simp only [tables, add_apply] at ht
       by_cases hm : mapLedger t = 0
       · rw [hm, zero_add] at ht
         exact Or.inr (WideStage.romAirs_support roms mainR t ht)
@@ -870,7 +872,7 @@ theorem narrow_heap_sound_compact_structural {F : Type} [Field F] [DecidableEq F
     exact add_comm _ _
   have extShape : ∀ t, ext t ≠ 0 → S.MsgShape t := by
     intro t h
-    simp only [ext, Finsupp.add_apply] at h
+    simp only [ext, add_apply] at h
     by_cases h0 : S.padded2 request t = 0
     · rw [h0, zero_add] at h
       exact Periodic.compactLedger_shape tablesCheck mainT t h

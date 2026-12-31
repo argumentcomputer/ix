@@ -118,11 +118,14 @@ fn bind_streams_with<'a, B: FieldBackend>(
     |_, key| key.len() == 64,
     false,
   )?);
+  // The retired v6 circuit still declares an eight-word channel. Select
+  // by the program entry, never by the width supplied by the witness.
+  let width = if program.entry(v7::V7_AGGR_ENTRY).is_ok() { 16 } else { 8 };
   data.extend(arenas.metadata(
     "stark.io.digest",
-    &Type::Tuple { items: vec![Type::Field; 8] },
+    &Type::Tuple { items: vec![Type::Field; width] },
     Some(4),
-    |channel, key| channel == 4 && key.len() == 8,
+    |channel, key| channel == 4 && key.len() == width,
     false,
   )?);
   let prepared = program.prepare_hint_channels(&data, &channels)?;

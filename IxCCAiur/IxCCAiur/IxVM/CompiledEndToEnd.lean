@@ -18,18 +18,18 @@ probabilistic random-oracle two-run, and `VSet.{u}` `no-False` stack (`CompiledC
      from `CertifiedBuild.checkActivePtrEqCtorBounded`)
    discharge `CompiledChain.VerifiedIxVMProgramBoundedArgs` with **ZERO open `hDepth` hypothesis**.
 3. **Zero-`hDepth` End-to-End Single-Run, Two-Run & `VSet.{u}` `no-False` Headlines:**
-   - Tuple-digest `[8]` ABI:
+   - Tuple-digest `[16]` ABI:
      `compiled_ixvm_certified_single_run_soundness_bounded`,
      `compiled_ixvm_certified_two_run_soundness_bounded`,
      `compiled_ixvm_certified_single_run_no_False_prob`, and
      `compiled_ixvm_certified_two_run_no_False_prob`.
-   - 8-scalar-field `--params-entry` ABI (`IxVM::verify_claim(d0..d7 : G) -> ()`):
-     `compiled_ixvm_certified_fields8_single_run_soundness_bounded`,
-     `compiled_ixvm_certified_fields8_two_run_soundness_bounded`,
-     `compiled_ixvm_certified_fields8_single_run_soundness_hfuel55`,
-     `compiled_ixvm_certified_fields8_two_run_soundness_hfuel55`,
-     `compiled_ixvm_certified_fields8_single_run_no_False_prob`, and
-     `compiled_ixvm_certified_fields8_two_run_no_False_prob`.
+   - 16-scalar-field `--params-entry` ABI (`IxVM::verify_claim(d0..d15 : G) -> ()`):
+     `compiled_ixvm_certified_fields16_single_run_soundness_bounded`,
+     `compiled_ixvm_certified_fields16_two_run_soundness_bounded`,
+     `compiled_ixvm_certified_fields16_single_run_soundness_hfuel55`,
+     `compiled_ixvm_certified_fields16_two_run_soundness_hfuel55`,
+     `compiled_ixvm_certified_fields16_single_run_no_False_prob`, and
+     `compiled_ixvm_certified_fields16_two_run_no_False_prob`.
 
 All headline theorems use strictly standard axioms `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -59,7 +59,7 @@ open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge
-  (CertifiedIxVMLinked CertifiedIxVMLinkedBelow Fields8 toPureVerifyParams effectiveRomDepthBound)
+  (CertifiedIxVMLinked CertifiedIxVMLinkedBelow Fields16 toPureVerifyParams effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 
 universe w u
@@ -75,7 +75,7 @@ theorem verifiedIxVMProgram_of_certified
     {ptrSlope ptrSlack valCap : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
+    (hDepth : ∀ (d : Fields16) (hBig' : Heap Fp),
       EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
       ∃ (depth : Nat) (H : Heap Fp),
         Heap.Extends hBig' H ∧
@@ -93,7 +93,7 @@ theorem verifiedIxVMProgram_of_certified
   exact ⟨toPureVerifyParams p, hOk, hv⟩
 
 /-- **Single-Run End-to-End Certified Compiled IxVM Soundness:**
-composes `CertifiedIxVMLinked`, `.ixa`/VK pinning (`ixvmClaimLength = 10`), and CertiFRI
+composes `CertifiedIxVMLinked`, `.ixa`/VK pinning (`ixvmClaimLengthV7 = 10`), and CertiFRI
 random-oracle extraction directly into `IxVMCompiledConclusion V d`. -/
 theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
@@ -101,7 +101,7 @@ theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.Set
     {ptrSlope ptrSlack valCap : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
+    (hDepth : ∀ (d : Fields16) (hBig' : Heap Fp),
       EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
       ∃ (depth : Nat) (H : Heap Fp),
         Heap.Extends hBig' H ∧
@@ -128,7 +128,7 @@ theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.Set
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -141,7 +141,7 @@ theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.Set
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -155,7 +155,7 @@ theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.Set
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -165,7 +165,7 @@ theorem compiled_ixvm_certified_single_run_soundness (V : Type w) [Ix.Kernel.Set
 
 /-- **Two-Run End-to-End Certified Compiled IxVM Soundness (with `ModulesArtifact` + `.ixa` + VK Pinning):**
 composes `CertifiedIxVMLinked`, `ModulesBridge` (`Nonempty (ModulesArtifact c.linked.prepared)`),
-`.ixa`/VK pinning (`ixvmClaimLength = 10`), and CertiFRI random-oracle two-run composition directly
+`.ixa`/VK pinning (`ixvmClaimLengthV7 = 10`), and CertiFRI random-oracle two-run composition directly
 into `IxVMTwoRunConclusion V dA dB`. -/
 theorem compiled_ixvm_certified_two_run_soundness (V : Type w) [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
@@ -174,7 +174,7 @@ theorem compiled_ixvm_certified_two_run_soundness (V : Type w) [Ix.Kernel.SetThe
     {ptrSlope ptrSlack valCap : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
+    (hDepth : ∀ (d : Fields16) (hBig' : Heap Fp),
       EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
       ∃ (depth : Nat) (H : Heap Fp),
         Heap.Extends hBig' H ∧
@@ -201,7 +201,7 @@ theorem compiled_ixvm_certified_two_run_soundness (V : Type w) [Ix.Kernel.SetThe
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -215,7 +215,7 @@ theorem compiled_ixvm_certified_two_run_soundness (V : Type w) [Ix.Kernel.SetThe
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -230,7 +230,7 @@ theorem compiled_ixvm_certified_two_run_soundness (V : Type w) [Ix.Kernel.SetThe
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -252,7 +252,7 @@ Discharges `CompiledChain.VerifiedIxVMProgramBoundedArgsWithCap rowCap` directly
 instantiating directly on the shipped `2^55`-fuel / `rowCap = 2^30` IxVM artifact. -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -284,7 +284,7 @@ Directly checks `checkStaticHfuelParametric false rowCap c.firMinFuel ... 0 c.co
 (accounting for the `+1024` `constFoldFuelSlack` when `c.constFoldFlag = true`). -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -324,7 +324,7 @@ at verifier-enforced `rowCap` (e.g., `rowCap = 2^37`, `u32D = 16`, `firMinFuel =
 - `checkStaticHfuelParametric true rowCap c.firMinFuel ... u32D c.constFoldFlag = true`. -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf 8 (15 * u32D + 22))
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -366,7 +366,7 @@ theorem shipped_ixvm_fused_rowCap_2p37_fuel_2p61_ok :
 Also discharges `BigPtrEqClockBudgetRelative` automatically from `checkActivePtrEqCtorBounded`. -/
 theorem verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -399,7 +399,7 @@ and two purely static checks (`groupedCallDepth (2^39) ... ≤ c.maxDepth` and
 `checkStaticHfuelParametric false (2^39) ... = true`), with **ZERO open `hDepth` hypothesis**. -/
 theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -429,7 +429,7 @@ Directly checks `checkStaticHfuelParametric false (2^39) c.firMinFuel ... 0 c.co
 (accounting for `constFoldFuelSlack c.constFoldFlag`, supporting both `false` and `true`). -/
 theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -459,7 +459,7 @@ Specialized corollary discharging BOTH `hDepthCap` and `hHfuel` from
 `checkStaticHfuel55 false ... = true` and `2^55 + 1 ≤ c.maxDepth`. -/
 theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -486,7 +486,7 @@ Also discharges `BigPtrEqClockBudgetRelative` automatically from the decidable g
 `CertifiedBuild.checkActivePtrEqCtorBounded`. -/
 theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow_checkActivePtrEq
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -512,14 +512,14 @@ theorem verifiedIxVMProgramBoundedArgs_of_certifiedBelow_checkActivePtrEq
       (bigCoreProgram_checked c.hBigCore) hPtrEq)
     hDepthCap hHfuel
 
-/-! ## Section 3: Zero-`hDepth` End-to-End Headlines (Tuple-Digest `[8]` ABI) -/
+/-! ## Section 3: Zero-`hDepth` End-to-End Headlines (Tuple-Digest `[16]` ABI) -/
 
-/-- **Zero-`hDepth` Single-Run Certified Compiled IxVM Soundness (Tuple-Digest `[8]` ABI):**
+/-- **Zero-`hDepth` Single-Run Certified Compiled IxVM Soundness (Tuple-Digest `[16]` ABI):**
 Eliminates the open `hDepth` hypothesis completely via `CertifiedIxVMLinkedBelow` +
 `checkStaticHfuelParametric` + `romValDepthBound_traceROM_le`. -/
 theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest8Value d]))
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest16Value d]))
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
@@ -538,7 +538,7 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -562,7 +562,7 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -576,7 +576,7 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -585,10 +585,10 @@ theorem compiled_ixvm_certified_single_run_soundness_bounded (V : Type w) [Ix.Ke
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (Tuple-Digest `[8]` ABI + `ModulesArtifact`).** -/
+/-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (Tuple-Digest `[16]` ABI + `ModulesArtifact`).** -/
 theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest8Value d]))
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest16Value d]))
     (hentries : c.linked.prepared.entries = [c.publicEntry])
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
@@ -608,7 +608,7 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -633,7 +633,7 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -648,7 +648,7 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -660,11 +660,11 @@ theorem compiled_ixvm_certified_two_run_soundness_bounded (V : Type w) [Ix.Kerne
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Probabilistic Single-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[8]` ABI).** -/
+/-- **Zero-`hDepth` Probabilistic Single-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[16]` ABI).** -/
 theorem compiled_ixvm_certified_single_run_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest8Value d]))
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest16Value d]))
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
@@ -683,7 +683,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -707,7 +707,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -721,7 +721,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -733,11 +733,11 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[8]` ABI + `ModulesArtifact`).** -/
+/-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, Tuple-Digest `[16]` ABI + `ModulesArtifact`).** -/
 theorem compiled_ixvm_certified_two_run_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest8Value d]))
+    (c : CertifiedIxVMLinkedBelow front idx (fun d => [digest16Value d]))
     (hentries : c.linked.prepared.entries = [c.publicEntry])
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
@@ -757,7 +757,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksOfB cert [8]
+    (hroot : rootChecksOfB cert [16]
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -782,7 +782,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -797,7 +797,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -814,12 +814,12 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
       (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
-/-! ## Section 4: Zero-`hDepth` End-to-End Headlines (8-Scalar-Field `--params-entry` ABI) -/
+/-! ## Section 4: Zero-`hDepth` End-to-End Headlines (16-Scalar-Field `--params-entry` ABI) -/
 
-/-- **Zero-`hDepth` Single-Run Certified Compiled IxVM Soundness (8-Scalar-Field `--params-entry` ABI):**
-Matches the exact `IxVM::verify_claim(d0..d7 : G) -> ()` ABI generated by `Driver.linkTypedWithEnv`,
+/-- **Zero-`hDepth` Single-Run Certified Compiled IxVM Soundness (16-Scalar-Field `--params-entry` ABI):**
+Matches the exact `IxVM::verify_claim(d0..d15 : G) -> ()` ABI generated by `Driver.linkTypedWithEnv`,
 with **ZERO open `hDepth` hypothesis**. -/
-theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w)
+theorem compiled_ixvm_certified_fields16_single_run_soundness_bounded (V : Type w)
     [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -841,7 +841,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -865,7 +865,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -879,17 +879,17 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded (V : Type w
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_package_fields8_single_run_soundness_bounded V
+  compiled_ixvm_package_fields16_single_run_soundness_bounded V
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (8-Scalar-Field `--params-entry` ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
+/-- **Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (16-Scalar-Field `--params-entry` ABI + `ModulesArtifact`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_soundness_bounded (V : Type w)
     [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -912,7 +912,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -937,7 +937,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -952,7 +952,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -960,12 +960,12 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded (V : Type w)
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
-  compiled_ixvm_modules_fields8_two_run_soundness_bounded V c.linked.prepared hentries
+  compiled_ixvm_modules_fields16_two_run_soundness_bounded V c.linked.prepared hentries
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` `checkStaticHfuel55` Single-Run Soundness (8-Scalar-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_single_run_soundness_hfuel55 (V : Type w)
+/-- **Zero-`hDepth` `checkStaticHfuel55` Single-Run Soundness (16-Scalar-Field ABI).** -/
+theorem compiled_ixvm_certified_fields16_single_run_soundness_hfuel55 (V : Type w)
     [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -987,7 +987,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_hfuel55 (V : Type w
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1008,7 +1008,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_hfuel55 (V : Type w
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1022,17 +1022,17 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_hfuel55 (V : Type w
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_package_fields8_single_run_soundness_bounded V
+  compiled_ixvm_package_fields16_single_run_soundness_bounded V
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55 c cert hbud hMaxDepth hHfuel55)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` `checkStaticHfuel55` Two-Run Soundness (8-Scalar-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_soundness_hfuel55 (V : Type w)
+/-- **Zero-`hDepth` `checkStaticHfuel55` Two-Run Soundness (16-Scalar-Field ABI + `ModulesArtifact`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_soundness_hfuel55 (V : Type w)
     [Ix.Kernel.SetTheory V]
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1055,7 +1055,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_hfuel55 (V : Type w)
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1077,7 +1077,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_hfuel55 (V : Type w)
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1092,7 +1092,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_hfuel55 (V : Type w)
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -1100,12 +1100,12 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_hfuel55 (V : Type w)
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
-  compiled_ixvm_modules_fields8_two_run_soundness_bounded V c.linked.prepared hentries
+  compiled_ixvm_modules_fields16_two_run_soundness_bounded V c.linked.prepared hentries
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_hfuel55 c cert hbud hMaxDepth hHfuel55)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Probabilistic Single-Run `no-False` Corollary (`VSet.{u}`, 8-Scalar-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
+/-- **Zero-`hDepth` Probabilistic Single-Run `no-False` Corollary (`VSet.{u}`, 16-Scalar-Field ABI).** -/
+theorem compiled_ixvm_certified_fields16_single_run_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1127,7 +1127,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1151,7 +1151,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1165,7 +1165,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1173,12 +1173,12 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_no_False_prob hΩ
+  compiled_ixvm_fields16_single_run_no_False_prob hΩ
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
-/-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, 8-Scalar-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
+/-- **Zero-`hDepth` Probabilistic Two-Run `no-False` Corollary (`VSet.{u}`, 16-Scalar-Field ABI + `ModulesArtifact`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1201,7 +1201,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1226,7 +1226,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1241,7 +1241,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -1254,17 +1254,17 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_no_False_prob hΩ
+    compiled_ixvm_fields16_two_run_no_False_prob hΩ
       (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-! ## Section 4b: Parametric `rowCap ≤ 2^39` Zero-`hDepth` Headlines (`--params-entry` ABI) -/
 
 /-- **Parametric `rowCap` Zero-`hDepth` Single-Run Certified Compiled IxVM Soundness (8-Field ABI):**
-Parameterizes `compiled_ixvm_certified_fields8_single_run_soundness_bounded` by any verifier-enforced
+Parameterizes `compiled_ixvm_certified_fields16_single_run_soundness_bounded` by any verifier-enforced
 `rowCap ≤ 2^39` (`AcceptedBatchInWithCap rowCap`), instantiating directly on the shipped
 `2^55`-fuel / `rowCap = 2^30` IxVM artifact. -/
-theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V : Type w)
+theorem compiled_ixvm_certified_fields16_single_run_soundness_bounded_withCap (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1286,7 +1286,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V 
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1310,7 +1310,7 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V 
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1324,17 +1324,17 @@ theorem compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap (V 
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap V
+  compiled_ixvm_package_fields16_single_run_soundness_bounded_withCap V
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Two-Run Certified Compiled IxVM Soundness (8-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : Type w)
+theorem compiled_ixvm_certified_fields16_two_run_soundness_bounded_withCap (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1357,7 +1357,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1382,7 +1382,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1397,7 +1397,7 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -1405,12 +1405,12 @@ theorem compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap (V : T
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
-  compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap V c.linked.prepared hentries
+  compiled_ixvm_modules_fields16_two_run_soundness_bounded_withCap V c.linked.prepared hentries
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Single-Run `no-False` Soundness (8-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
+theorem compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1432,7 +1432,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1456,7 +1456,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1470,7 +1470,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1478,12 +1478,12 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_no_False_prob_withCap hΩ
+  compiled_ixvm_fields16_single_run_no_False_prob_withCap hΩ
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Two-Run `no-False` Soundness (8-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
+theorem compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1506,7 +1506,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1531,7 +1531,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1546,7 +1546,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -1559,15 +1559,15 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-! ## Section 4c: Zero-`hDepth` `CheckEnv` & True Two-Run `Binding + Check` / `Binding + CheckEnv` `no-False` Headlines -/
 
 /-- **Zero-`hDepth` Probabilistic Single-Run `CheckEnv` `no-False` Corollary (`VSet.{u}`,
-8-Scalar-Field ABI, `rowCap = 2^39`).** -/
-theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
+16-Scalar-Field ABI, `rowCap = 2^39`).** -/
+theorem compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1589,7 +1589,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1613,7 +1613,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1627,7 +1627,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1635,13 +1635,13 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_checkEnv_no_False_prob hΩ
+  compiled_ixvm_fields16_single_run_checkEnv_no_False_prob hΩ
     (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic Single-Run `CheckEnv` `no-False` Corollary
-(`VSet.{u}`, 8-Scalar-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCap
+(`VSet.{u}`, 16-Scalar-Field ABI).** -/
+theorem compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1663,7 +1663,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1687,7 +1687,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1701,7 +1701,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1709,13 +1709,13 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_checkEnv_no_False_prob_withCap hΩ
+  compiled_ixvm_fields16_single_run_checkEnv_no_False_prob_withCap hΩ
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Zero-`hDepth` Probabilistic True Two-Run `Binding + Check` `no-False` Corollary (`VSet.{u}`,
-8-Scalar-Field ABI + `ModulesArtifact`, `rowCap = 2^39`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
+16-Scalar-Field ABI + `ModulesArtifact`, `rowCap = 2^39`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1738,7 +1738,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1763,7 +1763,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1778,7 +1778,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -1794,13 +1794,13 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_check_no_False_prob hΩ
+    compiled_ixvm_fields16_two_run_binding_check_no_False_prob hΩ
       (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic True Two-Run `Binding + Check` `no-False`
-Corollary (`VSet.{u}`, 8-Scalar-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap
+Corollary (`VSet.{u}`, 16-Scalar-Field ABI + `ModulesArtifact`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1823,7 +1823,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1848,7 +1848,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1863,7 +1863,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -1879,13 +1879,13 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_binding_check_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Zero-`hDepth` Probabilistic True Two-Run `Binding + CheckEnv` `no-False` Corollary
-(`VSet.{u}`, 8-Scalar-Field ABI + `ModulesArtifact`, `rowCap = 2^39`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
+(`VSet.{u}`, 16-Scalar-Field ABI + `ModulesArtifact`, `rowCap = 2^39`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1908,7 +1908,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -1933,7 +1933,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -1948,7 +1948,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
           prob (fun out l =>
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -1964,13 +1964,13 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob hΩ
+    compiled_ixvm_fields16_two_run_binding_checkEnv_no_False_prob hΩ
       (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Parametric `rowCap` Zero-`hDepth` Probabilistic True Two-Run `Binding + CheckEnv` `no-False`
-Corollary (`VSet.{u}`, 8-Scalar-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap
+Corollary (`VSet.{u}`, 16-Scalar-Field ABI + `ModulesArtifact`).** -/
+theorem compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field))
@@ -1993,7 +1993,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2018,7 +2018,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2033,7 +2033,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -2049,7 +2049,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_binding_checkEnv_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
@@ -2102,7 +2102,7 @@ theorem shipped_ixvm_c_rowCap_2p39_fuel_2p62m1_fused_ok :
 Wires `verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused` (`8×` `InlineFuse` depth
 amplification + optional `--const-fold` `+1024` fuel slack + `DeadJpErase`) into single-run
 byte-ROM cryptographic soundness with verifier-enforced `AcceptedBatchInWithCap rowCap`. -/
-theorem compiled_ixvm_certified_fields8_withCap_fused (V : Type w)
+theorem compiled_ixvm_certified_fields16_withCap_fused (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2124,7 +2124,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused (V : Type w)
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2149,7 +2149,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused (V : Type w)
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2163,12 +2163,12 @@ theorem compiled_ixvm_certified_fields8_withCap_fused (V : Type w)
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap V
+  compiled_ixvm_package_fields16_single_run_soundness_bounded_withCap V
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
@@ -2198,7 +2198,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused (V : Type w)
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2224,7 +2224,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused (V : Type w)
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2239,7 +2239,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused (V : Type w)
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -2247,12 +2247,12 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused (V : Type w)
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
-  compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap V c.linked.prepared hentries
+  compiled_ixvm_modules_fields16_two_run_soundness_bounded_withCap V c.linked.prepared hentries
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Certified Fused Parametric `rowCap` Single-Run `no-False` Soundness (`VSet.{u}`, 8-Field ABI).** -/
-theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
+theorem compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2274,7 +2274,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2299,7 +2299,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2313,7 +2313,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -2321,12 +2321,12 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_no_False_prob_withCap hΩ
+  compiled_ixvm_fields16_single_run_no_False_prob_withCap hΩ
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
     hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Certified Fused Parametric `rowCap` Two-Run `no-False` Soundness (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
+theorem compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap_fused
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2349,7 +2349,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2375,7 +2375,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2390,7 +2390,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -2403,13 +2403,13 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Certified Fused Parametric `rowCap` Two-Run `Binding + Check` `no-False` Soundness
 (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused
+theorem compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2432,7 +2432,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2458,7 +2458,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2473,7 +2473,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -2489,13 +2489,13 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_binding_check_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Certified Fused Parametric `rowCap` Two-Run `Binding + CheckEnv` `no-False` Soundness
 (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused
+theorem compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2518,7 +2518,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2544,7 +2544,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2559,7 +2559,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -2575,7 +2575,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap hΩ
+    compiled_ixvm_fields16_two_run_binding_checkEnv_no_False_prob_withCap hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c cert hbud hDepthCap hHfuel)
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
@@ -2583,8 +2583,8 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 
 /-- **Per-Chip Certified Fused Parametric `rowCap` Single-Run End-to-End Soundness
 (8-Field ABI, `buildFromExportPerChip`):**
-Shipped per-chip degree-budget companion to `compiled_ixvm_certified_fields8_withCap_fused`. -/
-theorem compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip (V : Type w)
+Shipped per-chip degree-budget companion to `compiled_ixvm_certified_fields16_withCap_fused`. -/
+theorem compiled_ixvm_certified_fields16_withCap_fused_fromExport_perChip (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2606,7 +2606,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip (V : Ty
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2631,7 +2631,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip (V : Ty
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2645,18 +2645,18 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip (V : Ty
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_package_fields8_single_run_soundness_bounded_withCap_fromExport_perChip V
+  compiled_ixvm_package_fields16_single_run_soundness_bounded_withCap_fromExport_perChip V
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Per-Chip Certified Fused Parametric `rowCap` Single-Run End-to-End Soundness
 (8-Field ABI, `buildExportedOfPerChip`).** -/
-theorem compiled_ixvm_certified_fields8_withCap_fused_perChip (V : Type w)
+theorem compiled_ixvm_certified_fields16_withCap_fused_perChip (V : Type w)
     [Ix.Kernel.SetTheory V]
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2679,7 +2679,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_perChip (V : Type w)
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2704,7 +2704,7 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_perChip (V : Type w)
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2718,12 +2718,12 @@ theorem compiled_ixvm_certified_fields8_withCap_fused_perChip (V : Type w)
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor entryIdx d (out r.1.2).1 ∧
                 ¬ IxVMCompiledConclusion V d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip V c hbud
+  compiled_ixvm_certified_fields16_withCap_fused_fromExport_perChip V c hbud
     (buildFromExportPerChip_of_buildExportedOfPerChip hb hex) hk hsys hdec hkey hbase hplain
     hfixed hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀
 
@@ -2752,7 +2752,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perCh
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2778,7 +2778,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perCh
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2793,7 +2793,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perCh
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -2801,7 +2801,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perCh
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
-  compiled_ixvm_modules_fields8_two_run_soundness_bounded_withCap_fromExport_perChip V
+  compiled_ixvm_modules_fields16_two_run_soundness_bounded_withCap_fromExport_perChip V
     c.linked.prepared hentries
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
@@ -2832,7 +2832,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_perChip (V : Typ
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2858,7 +2858,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_perChip (V : Typ
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2873,7 +2873,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_perChip (V : Typ
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 ¬ IxVMTwoRunConclusion V dA dB)
@@ -2887,7 +2887,7 @@ theorem compiled_ixvm_certified_two_run_soundness_withCap_fused_perChip (V : Typ
 
 /-- **Per-Chip Certified Fused Parametric `rowCap` Single-Run `no-False` Soundness
 (`VSet.{u}`, 8-Field ABI, `buildFromExportPerChip`).** -/
-theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_fromExport_perChip
+theorem compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2909,7 +2909,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_f
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2934,7 +2934,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_f
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -2948,7 +2948,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_f
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+              ∃ (d : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -2956,13 +2956,13 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_f
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
-  compiled_ixvm_fields8_single_run_no_False_prob_withCap_fromExport_perChip hΩ
+  compiled_ixvm_fields16_single_run_no_False_prob_withCap_fromExport_perChip hΩ
     (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
     hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀
 
 /-- **Per-Chip Certified Fused Parametric `rowCap` Two-Run `Binding + Check` `no-False` Soundness
 (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip
+theorem compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -2985,7 +2985,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -3011,7 +3011,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -3026,7 +3026,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -3042,13 +3042,13 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨pc.cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_check_no_False_prob_withCap_fromExport_perChip hΩ
+    compiled_ixvm_fields16_two_run_binding_check_no_False_prob_withCap_fromExport_perChip hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
       hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **Per-Chip Certified Fused Parametric `rowCap` Two-Run `Binding + CheckEnv` `no-False` Soundness
 (`VSet.{u}`, 8-Field ABI + `ModulesArtifact`, `buildFromExportPerChip`).** -/
-theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip
+theorem compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinkedBelow front idx (fun d => (List.ofFn d).map .field) 8 (15 * u32D + 22))
@@ -3071,7 +3071,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
     (hbase : Pinned.keyedBaseOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -3097,7 +3097,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     let prof := Pinned.aiurProfile key
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
@@ -3112,7 +3112,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
           prob (fun out l =>
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
-              ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
@@ -3128,7 +3128,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
                 (W + (NT + N) * (prof.bounds.shards + 1))) :=
   ⟨⟨pc.cert.toModulesArtifact c.linked.prepared hentries⟩,
-    compiled_ixvm_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
+    compiled_ixvm_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fromExport_perChip hΩ
       (verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused c pc.cert hbud hDepthCap hHfuel)
       hb hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
@@ -3186,29 +3186,29 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_certified_two_run_no_False_prob
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_soundness_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_soundness_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_soundness_bounded
+#print axioms compiled_ixvm_certified_fields16_single_run_soundness_bounded
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_soundness_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_soundness_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_soundness_bounded
+#print axioms compiled_ixvm_certified_fields16_two_run_soundness_bounded
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_soundness_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_soundness_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_soundness_hfuel55
+#print axioms compiled_ixvm_certified_fields16_single_run_soundness_hfuel55
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_soundness_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_soundness_hfuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_soundness_hfuel55
+#print axioms compiled_ixvm_certified_fields16_two_run_soundness_hfuel55
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_no_False_prob
+#print axioms compiled_ixvm_certified_fields16_single_run_no_False_prob
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_no_False_prob
+#print axioms compiled_ixvm_certified_fields16_two_run_no_False_prob
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -3222,77 +3222,77 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 #guard_msgs (whitespace := lax) in
 #print axioms verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_soundness_bounded_withCap
+#print axioms compiled_ixvm_certified_fields16_single_run_soundness_bounded_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_soundness_bounded_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_soundness_bounded_withCap
+#print axioms compiled_ixvm_certified_fields16_two_run_soundness_bounded_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
+#print axioms compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
+#print axioms compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
+#print axioms compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCap
+#print axioms compiled_ixvm_certified_fields16_single_run_checkEnv_no_False_prob_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_withCap_fused
+#print axioms compiled_ixvm_certified_fields16_withCap_fused
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_certified_two_run_soundness_withCap_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
+#print axioms compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
+#print axioms compiled_ixvm_certified_fields16_two_run_no_False_prob_withCap_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip
+#print axioms compiled_ixvm_certified_fields16_withCap_fused_fromExport_perChip
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_withCap_fused_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_withCap_fused_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_withCap_fused_perChip
+#print axioms compiled_ixvm_certified_fields16_withCap_fused_perChip
 
 /-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -3302,16 +3302,16 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
 #guard_msgs (whitespace := lax) in
 #print axioms compiled_ixvm_certified_two_run_soundness_withCap_fused_perChip
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_fromExport_perChip
+#print axioms compiled_ixvm_certified_fields16_single_run_no_False_prob_withCap_fused_fromExport_perChip
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_check_no_False_prob_withCap_fused_fromExport_perChip
 
-/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip
+#print axioms compiled_ixvm_certified_fields16_two_run_binding_checkEnv_no_False_prob_withCap_fused_fromExport_perChip
 
 end IxCCAiur.IxVM.CompiledEndToEnd

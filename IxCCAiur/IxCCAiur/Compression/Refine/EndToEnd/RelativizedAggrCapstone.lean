@@ -122,7 +122,7 @@ open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes keyOk keyHasUnsegmentedRom)
 open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor callableIndexFast)
 open Ix.Cert.ProgramBridge
   (CompiledCertOf buildFromCompiled formalKeyOfCertOf rootChecksOfB certBytecodeOf retainedOkB)
 open Ix.Cert.Aggr.Recursion
@@ -2864,7 +2864,7 @@ theorem compiledIxVMLeafValidFullVSet_of_leafSound
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {kA kV : Key} {sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
     {TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxV : ℕ}
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -2886,7 +2886,7 @@ private theorem fixed_aggr_relativizedAfter_fullVSet_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -2960,7 +2960,7 @@ private theorem fixed_aggr_relativizedAfter_fullVSet_logged_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3034,7 +3034,7 @@ theorem fixed_aggr_relativizedAfter_vset_no_False_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3087,7 +3087,7 @@ theorem fixed_aggr_relativizedAfter_vset_no_False_logged_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3143,7 +3143,7 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3202,7 +3202,7 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_logged_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3258,7 +3258,7 @@ theorem generic_aggr_relativizedAfter_vset_no_False_bits_123
     (hdecV : decodeKey vkV = some kV)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest16},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)

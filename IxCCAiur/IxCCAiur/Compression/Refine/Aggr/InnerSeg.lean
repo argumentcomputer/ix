@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.Aggr.Inner
-import IxCCAiur.Compression.Refine.Aggr.Dec
+import IxCCAiur.Compression.Refine.Aggr.KeyScope
 
 /-! # Call lists without child checks (`Refine.Aggr.InnerSeg`)
 
@@ -41,9 +41,13 @@ theorem InnerSeg.of_obs {name : String} {args : List (SourceValue F)} {h h' : He
     (hn : name ∈ innerNames) : InnerSeg cs :=
   obs_calls_mem_of_closed innerNames_closed ob hn
 
-theorem InnerSeg.good {R : RepIface} {dV dA : SourceValue F} {cs : List (Call F)}
+theorem InnerSeg.good {R : RepIface} {dV dA : B2M16.Addr64} {cs : List (Call F)}
     (h : InnerSeg cs) : Good R dV dA cs :=
   Good.of_forall fun c hc he => avcName_not_inner (he ▸ h c hc)
+
+theorem InnerSeg.scoped {R : RepIface} {v a : SourceValue F} {cs : List (Call F)}
+    (h : InnerSeg cs) : ScopedGood R v a cs :=
+  fun _ _ _ => h.good
 
 /-- Assemble `InnerSeg` of a list of records and derivations' calls. -/
 macro "inner_seg" : tactic =>

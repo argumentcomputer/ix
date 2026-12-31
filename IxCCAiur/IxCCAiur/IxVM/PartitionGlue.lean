@@ -112,82 +112,12 @@ theorem addressBlake3_eq_of_b2m16PureAddr64_eq_words {bs₁ bs₂ : ByteList}
   change Address.b2m16Pure (byteArrayOfByteList bs₁) = Address.b2m16Pure (byteArrayOfByteList bs₂)
   rw [← addressOfAddr64_b2m16PureAddr64 bs₁, ← addressOfAddr64_b2m16PureAddr64 bs₂, heq]
 
-private theorem byteArray_data_append (x y : ByteArray) :
-    (x ++ y).data = x.data ++ y.data := by
-  apply Array.ext
-  · rw [Array.size_append]; exact ByteArray.size_append
-  · intro i hi1 hi2
-    by_cases hlt : i < x.size
-    · exact (ByteArray.getElem_append_left hlt).trans (Array.getElem_append_left hlt).symm
-    · have hge : x.size ≤ i := Nat.le_of_not_lt hlt
-      have hi2' : i < x.data.size + y.data.size := by rw [← Array.size_append]; exact hi2
-      have hy : i - x.size < y.data.size := by
-        change i - x.data.size < y.data.size
-        change x.data.size ≤ i at hge
-        omega
-      have hL : (x ++ y).data[i]'hi1 = y.data[i - x.size]'hy :=
-        ByteArray.getElem_append_right hge
-      have hR : (x.data ++ y.data)[i]'hi2 = y.data[i - x.size]'hy :=
-        Array.getElem_append_right hge
-      exact hL.trans hR.symm
-
-private theorem byteArray_append_getD_left (x y : ByteArray) {k : Nat} (hk : k < x.size) :
-    (x ++ y).data.getD k 0 = x.data.getD k 0 := by
-  rw [byteArray_data_append]
-  have hkLo : k < x.data.size := hk
-  have hkBoth : k < (x.data ++ y.data).size := by rw [Array.size_append]; omega
-  simp only [Array.getD, hkBoth, hkLo, ↓reduceDIte]
-  exact Array.getElem_append_left hkLo
-
-private theorem addrHash_getD_lt32 {a : Address} (hsz : a.hash.size = 64) {k : Nat} (hk : k < 32) :
-    a.hash.data.getD k 0 =
-      (byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a))).data.getD k 0 := by
-  have hEq : a.hash = (addressOfAddr64 (addr64OfAddress a)).hash :=
-    (congrArg Address.hash (addressOfAddr64_ofAddress hsz)).symm
-  have hSplit : (addressOfAddr64 (addr64OfAddress a)).hash =
-      byteArrayOfByteList (digestWordsToByteList (addr64OfAddress a).lo) ++
-        byteArrayOfByteList (digestWordsToByteList (addr64OfAddress a).hi) := by
-    unfold addressOfAddr64 addressOfByteList addr64ToByteList prependAddr64
-    exact byteArrayOfByteList_append (digestWordsToByteList (addr64OfAddress a).lo)
-      (digestWordsToByteList (addr64OfAddress a).hi)
-  have hLo : (addr64OfAddress a).lo = digestWordsOfAddress a :=
-    (digestWordsOfAddress_eq_addr64_lo hsz).symm
-  have hSzLo : (byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a))).size = 32 := by
-    rw [byteArrayOfByteList_size]; rfl
-  rw [hEq, hSplit, hLo]
-  exact byteArray_append_getD_left _ _ (hSzLo.symm ▸ hk)
-
-/-- Two 64-byte `Address`es whose first 32 bytes (`digestWordsOfAddress`) match produce the exact
-same 8-field `packDigest8F` public claim digest. -/
-theorem packDigest8F_eq_of_digestWordsOfAddress_eq {a b : Address}
-    (ha : a.hash.size = 64) (hb : b.hash.size = 64)
-    (heq : digestWordsOfAddress a = digestWordsOfAddress b) :
-    Ix.Cert.Aggr.CompiledLeaf.packDigest8F a = Ix.Cert.Aggr.CompiledLeaf.packDigest8F b := by
-  unfold Ix.Cert.Aggr.CompiledLeaf.packDigest8F
-  apply Array.ext
-  · simp
-  · intro i hi1 hi2
-    simp only [Array.size_map, Array.size_range] at hi1
-    simp only [Array.getElem_map, Array.getElem_range]
-    have h0 : a.hash.data.getD (4 * i) 0 = b.hash.data.getD (4 * i) 0 := by
-      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
-    have h1 : a.hash.data.getD (4 * i + 1) 0 = b.hash.data.getD (4 * i + 1) 0 := by
-      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
-    have h2 : a.hash.data.getD (4 * i + 2) 0 = b.hash.data.getD (4 * i + 2) 0 := by
-      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
-    have h3 : a.hash.data.getD (4 * i + 3) 0 = b.hash.data.getD (4 * i + 3) 0 := by
-      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
-    rw [h0, h1, h2, h3]
-
-/-- Matching `(b2m16PureAddr64 bs).lo` against `digestWordsOfAddress (Address.blake3Pure ref)`
-yields exact `packDigest8F` equality on the 256-bit public claim digest prefix. -/
-theorem packDigest8F_eq_of_b2m16Lo_eq {bs : ByteList} {ref : ByteArray}
-    (heq : (b2m16PureAddr64 bs).lo = digestWordsOfAddress (Address.blake3Pure ref)) :
-    Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure (byteArrayOfByteList bs)) =
-      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure ref) := by
-  apply packDigest8F_eq_of_digestWordsOfAddress_eq (Address.b2m16Pure_size _) (Address.b2m16Pure_size _)
-  rw [digestWordsOfAddress_b2m16Pure bs]
-  exact heq
+/-- Matching the full public address suffices for agreement on all 16 claim words. -/
+theorem packDigest16F_eq_of_b2m16_eq {bs : ByteList} {ref : ByteArray}
+    (heq : b2m16PureAddr64 bs = addr64OfAddress (Address.blake3Pure ref)) :
+    Ix.Cert.Aggr.CompiledLeaf.packDigest16F (Address.blake3Pure (byteArrayOfByteList bs)) =
+      Ix.Cert.Aggr.CompiledLeaf.packDigest16F (Address.blake3Pure ref) := by
+  exact congrArg _ (addressBlake3_eq_of_b2m16PureAddr64_eq (Address.b2m16Pure_size _) heq)
 
 /-- Every byte string carried by `p : VerifyParams` consists of valid bytes (`< 256`).
 Automatically satisfied by every `VerifyParams` decoded from `ByteArray` / `List UInt8`. -/
@@ -271,12 +201,12 @@ theorem mem_partitionHashedBytes_shardParam {pBind : VerifyParams} {bindRef : By
   exact Or.inr (List.mem_flatMap.mpr ⟨pr, h, List.mem_cons_of_mem _ hba⟩)
 
 /-- **Run-scoped `B2M16` collision predicate (`A3-F1`)**: two distinct byte arrays inside the
-concrete finite pool `pool` hash to the same 256-bit `packDigest8F (Address.blake3Pure _)`
+concrete finite pool `pool` hash to the same 512-bit `packDigest16F (Address.blake3Pure _)`
 digest prefix (subsuming every full 64-byte `Address.blake3Pure` collision). -/
 def HashedCollision (pool : List ByteArray) : Prop :=
   ∃ a ∈ pool, ∃ b ∈ pool, a ≠ b ∧
-    Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure a) =
-      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure b)
+    Ix.Cert.Aggr.CompiledLeaf.packDigest16F (Address.blake3Pure a) =
+      Ix.Cert.Aggr.CompiledLeaf.packDigest16F (Address.blake3Pure b)
 
 theorem HashedCollision.mono {pool₁ pool₂ : List ByteArray}
     (hsub : ∀ x ∈ pool₁, x ∈ pool₂) (h : HashedCollision pool₁) :
@@ -427,8 +357,8 @@ theorem actuallyHashedCollision_pad_hints_irrel (pBind : VerifyParams) (bindRef 
       ActuallyHashedCollision pBind bindRef b shards :=
   Iff.rfl
 
-/-- Strictly verifier-hashed claim agreement: if `(b2m16PureAddr64 p.claim).lo` matches
-`digestWordsOfAddress (Address.blake3Pure refBytes)` with `byteArrayOfByteList p.claim ∈ hashed`
+/-- Strictly verifier-hashed claim agreement: if `b2m16PureAddr64 p.claim` matches
+`addr64OfAddress (Address.blake3Pure refBytes)` with `byteArrayOfByteList p.claim ∈ hashed`
 and `refBytes ∈ refs`, then either `p.claim = byteListOfByteArray refBytes` or
 `CompiledLeaf.RunHashedCollision hashed refs`. -/
 theorem claim_eq_or_runHashedCollision {hashed refs : List ByteArray} {p : VerifyParams}
@@ -436,7 +366,7 @@ theorem claim_eq_or_runHashedCollision {hashed refs : List ByteArray} {p : Verif
     (hok : ByteListOk p.claim)
     (hpMem : byteArrayOfByteList p.claim ∈ hashed)
     (hrMem : refBytes ∈ refs)
-    (hhash : (b2m16PureAddr64 p.claim).lo = digestWordsOfAddress (Address.blake3Pure refBytes)) :
+    (hhash : b2m16PureAddr64 p.claim = addr64OfAddress (Address.blake3Pure refBytes)) :
     p.claim = byteListOfByteArray refBytes ∨
       Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs := by
   by_cases hEq : byteArrayOfByteList p.claim = refBytes
@@ -444,7 +374,7 @@ theorem claim_eq_or_runHashedCollision {hashed refs : List ByteArray} {p : Verif
     rw [← byteListOfByteArray_ofByteList hok, hEq]
   · right
     exact ⟨byteArrayOfByteList p.claim, hpMem, refBytes, List.mem_append_right hashed hrMem, hEq,
-      packDigest8F_eq_of_b2m16Lo_eq hhash⟩
+      packDigest16F_eq_of_b2m16_eq hhash⟩
 
 /-- Unpack the authenticated raw role-table bytes from `loadRoleTableStore p.index addr = some rt`. -/
 theorem loadRoleTableStore_bytes {p : VerifyParams} {addr : Addr64} {rt : WRoleTable}
@@ -500,7 +430,7 @@ theorem roleTable_eq_or_runHashedCollision {hashed refs : List ByteArray}
       (List.mem_append_left refs (hsub₂ _ (mem_leafClaimRoleHashedBytes_role hr2)))
       hbaEq (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))
 
-/-- If `(b2m16PureAddr64 p.claim).lo` hashes to `digestWordsOfAddress (Address.blake3Pure refBytes)`
+/-- If `b2m16PureAddr64 p.claim` hashes to `addr64OfAddress (Address.blake3Pure refBytes)`
 and both byte arrays lie in `pool`, then either `p.claim = byteListOfByteArray refBytes` or
 `HashedCollision pool`. -/
 theorem claim_eq_or_hashedCollision {pool : List ByteArray} {p : VerifyParams}
@@ -508,14 +438,14 @@ theorem claim_eq_or_hashedCollision {pool : List ByteArray} {p : VerifyParams}
     (hok : ByteListOk p.claim)
     (hpMem : byteArrayOfByteList p.claim ∈ pool)
     (hrMem : refBytes ∈ pool)
-    (hhash : (b2m16PureAddr64 p.claim).lo = digestWordsOfAddress (Address.blake3Pure refBytes)) :
+    (hhash : b2m16PureAddr64 p.claim = addr64OfAddress (Address.blake3Pure refBytes)) :
     p.claim = byteListOfByteArray refBytes ∨ HashedCollision pool := by
   by_cases hEq : byteArrayOfByteList p.claim = refBytes
   · left
     rw [← byteListOfByteArray_ofByteList hok, hEq]
   · right
     exact ⟨byteArrayOfByteList p.claim, hpMem, refBytes, hrMem, hEq,
-      packDigest8F_eq_of_b2m16Lo_eq hhash⟩
+      packDigest16F_eq_of_b2m16_eq hhash⟩
 
 /-- Role-table authentication agreement over legacy `HashedCollision pool`. -/
 theorem roleTable_eq_or_hashedCollision {pool : List ByteArray}
@@ -537,7 +467,7 @@ theorem roleTable_eq_or_hashedCollision {pool : List ByteArray}
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_roles (index_roles_mem (readAuth_sound hr1).1)),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_roles (index_roles_mem (readAuth_sound hr2).1)),
-      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest16F
         (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-- Authenticated constant-byte agreement across leaves: either the exact same `ByteList` was
@@ -562,7 +492,7 @@ theorem constBytes_eq_or_hashedCollision {pool : List ByteArray}
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_consts hmem1),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_consts hmem2),
-      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest16F
         (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-- Authenticated blob-byte agreement across leaves: either the exact same `ByteList` was
@@ -587,7 +517,7 @@ theorem blobBytes_eq_or_hashedCollision {pool : List ByteArray}
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_blobs hmem1),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_blobs hmem2),
-      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest16F
         (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-! ## Section 2: Collector Provenance, Owned-Seed Full Wire Parse & `verify = 1` Unpacking (`A3`) -/
@@ -4005,6 +3935,13 @@ theorem bindingLeafWitness_primEqnEnv (V : Type w) [SetTheory V]
   exact ⟨PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpeE hExtTB p,
     PrimEqnsBridge.primEnableValid_of_primEqnEnv_erase_weaken hpeE hExtTB p⟩
 
+/-- Apply the verifier to all 16 public words of one address. Keeping the address intact
+through shard projections avoids reducing the B2M16 computation during proof elaboration. -/
+def VerifiedAt (p : VerifyParams) (a : Address) : Prop :=
+  let d := addr64OfAddress a
+  IxCCAiur.IxVM.verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1
+
 /-- Unpack an accepted `IxCCAiur.IxVM.verify pB dB = 1` on a `Binding` claim with strictly
 verifier-hashed collision predicate (`CompiledLeaf.RunHashedCollision hashed refs`). -/
 theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : VerifyParams}
@@ -4014,17 +3951,15 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
     (hrMem : bindRef ∈ refs)
     (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b))
     (hVer :
-      let d := digestWordsOfAddress (Address.blake3Pure bindRef)
-      IxCCAiur.IxVM.verify pB d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      VerifiedAt pB (Address.blake3Pure bindRef)) :
     Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
       ∃ rtB stB dsB evB preB resB, BindingLeafWitness pB b rtB stB dsB evB preB resB := by
-  dsimp only at hVer
-  generalize hdDef : digestWordsOfAddress (Address.blake3Pure bindRef) = d at hVer
+  dsimp only [VerifiedAt] at hVer
+  generalize hdDef : addr64OfAddress (Address.blake3Pure bindRef) = d at hVer
   cases d with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
-    dsimp only at hVer
+  | mk lo hi =>
     unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
-    cases hrc : pB.index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
+    cases hrc : pB.index.readClaim ⟨lo, hi⟩ with
     | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
     | some claimBytes =>
       rw [hrc] at hVer; dsimp only at hVer
@@ -4110,8 +4045,7 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
     (hrMem : bindRef ∈ pool)
     (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b))
     (hVer :
-      let d := digestWordsOfAddress (Address.blake3Pure bindRef)
-      IxCCAiur.IxVM.verify pB d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      VerifiedAt pB (Address.blake3Pure bindRef)) :
     HashedCollision pool ∨
       ∃ rtB stB dsB evB preB resB, BindingLeafWitness pB b rtB stB dsB evB preB resB := by
   rcases verifyBinding_unpack_runHashed hok hpMem hrMem hDe hVer with ⟨x, hx, y, hy, hne, heq⟩ | hW
@@ -4539,17 +4473,15 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
     (hDe : Ix.Claim.de s.claimBytes = .ok s.claim)
     (hScope : ShardClaimInScope b s.claim)
     (hVer :
-      let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-      IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      VerifiedAt s.params (Address.blake3Pure s.claimBytes)) :
     Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
       ∃ rt st seeds res, ShardPreparedAt rt b s st seeds res := by
-  dsimp only at hVer
-  generalize hdDef : digestWordsOfAddress (Address.blake3Pure s.claimBytes) = d at hVer
+  dsimp only [VerifiedAt] at hVer
+  generalize hdDef : addr64OfAddress (Address.blake3Pure s.claimBytes) = d at hVer
   cases d with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
-    dsimp only at hVer
+  | mk lo hi =>
     unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
-    cases hrc : s.params.index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
+    cases hrc : s.params.index.readClaim ⟨lo, hi⟩ with
     | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
     | some claimBytes =>
       rw [hrc] at hVer; dsimp only at hVer
@@ -4710,8 +4642,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
     (hDe : Ix.Claim.de s.claimBytes = .ok s.claim)
     (hScope : ShardClaimInScope b s.claim)
     (hVer :
-      let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-      IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      VerifiedAt s.params (Address.blake3Pure s.claimBytes)) :
     HashedCollision pool ∨
       ∃ rt st seeds res,
         loadRoleTableStore s.params.index (addr64OfAddress b) = some rt ∧
@@ -5265,14 +5196,12 @@ structure VerifiedPartition (pBind : VerifyParams) (bindRef : ByteArray) (b : Ad
   bindOk : ParamsByteListOk pBind
   bindDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b)
   bindVer :
-    let d := digestWordsOfAddress (Address.blake3Pure bindRef)
-    IxCCAiur.IxVM.verify pBind d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
+    VerifiedAt pBind (Address.blake3Pure bindRef)
   shardsValid : ∀ s ∈ shards,
     ParamsByteListOk s.params ∧
     Ix.Claim.de s.claimBytes = .ok s.claim ∧
     ShardClaimInScope b s.claim ∧
-    let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-    IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
+    VerifiedAt s.params (Address.blake3Pure s.claimBytes)
 
 /-- **Non-vacuous, execution-coupled ordered partition coherence (`A1`)**:
 replaces the vacuous universal `∀ X : Env .anon` body with the universe-free execution-coupled
@@ -5297,8 +5226,7 @@ private theorem unpackAllShards_runHashed {pBind : VerifyParams} {bindRef : Byte
       ParamsByteListOk s.params ∧
       Ix.Claim.de s.claimBytes = .ok s.claim ∧
       ShardClaimInScope b s.claim ∧
-      let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-      IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      VerifiedAt s.params (Address.blake3Pure s.claimBytes)) :
     let hashed := partitionRunHashedBytes pBind b (shards.map (·.params))
     let refs := bindRef :: shards.map (·.claimBytes)
     ∀ (sub : List ShardLeafInput),
@@ -5967,7 +5895,7 @@ theorem seedStoredAt_of_seedStoredInEnv
 
 /-- **Pure `VerifyParams`-Backed Leaf Verdict Interface (`LeafVerdictToVerifyParams`, `A5`)**:
 connects any compiled-leaf `Verdict claimDigest claimBytes c blobs` (such as
-`IxVMCertChain.IxVMLeafVerdict`) to an accepted `IxCCAiur.IxVM.verify p d0..d7 = 1` run whose
+`IxVMCertChain.IxVMLeafVerdict`) to an accepted `IxCCAiur.IxVM.verify p d0..d15 = 1` run whose
 `blobs` record every byte array actually authenticated (`p.claim`, `readRole`, and `readConst`),
 and whose binding/check/checkEnv claims are pinned to `specDigest64`. -/
 def LeafVerdictToVerifyParams
@@ -5977,8 +5905,7 @@ def LeafVerdictToVerifyParams
     Verdict claimDigest claimBytes c blobs →
     ∃ p : VerifyParams,
       ParamsByteListOk p ∧
-      (let d := digestWordsOfAddress claimDigest
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+      (VerifiedAt p claimDigest) ∧
       byteArrayOfByteList p.claim ∈ blobs ∧
       (∀ bs, p.index.readRole (addr64OfAddress b) = some bs →
         byteArrayOfByteList bs ∈ blobs) ∧
@@ -6024,8 +5951,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -6079,8 +6005,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
                 ParamsByteListOk s.params ∧
                 Ix.Claim.de s.claimBytes = .ok s.claim ∧
                 ShardClaimInScope b s.claim ∧
-                let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-                IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+                VerifiedAt s.params (Address.blake3Pure s.claimBytes)) ∧
               List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs ∧
               List.Forall₂ (fun _ s =>
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
@@ -6102,7 +6027,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
         have hRefKMem : e.claimBytes ∈ refs :=
           List.mem_cons_of_mem _ (List.mem_map.mpr ⟨e, hEMem, rfl⟩)
         obtain ⟨pK, hokK, hVerK, hClaimInK, hRoleInK, hConstInK, _, hChkSpec, hChkEnvSpec⟩ :=
-          hToParams e.claimDigest e.claimBytes e.claim blobs rfl hVerdictK
+          hToParams (Address.blake3Pure e.claimBytes) e.claimBytes e.claim blobs rfl hVerdictK
         have hScopeK : ShardClaimInScope b e.claim := by
           cases hcl : e.claim with
           | check ctx tgt asm =>
@@ -8128,8 +8053,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -8183,8 +8107,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
                 ParamsByteListOk s.params ∧
                 Ix.Claim.de s.claimBytes = .ok s.claim ∧
                 ShardClaimInScope b s.claim ∧
-                let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-                IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+                VerifiedAt s.params (Address.blake3Pure s.claimBytes)) ∧
               List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs ∧
               List.Forall₂ (fun _ s =>
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
@@ -8206,7 +8129,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
         have hRefKMem : e.claimBytes ∈ refs :=
           List.mem_cons_of_mem _ (List.mem_map.mpr ⟨e, hEMem, rfl⟩)
         obtain ⟨pK, hokK, hVerK, hClaimInK, hRoleInK, hConstInK, _, hChkSpec, hChkEnvSpec⟩ :=
-          hToParams e.claimDigest e.claimBytes e.claim blobs rfl hVerdictK
+          hToParams (Address.blake3Pure e.claimBytes) e.claimBytes e.claim blobs rfl hVerdictK
         have hScopeK : ShardClaimInScope b e.claim := by
           cases hcl : e.claim with
           | check ctx tgt asm =>
@@ -8331,8 +8254,7 @@ theorem compiledPartitionCoherence_compositional_VSet
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -11186,8 +11108,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -11241,8 +11162,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
                 ParamsByteListOk s.params ∧
                 Ix.Claim.de s.claimBytes = .ok s.claim ∧
                 ShardClaimInScope b s.claim ∧
-                let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-                IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+                VerifiedAt s.params (Address.blake3Pure s.claimBytes)) ∧
               List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs ∧
               List.Forall₂ (fun _ s =>
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
@@ -11264,7 +11184,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
         have hRefKMem : e.claimBytes ∈ refs :=
           List.mem_cons_of_mem _ (List.mem_map.mpr ⟨e, hEMem, rfl⟩)
         obtain ⟨pK, hokK, hVerK, hClaimInK, hRoleInK, hConstInK, _, hChkSpec, hChkEnvSpec⟩ :=
-          hToParams e.claimDigest e.claimBytes e.claim blobs rfl hVerdictK
+          hToParams (Address.blake3Pure e.claimBytes) e.claimBytes e.claim blobs rfl hVerdictK
         have hScopeK : ShardClaimInScope b e.claim := by
           cases hcl : e.claim with
           | check ctx tgt asm =>
@@ -11387,8 +11307,7 @@ theorem compiledPartitionCoherence_move1_VSet
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -11822,12 +11741,12 @@ theorem partitionLoadedCollision_imp_hashedCollision
         hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr1).1)),
         byteArrayOfByteList bs₂,
         hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr2).1)),
-        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F hEq⟩
+        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest16F hEq⟩
     · exact ⟨byteArrayOfByteList bs₁,
         hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr1).1)),
         byteArrayOfByteList bs₂,
         hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr2).1)),
-        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F hEq⟩
+        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest16F hEq⟩
 
 theorem no_partitionLoadedCollision_readConst_eq
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
@@ -15568,8 +15487,7 @@ theorem compiledPartitionCoherence_move1_of_verifiedPartition (V0 : Type w) [Set
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
@@ -15615,8 +15533,7 @@ theorem compiledPartitionCoherence_move1_VSet_of_verifiedPartition
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
-      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
-       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
+      (VerifiedAt p (Address.blake3Pure e.claimBytes)) →
       p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →

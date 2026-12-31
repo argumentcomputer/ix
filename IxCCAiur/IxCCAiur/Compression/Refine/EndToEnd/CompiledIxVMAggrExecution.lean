@@ -149,7 +149,7 @@ def checkChildKey (vk : ByteArray) (width : Nat) : Bool :=
 the parent's allowed-program digest. -/
 def ChildClaim (ap : AllowedParams) (ad : Digest32Words) (c : ByteNode) (kind : Nat)
     (dig : Digest32Words) : Prop :=
-  (kind = 0 ∧ ∃ d : Digest8, Ix.Cert.IxVMBridge.ClaimsFor ap.verifyIdx d c.2.1 ∧
+  (kind = 0 ∧ ∃ d : Digest8, Ix.Cert.IxVMBridge.ClaimsFor8 ap.verifyIdx d c.2.1 ∧
     digest32OfDigest8 d = dig) ∨
   (kind = 1 ∧ BoundClaim ap.aggrIdx c ad dig)
 

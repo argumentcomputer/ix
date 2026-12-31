@@ -907,7 +907,7 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
       ("lake", #["env", "MultiStark/.lake/build/bin/stark-export", "export-trace", recArt], env)
   if cfg.aggrArtifact.isNone then
     wave1 := wave1.push
-      ("lake", #["env", "MultiStark/.lake/build/bin/stark-export", "export-trace", aggrArt, "--aggregate"], env)
+      ("lake", #["env", "MultiStark/.lake/build/bin/stark-export", "export-trace", aggrArt, "--aggregate-v7"], env)
   steps := steps.push (.parallel wave1)
 
   env := setEnv env "IX_AIUR_ARTIFACT" (some aiurArt)
@@ -1179,16 +1179,16 @@ def runSecurity128Gate (cwd : FilePath) (sysroot : String)
   return 0
 
 /-- Run the non-vacuity witness & live `ixvm-c` pin hygiene gate
-(`Scripts/CheckNonVacuityWitnesses.lean`). Uses the active Lean toolchain binary directly so
-it runs cleanly under both `lean --run` and `lake env lean --run`. -/
+(`Scripts/CheckNonVacuityWitnesses.lean`). Use Lake’s search path for the pure
+B2M16 implementation even when the parent was started with bare `lean --run`. -/
 def runNonVacuityWitnessGate (cwd : FilePath) (sysroot : String)
     (extraArgs : Array String := #[]) : IO UInt32 := do
   let sysrootLean := FilePath.mk sysroot / "bin" / "lean"
   let leanCmd := if ← sysrootLean.pathExists then sysrootLean.toString else "lean"
   let scriptPath := cwd / "Scripts" / "CheckNonVacuityWitnesses.lean"
   let child ← IO.Process.spawn {
-    cmd := leanCmd
-    args := #["--run", scriptPath.toString] ++ extraArgs
+    cmd := "lake"
+    args := #["env", leanCmd, "--run", scriptPath.toString] ++ extraArgs
     cwd := some cwd
     stdout := .inherit
     stderr := .inherit

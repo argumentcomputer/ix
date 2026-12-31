@@ -63,17 +63,17 @@ def compiledCallDepthBound {source : Generic.Source Fp} {entry : String}
 
 /-- Single-run observed consumer statement for a compiled IxVM entry on claim digest `d`. -/
 def CompiledIxVMConsumer1 (source : Generic.Source Fp) (entry : String)
-    (argsOf : Digest8 → List (SourceValue Fp))
-    (P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop) (d : Digest8) : Prop :=
+    (argsOf : Digest16 → List (SourceValue Fp))
+    (P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop) (d : Digest16) : Prop :=
   ∃ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Generic.SourceSemantics.Call Fp)),
     ObsFn source.world entry (argsOf d) [] value heap calls ∧ P calls d
 
 /-- Two-run (binding + typing) observed consumer statement for a compiled IxVM entry on
 binding claim digest `dB` and typing claim digest `dA`. -/
 def CompiledIxVMConsumer2 (source : Generic.Source Fp) (entry : String)
-    (argsOf : Digest8 → List (SourceValue Fp))
-    (P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop)
-    (dA dB : Digest8) : Prop :=
+    (argsOf : Digest16 → List (SourceValue Fp))
+    (P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest16 → Digest16 → Prop)
+    (dA dB : Digest16) : Prop :=
   ∃ (vB : SourceValue Fp) (hB : Heap Fp) (callsB : List (Generic.SourceSemantics.Call Fp)),
     ObsFn source.world entry (argsOf dB) [] vB hB callsB ∧
     ∃ (vA : SourceValue Fp) (hA : Heap Fp) (callsA : List (Generic.SourceSemantics.Call Fp)),
@@ -85,9 +85,9 @@ digest `d`: valid ROM (`≤ 2^39`), accepted memo rows (`≤ 2^39`), call-depth-
 evaluation `EvalFnBounded`, and heap representation of `L.result`. -/
 def CompiledIxVMExecBounded {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    (d : Digest8) : Prop :=
+    (d : Digest16) : Prop :=
   ∃ (rom : WidthROM Fp) (rows : List (WeightedRow Fp))
     (value : SourceValue Fp) (heap : Heap Fp),
     rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧ rows.length ≤ 2 ^ 39 ∧
@@ -102,20 +102,20 @@ def CompiledIxVMExecBounded {source : Generic.Source Fp} {entry : String}
 entry on binding digest `dB` and typing digest `dA`, together with a semantic consequence `Q`. -/
 def CompiledIxVMConsumer2Bounded {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    (Q : Digest8 → Digest8 → Prop) (dA dB : Digest8) : Prop :=
+    (Q : Digest16 → Digest16 → Prop) (dA dB : Digest16) : Prop :=
   CompiledIxVMExecBounded L dB ∧ CompiledIxVMExecBounded L dA ∧ Q dA dB
 
 /-! ## Deterministic Steps from `BatchStatementHoldsFieldPlainBase` & `LeafFacts` -/
 
 theorem compiledConsumer1_of_fieldPlainBase {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
-    {d : Digest8}
+    {d : Digest16}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -132,10 +132,10 @@ theorem compiledConsumer1_of_fieldPlainBase {source : Generic.Source Fp} {entry 
 
 theorem compiledExecBounded_of_fieldPlainBase {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
     {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
-    {d : Digest8}
+    {d : Digest16}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -157,13 +157,13 @@ theorem compiledExecBounded_of_fieldPlainBase {source : Generic.Source Fp} {entr
 
 theorem compiledConsumer2_of_fieldPlainBase {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
+    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest16 → Digest16 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
     {B : Cryptix.CertiFRI.Stark.BatchBounds}
-    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
+    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest16}
     (hB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preB)
     (hA : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preA)
     (fB : messagesOk key preB.headers.size preB.messages = true ∧ batchRowsOk key preB = true ∧
@@ -193,10 +193,10 @@ theorem compiledConsumer2_of_fieldPlainBase {source : Generic.Source Fp} {entry 
 
 theorem compiledConsumer1_of_leafFacts {source : Generic.Source Fp} {entry : String}
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
-    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {d : Digest16} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMConsumer1 source entry argsOf P d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -204,9 +204,9 @@ theorem compiledConsumer1_of_leafFacts {source : Generic.Source Fp} {entry : Str
 
 theorem compiledExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : String}
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest16} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMExecBounded L d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -218,9 +218,9 @@ theorem compiledExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : S
 on claim digest `d` under explicit row cap `rowCap ≤ 2^39`. -/
 def CompiledIxVMVectorizedExecBounded {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    (rowCap : Nat) (d : Digest8) : Prop :=
+    (rowCap : Nat) (d : Digest16) : Prop :=
   ∃ (rom : WidthROM Fp) (rows : List (WeightedRow Fp))
     (value : SourceValue Fp) (heap : Heap Fp),
     rom.Valid ∧ rom.entries.length ≤ rowCap ∧ rows.length ≤ rowCap ∧
@@ -234,12 +234,12 @@ def CompiledIxVMVectorizedExecBounded {source : Generic.Source Fp} {entry : Stri
 
 theorem compiledVectorizedConsumer1_of_fieldPlainBase {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop}
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop}
     (hP : CircuitSoundOf source entry argsOf P)
     {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
-    {d : Digest8}
+    {d : Digest16}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -257,10 +257,10 @@ theorem compiledVectorizedConsumer1_of_fieldPlainBase {source : Generic.Source F
 theorem compiledVectorizedExecBounded_of_fieldPlainBase_withCap {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
     {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
-    {d : Digest8}
+    {d : Digest16}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOkWithCap rowCap key pre = true)
@@ -284,9 +284,9 @@ theorem compiledVectorizedExecBounded_of_fieldPlainBase_withCap {rowCap : Nat}
 
 theorem compiledVectorizedExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : String}
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest16} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMVectorizedExecBounded L (2 ^ 39) d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -298,21 +298,21 @@ theorem compiledVectorizedExecBounded_of_leafFacts {source : Generic.Source Fp} 
 theorem compiledVectorizedExecBounded_of_vmChildStatement {source : Generic.Source Fp}
     {entry : String}
     {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
     {c : ByteNode} (hvm : VmChildStatement kA kV sysV TV idx c)
-    (his : IsVmNode kA kV c) {d : Digest8} (hcl : ClaimsFor idx d c.2.1) :
+    (his : IsVmNode kA kV c) {d : Digest16} (hcl : ClaimsFor idx d c.2.1) :
     CompiledIxVMVectorizedExecBounded L (2 ^ 39) d :=
   compiledVectorizedExecBounded_of_leafFacts L (hvm his d hcl)
 
 theorem compiledConsumer2_of_leafFacts {source : Generic.Source Fp} {entry : String}
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
+    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest16 → Digest16 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
-    {dA dB : Digest8} {preA preB : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
+    {dA dB : Digest16} {preA preB : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (hB : LeafFacts kV sysV TV idx dB preB) (hA : LeafFacts kV sysV TV idx dA preA) :
     CompiledIxVMConsumer2 source entry argsOf P2 dA dB := by
   obtain ⟨sB, fB⟩ := hB
@@ -323,21 +323,21 @@ theorem compiledConsumer2_of_leafFacts {source : Generic.Source Fp} {entry : Str
 without any deterministic extraction assumption. -/
 theorem compiledConsumer1_of_vmChildStatement {source : Generic.Source Fp} {entry : String}
     {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     {c : ByteNode} (hvm : VmChildStatement kA kV sysV TV idx c)
-    (his : IsVmNode kA kV c) {d : Digest8} (hcl : ClaimsFor idx d c.2.1) :
+    (his : IsVmNode kA kV c) {d : Digest16} (hcl : ClaimsFor idx d c.2.1) :
     CompiledIxVMConsumer1 source entry argsOf P d :=
   compiledConsumer1_of_leafFacts L hP (hvm his d hcl)
 
 /-- `VmChildStatement` for a compiled IxVM child node delivers `CompiledIxVMExecBounded`. -/
 theorem compiledExecBounded_of_vmChildStatement {source : Generic.Source Fp} {entry : String}
     {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
     {c : ByteNode} (hvm : VmChildStatement kA kV sysV TV idx c)
-    (his : IsVmNode kA kV c) {d : Digest8} (hcl : ClaimsFor idx d c.2.1) :
+    (his : IsVmNode kA kV c) {d : Digest16} (hcl : ClaimsFor idx d c.2.1) :
     CompiledIxVMExecBounded L d :=
   compiledExecBounded_of_leafFacts L (hvm his d hcl)
 
@@ -345,15 +345,15 @@ theorem compiledExecBounded_of_vmChildStatement {source : Generic.Source Fp} {en
 `CompiledIxVMConsumer2`. -/
 theorem compiledConsumer2_of_vmChildStatements {source : Generic.Source Fp} {entry : String}
     {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
+    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest16 → Digest16 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
     {cB cA : ByteNode}
     (hvmB : VmChildStatement kA kV sysV TV idx cB) (hisB : IsVmNode kA kV cB)
     (hvmA : VmChildStatement kA kV sysV TV idx cA) (hisA : IsVmNode kA kV cA)
-    {dB dA : Digest8} (hclB : ClaimsFor idx dB cB.2.1) (hclA : ClaimsFor idx dA cA.2.1) :
+    {dB dA : Digest16} (hclB : ClaimsFor idx dB cB.2.1) (hclA : ClaimsFor idx dA cA.2.1) :
     CompiledIxVMConsumer2 source entry argsOf P2 dA dB :=
   compiledConsumer2_of_leafFacts L hP2 (hvmB hisB dB hclB) (hvmA hisA dA hclA)
 
@@ -361,14 +361,14 @@ theorem compiledConsumer2_of_vmChildStatements {source : Generic.Source Fp} {ent
 `CompiledIxVMConsumer2Bounded` for any semantic implication `hQ` from the two bounded executions. -/
 theorem compiledConsumer2Bounded_of_vmChildStatements {source : Generic.Source Fp} {entry : String}
     {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {Q : Digest8 → Digest8 → Prop}
+    {Q : Digest16 → Digest16 → Prop}
     (hQ : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Q dA dB)
     {cB cA : ByteNode}
     (hvmB : VmChildStatement kA kV sysV TV idx cB) (hisB : IsVmNode kA kV cB)
     (hvmA : VmChildStatement kA kV sysV TV idx cA) (hisA : IsVmNode kA kV cA)
-    {dB dA : Digest8} (hclB : ClaimsFor idx dB cB.2.1) (hclA : ClaimsFor idx dA cA.2.1) :
+    {dB dA : Digest16} (hclB : ClaimsFor idx dB cB.2.1) (hclA : ClaimsFor idx dA cA.2.1) :
     CompiledIxVMConsumer2Bounded L Q dA dB :=
   have eB := compiledExecBounded_of_vmChildStatement L hvmB hisB hclB
   have eA := compiledExecBounded_of_vmChildStatement L hvmA hisA hclA
@@ -380,9 +380,9 @@ theorem compiledConsumer2Bounded_of_vmChildStatements {source : Generic.Source F
 trace extraction with CertiFRI's tight random-oracle byte soundness (`tightBound`). -/
 theorem compiled_ixvm_single_run_soundness {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
     (hfix : noFixedOk key = false) (hks : key.toPinnedSystem = some sys)
@@ -401,7 +401,7 @@ theorem compiled_ixvm_single_run_soundness {source : Generic.Source Fp} {entry :
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor idx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor idx d (out r.1.2).1 ∧
                 ¬ CompiledIxVMConsumer1 source entry argsOf P d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -432,9 +432,9 @@ theorem compiled_ixvm_single_run_soundness {source : Generic.Source Fp} {entry :
 composed with CertiFRI's `tightBound_bits_124` work-bit bound `hbits`. -/
 theorem compiled_ixvm_single_run_soundness_bits_124 {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
     (hfix : noFixedOk key = false) (hks : key.toPinnedSystem = some sys)
@@ -459,7 +459,7 @@ theorem compiled_ixvm_single_run_soundness_bits_124 {source : Generic.Source Fp}
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor idx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor idx d (out r.1.2).1 ∧
                 ¬ CompiledIxVMConsumer1 source entry argsOf P d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -475,9 +475,9 @@ compiled counterpart of `IxVMBridge.ixvm_two_run_soundness_end_to_end`, in `twoB
 with CertiFRI's tight two-run bound. -/
 theorem compiled_ixvm_two_run_soundness {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
+    {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest16 → Digest16 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
@@ -509,7 +509,7 @@ theorem compiled_ixvm_two_run_soundness {source : Generic.Source Fp} {entry : St
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧
                 ¬ CompiledIxVMConsumer2 source entry argsOf P2 dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
@@ -560,9 +560,9 @@ two `EvalFnBounded` + `Represents ... L.result` executions, matching `IxCCAiur.I
 `ParamsEntry` + `BigNat` backward simulation with zero deterministic extraction). -/
 theorem compiled_ixvm_two_run_soundness_bounded {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
@@ -583,7 +583,7 @@ theorem compiled_ixvm_two_run_soundness_bounded {source : Generic.Source Fp} {en
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧
                 ¬ CompiledIxVMConsumer2Bounded L Qsem dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
@@ -653,9 +653,9 @@ theorem twoRun_bits_123_arith {S NT N SQ Q W : ℕ}
 composed with CertiFRI's `tightBound_bits_124` work-bit bound `hbits`. -/
 theorem compiled_ixvm_two_run_soundness_bits_123 {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
@@ -682,7 +682,7 @@ theorem compiled_ixvm_two_run_soundness_bits_123 {source : Generic.Source Fp} {e
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧
                 ¬ CompiledIxVMConsumer2Bounded L Qsem dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
@@ -717,9 +717,9 @@ theorem twoRun_budget_80 {Wtot : ℕ} (h : Wtot ≤ 2 ^ 80) :
 compiled IxVM entry (`lanes ≤ 16`) on binding digest `dB` and typing digest `dA`. -/
 def CompiledIxVMVectorizedConsumer2Bounded {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    (Q : Digest8 → Digest8 → Prop) (dA dB : Digest8) : Prop :=
+    (Q : Digest16 → Digest16 → Prop) (dA dB : Digest16) : Prop :=
   CompiledIxVMVectorizedExecBounded L (2 ^ 39) dB ∧
   CompiledIxVMVectorizedExecBounded L (2 ^ 39) dA ∧
   Q dA dB
@@ -729,9 +729,9 @@ IxVM program: connects `byteExperiment` directly to `CompiledIxVMConsumer1` with
 bound. -/
 theorem compiled_ixvm_vectorized_single_run_soundness {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
     (hfix : noFixedOk key = false) (hks : key.toPinnedSystem = some sys)
@@ -750,7 +750,7 @@ theorem compiled_ixvm_vectorized_single_run_soundness {source : Generic.Source F
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor idx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor idx d (out r.1.2).1 ∧
                 ¬ CompiledIxVMConsumer1 source entry argsOf P d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -782,9 +782,9 @@ compiled IxVM program, composed with CertiFRI's `tightBound_bits_124` work-bit b
 theorem compiled_ixvm_vectorized_single_run_soundness_bits_124
     {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
+    {P : List (Generic.SourceSemantics.Call Fp) → Digest16 → Prop} (hP : CircuitSoundOf source entry argsOf P)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
     (hfix : noFixedOk key = false) (hks : key.toPinnedSystem = some sys)
@@ -809,7 +809,7 @@ theorem compiled_ixvm_vectorized_single_run_soundness_bits_124
         ∀ out : A → ByteArray × ByteArray × ByteArray,
           prob (fun r l =>
               AcceptedIn key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor idx d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor idx d (out r.1.2).1 ∧
                 ¬ CompiledIxVMConsumer1 source entry argsOf P d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
@@ -826,9 +826,9 @@ theorem compiled_ixvm_vectorized_single_run_soundness_bits_124
 theorem compiled_ixvm_vectorized_two_run_soundness_bounded
     {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMVectorizedExecBounded L (2 ^ 39) dB →
       CompiledIxVMVectorizedExecBounded L (2 ^ 39) dA → Qsem dA dB)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
@@ -850,7 +850,7 @@ theorem compiled_ixvm_vectorized_two_run_soundness_bounded
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧
                 ¬ CompiledIxVMVectorizedConsumer2Bounded L Qsem dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
@@ -908,9 +908,9 @@ compiled IxVM program, composed with CertiFRI's `tightBound_bits_124` work-bit b
 theorem compiled_ixvm_vectorized_two_run_soundness_bits_123
     {source : Generic.Source Fp} {entry : String}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest8 → List (SourceValue Fp)}
+    {T : FixedTrace Goldilocks} {idx : ℕ} {argsOf : Digest16 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMVectorizedExecBounded L (2 ^ 39) dB →
       CompiledIxVMVectorizedExecBounded L (2 ^ 39) dA → Qsem dA dB)
     (hdec : decodeKey vkBytes = some key) (hkey : keyOk key = true)
@@ -938,7 +938,7 @@ theorem compiled_ixvm_vectorized_two_run_soundness_bits_123
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧
                 ¬ CompiledIxVMVectorizedConsumer2Bounded L Qsem dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤

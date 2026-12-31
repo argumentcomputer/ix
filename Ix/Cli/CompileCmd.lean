@@ -384,8 +384,13 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- checked again), with the names stripped under `--anon`, the certificates
   -- prefetched for a whole-environment compile (`wholeEnv`); published
   -- atomically below.
+  -- Both §4 serializers reserve index zero for the anonymous name, even
+  -- for an empty name table. Retain that exact sentinel so the finalized
+  -- artifact and its strict decoded round trip have the same name table.
   let strip (artifact : Ixon.Env) : Ixon.Env := if strictAnon then { artifact with
-    named := {}, names := {}, comms := {}, addrToName := {} } else artifact
+    named := {}
+    names := Std.HashMap.ofList [(Ix.Name.mkAnon.getHash, Ix.Name.mkAnon)]
+    comms := {}, addrToName := {} } else artifact
   let hasCircuitAttrs :=
     (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
   let buildNameToRawAddr (env : Ixon.Env) : Std.HashMap Lean.Name Address :=
@@ -598,7 +603,7 @@ def compileCmd : Cli.Cmd :=
       exclude        : String; "Comma-separated exact Lean.Name(s) to strip from the seed set."
       "exclude-file" : String; "File of Lean.Name(s) to strip from the seed set (one per line; `#` comments ignored)."
       "allow-partial" ;        "Allow writing the grounded subset despite requested compilation failures."
-      anon           ;         "Strict-anonymous output: clear §4 names, §5 metadata, and §6 commitments after hint finalization."
+      anon           ;         "Keep only the anonymous §4 sentinel and clear §5 metadata and §6 commitments after hint finalization."
       report         : String; "Write a machine-readable JSON compile report (`schemaVersion: 2`) to this path."
       equations      ;         "Realize `f.eq_def` unfolding theorems to fixpoint into the `.ixe` (default ON for selected closures)."
       "no-equations" ;         "Realize no unfolding theorem and add no word equation."

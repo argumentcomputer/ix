@@ -437,7 +437,7 @@ theorem digest64_to_addr_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F}
     List.getElem?_concat_length, rfl⟩
   rw [addrCell64_type]
 
-/-- **`B2M16::pack_digest`** packs bytes `0..31` of a 64-byte `B2M16` digest into eight
+/-- **`B2M16::pack_digest`** packs the full 64-byte `B2M16` digest into sixteen
 little-endian `u32` Goldilocks fields matching `IxVM.Refinement.packDigest`. -/
 theorem b2m16_pack_digest_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
@@ -455,7 +455,15 @@ theorem b2m16_pack_digest_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F
   obtain ⟨_, _, _, _, _, rfl, c5, a6, -⟩ := a5.cons_inv
   obtain ⟨_, _, _, _, _, rfl, c6, a7, -⟩ := a6.cons_inv
   obtain ⟨_, _, _, _, _, rfl, c7, a8, -⟩ := a7.cons_inv
-  obtain ⟨rfl, rfl, rfl⟩ := a8.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, c8, a9, -⟩ := a8.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c9, a10, -⟩ := a9.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c10, a11, -⟩ := a10.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c11, a12, -⟩ := a11.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c12, a13, -⟩ := a12.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c13, a14, -⟩ := a13.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c14, a15, -⟩ := a14.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, c15, a16, -⟩ := a15.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a16.nil_inv
   obtain ⟨_, _, _, _, i0, ev0⟩ := obsCall1_ix c0
   obtain ⟨p0, rfl⟩ := obsIdx_ix obs_find_head_ix i0; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 0 (by decide)).symm.trans p0)
   obtain ⟨rfl, rfl⟩ := lo32_refines ev0
@@ -480,6 +488,30 @@ theorem b2m16_pack_digest_spec {d : Digest64} {r : SourceValue F} {h h' : Heap F
   obtain ⟨_, _, _, _, i7, ev7⟩ := obsCall1_ix c7
   obtain ⟨p7, rfl⟩ := obsIdx_ix obs_find_head_ix i7; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 3 (by decide)).symm.trans p7)
   obtain ⟨rfl, rfl⟩ := hi32_refines ev7
+  obtain ⟨_, _, _, _, i8, ev8⟩ := obsCall1_ix c8
+  obtain ⟨p8, rfl⟩ := obsIdx_ix obs_find_head_ix i8; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 4 (by decide)).symm.trans p8)
+  obtain ⟨rfl, rfl⟩ := lo32_refines ev8
+  obtain ⟨_, _, _, _, i9, ev9⟩ := obsCall1_ix c9
+  obtain ⟨p9, rfl⟩ := obsIdx_ix obs_find_head_ix i9; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 4 (by decide)).symm.trans p9)
+  obtain ⟨rfl, rfl⟩ := hi32_refines ev9
+  obtain ⟨_, _, _, _, i10, ev10⟩ := obsCall1_ix c10
+  obtain ⟨p10, rfl⟩ := obsIdx_ix obs_find_head_ix i10; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 5 (by decide)).symm.trans p10)
+  obtain ⟨rfl, rfl⟩ := lo32_refines ev10
+  obtain ⟨_, _, _, _, i11, ev11⟩ := obsCall1_ix c11
+  obtain ⟨p11, rfl⟩ := obsIdx_ix obs_find_head_ix i11; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 5 (by decide)).symm.trans p11)
+  obtain ⟨rfl, rfl⟩ := hi32_refines ev11
+  obtain ⟨_, _, _, _, i12, ev12⟩ := obsCall1_ix c12
+  obtain ⟨p12, rfl⟩ := obsIdx_ix obs_find_head_ix i12; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 6 (by decide)).symm.trans p12)
+  obtain ⟨rfl, rfl⟩ := lo32_refines ev12
+  obtain ⟨_, _, _, _, i13, ev13⟩ := obsCall1_ix c13
+  obtain ⟨p13, rfl⟩ := obsIdx_ix obs_find_head_ix i13; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 6 (by decide)).symm.trans p13)
+  obtain ⟨rfl, rfl⟩ := hi32_refines ev13
+  obtain ⟨_, _, _, _, i14, ev14⟩ := obsCall1_ix c14
+  obtain ⟨p14, rfl⟩ := obsIdx_ix obs_find_head_ix i14; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 7 (by decide)).symm.trans p14)
+  obtain ⟨rfl, rfl⟩ := lo32_refines ev14
+  obtain ⟨_, _, _, _, i15, ev15⟩ := obsCall1_ix c15
+  obtain ⟨p15, rfl⟩ := obsIdx_ix obs_find_head_ix i15; obtain rfl := ok_inj_ix ((proj_digest64V_ix d 7 (by decide)).symm.trans p15)
+  obtain ⟨rfl, rfl⟩ := hi32_refines ev15
   refine ⟨?_, rfl⟩
   simp only [digestValue, packDigest, List.ofFn_succ, List.ofFn_zero, Fin.val_zero,
     Fin.val_succ, array_getD_eq_toList_getElem?, digest64_toBytes_toList,

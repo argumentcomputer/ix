@@ -373,8 +373,8 @@ fn advice_size(streams: &[AdviceStream]) -> usize {
 
 fn stream_size(stream: &AdviceStream) -> usize {
   let key = match &stream.key {
-    StreamKey::ClaimDigest(_) => 8,
-    StreamKey::Address(_) => 32,
+    StreamKey::ClaimDigest(_) => ixvm::CLAIM_WORDS,
+    StreamKey::Address(_) => Address::SIZE,
   };
   stream.payload.len()
     + key * 8
@@ -624,7 +624,10 @@ pub(crate) fn bind_advice_with_blobs<'a>(
   let field = program.field();
   let entry = match kind {
     Kind::Ixvm => {
-      if !ixvm::is_ixvm_entry(&entry) || args.len() != 8 {
+      if !ixvm::is_ixvm_entry(&entry)
+        || args.len() != ixvm::CLAIM_WORDS
+        || args.iter().any(|&w| w > u64::from(u32::MAX))
+      {
         return Err(other("wrong application entrypoint".into()));
       }
       let resolved =
@@ -632,7 +635,14 @@ pub(crate) fn bind_advice_with_blobs<'a>(
       resolved.to_owned()
     },
     Kind::Recursion => {
-      if !RECURSIVE_ENTRIES.contains(&entry.as_str()) || args.len() != 16 {
+      let width = if entry == stark_verifier::v7::V7_AGGR_ENTRY {
+        stark_verifier::v7::V7_AGGR_WORDS
+      } else if RECURSIVE_ENTRIES.contains(&entry.as_str()) {
+        16 // v6 diagnostics
+      } else {
+        return Err(other("wrong application entrypoint".into()));
+      };
+      if args.len() != width || args.iter().any(|&w| w > u64::from(u32::MAX)) {
         return Err(other("wrong application entrypoint".into()));
       }
       entry
@@ -876,7 +886,7 @@ mod tests {
     let build_program = |entry_name: &str| -> Program {
       let pair = Type::Tuple { items: vec![Type::Field; 2] };
       let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-      let mut b = ProgBuilder { code: Vec::new(), next: 8 };
+      let mut b = ProgBuilder { code: Vec::new(), next: 16 };
 
       let zero = b.lit(0);
       let cl = b.hint1(ixvm::PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
@@ -964,7 +974,7 @@ mod tests {
         modulus: field.modulus(),
         functions: vec![Function {
           name: entry_name.into(),
-          params: vec![Type::Field; 8],
+          params: vec![Type::Field; 16],
           result: Type::Tuple { items: vec![] },
           registers: b.next,
           code: b.code,
@@ -975,7 +985,7 @@ mod tests {
         entries: vec![Entry {
           name: entry_name.into(),
           function: 0,
-          inputs: vec![IoType::Field; 8],
+          inputs: vec![IoType::Field; 16],
           output: Some(IoType::Tuple { items: vec![] }),
         }],
       }

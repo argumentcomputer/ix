@@ -96,8 +96,8 @@ structure IxVMLink (key : Key) (sys : System Goldilocks Digest) (T : FixedTrace 
       keyCircuitRowWeight (key.circuits.getD
         ((lowerPlanFunctionsOrdered callableId cert.plan).length +
           (lowerFixedTables (F := Fp) fixedMaps 2).length + j) default)
-  rootOf : Digest8 → Message Fp
-  wiresOf : Digest8 → List (WireValue Fp)
+  rootOf : Digest16 → Message Fp
+  wiresOf : Digest16 → List (WireValue Fp)
   output : WireValue Fp
   result : Value Fp
   signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩
@@ -126,7 +126,7 @@ key's budget, which is below `2 ^ 63` (`hlk`), and carry exactly one claim, the 
 observed derivation of `verify_claim(d)` has calls satisfying `P`. -/
 theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
-    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest16}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -136,7 +136,7 @@ theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
       q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
     (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFp idx d]) :
-    ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest8 → Prop, CircuitSound P →
+    ∀ P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Digest16 → Prop, CircuitSound P →
       ∃ (value : Aiur.SourceValue IxVM_A.F) (heap : Aiur.Heap IxVM_A.F) (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
         ObsFn IxVM_A.source.world verifyClaim [digestValue d] [] value heap calls ∧ P calls d := by
   intro P hP
@@ -195,7 +195,7 @@ theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
 /-- **The consumer statement of two runs**: some observed derivation of `verify_claim(dB)` (the
 `binding` claim) with calls `callsB` and some observed derivation of `verify_claim(dA)` (the
 typing claim) with calls `callsA` satisfy `IxVM.Consistency.ComposedSpec callsA callsB dA dB`. -/
-def Consumer2 (dA dB : Digest8) : Prop :=
+def Consumer2 (dA dB : Digest16) : Prop :=
   ∃ (valueB : Aiur.SourceValue IxVM_A.F) (heapB : Aiur.Heap IxVM_A.F) (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
     ObsFn IxVM_A.source.world verifyClaim [digestValue dB] [] valueB heapB callsB ∧
     ∃ (valueA : Aiur.SourceValue IxVM_A.F) (heapA : Aiur.Heap IxVM_A.F) (callsA : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)),
@@ -206,7 +206,7 @@ def Consumer2 (dA dB : Digest8) : Prop :=
 theorem consumer2_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
     (hcc : IxVM.Consistency.CircuitComposed.{0}) {B : Cryptix.CertiFRI.Stark.BatchBounds}
-    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
+    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest16}
     (hB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preB)
     (hA : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preA)
     (fB : messagesOk key preB.headers.size preB.messages = true ∧ batchRowsOk key preB = true ∧
@@ -282,7 +282,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧ ¬ Consumer2 dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             tightBound P.bounds.shards NT N SQ Q W +

@@ -54,22 +54,22 @@ private theorem rest_nil {h : Heap F} {bs : ByteList} {v : SourceValue F}
 
 variable {kindV dv da r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
 
-/-- The read system and the asserted 64-byte `B2M16` address are tied to the same observed
-stream. The zero branch selects the IxVM key address, the other branch the aggregation key. -/
-theorem load_sys_cases {aV aA : Addr64}
+/-- Both loader proofs must use the stream authenticated by this very call.
+Retain the checked key kind, both full address cases, the empty tail and
+the exact position of the observed system reader in the trace. -/
+theorem authenticated_read {aV aA : Addr64}
     (hdv : kindV = .field 0 → RepAddr64 h aV dv)
     (hda : kindV ≠ .field 0 → RepAddr64 h aA da)
     (ob : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
-    Heap.Extends h h' ∧ ∃ kb : ByteArray,
-      kb.size ≤ 8 * callBound + 7 ∧
-      (readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
-      RepSys h' (readSystem (WireBridge.ofBytes kb.data.toList)).val r ∧
-      (readSystemStrict (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
-      SysDes.ReadSystemAdmissible (readSystem (WireBridge.ofBytes kb.data.toList)).val ∧
-      ((kindV = .field 0 ∧ b2m16Addr kb.data.toList = aV) ∨
-        (kindV ≠ .field 0 ∧ b2m16Addr kb.data.toList = aA)) ∧
-      ∃ cK ∈ cs, cK.name = readSystemName ∧ streamArg cK = some kb.data.toList := by
+    ∃ (l : List UInt8) (vb rest : SourceValue F) (mid : Heap F) (sub pre : List (Call F)),
+      l.length ≤ 8 * callBound + 7 ∧ Heap.Extends h mid ∧
+      MultiStarkSource.Aggregate.Leaf.Stream mid l vb ∧
+      ((kindV = .field 0 ∧ b2m16Addr l = aV) ∨
+        (kindV ≠ .field 0 ∧ b2m16Addr l = aA)) ∧
+      ObsFn W "SystemDeserialize::read_system" [vb] mid (.tuple [r, rest]) h' sub ∧
+      loadValue h' rest = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" []) ∧
+      cs = pre ++ ⟨readSystemName, [vb], mid⟩ :: sub := by
   rcases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_load_sys».obs ob with
     ⟨k, sidx, slen, vb, m1, cs1, vd, mp, csP, vseg, mseg, csSeg, m7, cs7, sys,
       srest, -, -, ev1, evh, hseg, evs, ld, rfl, rfl, hcalls⟩
@@ -92,17 +92,39 @@ theorem load_sys_cases {aV aA : Addr64}
         by_contra hne; rw [hr] at hq; simp [hne] at hq
       exact ⟨Or.inr ⟨hk, heq⟩, hm2⟩
   have hs' := stream_mono ep hs
+  refine ⟨l, vb, srest, mseg, cs7,
+    [⟨"StarkIO::read_byte_stream", [.field 1, sidx, slen], h⟩] ++ cs1 ++
+    [⟨"B2M16::bytes_to_addr", [vb], m1⟩] ++ csP ++ csSeg,
+    hll, e1.trans ep, hs', hpin, evs, ld, ?_⟩
+  simp [readSystemName]
+
+theorem load_sys_cases {aV aA : Addr64}
+    (hdv : kindV = .field 0 → RepAddr64 h aV dv)
+    (hda : kindV ≠ .field 0 → RepAddr64 h aA da)
+    (ob : ObsFn W "Aggregation::aggr_load_sys" [kindV, dv, da] h r h' cs)
+    (hb : FieldArgsBounded cs callBound) :
+    Heap.Extends h h' ∧ ∃ kb : ByteArray,
+      kb.size ≤ 8 * callBound + 7 ∧
+      (readSystem (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
+      RepSys h' (readSystem (WireBridge.ofBytes kb.data.toList)).val r ∧
+      (readSystemStrict (WireBridge.ofBytes kb.data.toList)).ok = 1 ∧
+      SysDes.ReadSystemAdmissible (readSystem (WireBridge.ofBytes kb.data.toList)).val ∧
+      ((kindV = .field 0 ∧ b2m16Addr kb.data.toList = aV) ∨
+        (kindV ≠ .field 0 ∧ b2m16Addr kb.data.toList = aA)) ∧
+      ∃ cK ∈ cs, cK.name = readSystemName ∧ streamArg cK = some kb.data.toList := by
+  obtain ⟨l, vb, _, mseg, _, _, hll, ext, hs', hpin, evs, ld, trace⟩ :=
+    authenticated_read hdv hda ob hb
   obtain ⟨e7, sysV', restV, rb, hv, hrb, himp⟩ :=
     Refine.SystemDeserialize.read_system_refines_admissible (kb := WireBridge.ofBytes l)
       evs.erase ⟨l, rfl, hs'⟩
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hv
   obtain ⟨rfl, rfl⟩ := hv
   obtain ⟨hok, hstrict, hadm, hrep⟩ := himp (rest_nil hrb ld)
-  refine ⟨e1.trans (ep.trans e7), ⟨l.toArray⟩, ?_⟩
+  refine ⟨ext.trans e7, ⟨l.toArray⟩, ?_⟩
   simp only [ByteArray.size, List.size_toArray]
   refine ⟨hll, hok, hrep, hstrict, hadm, hpin, ⟨"SystemDeserialize::read_system", [vb], mseg⟩,
     ?_, rfl, ?_⟩
-  · simp
+  · simp [trace, readSystemName]
   · simp [streamArg, streamBytes_of_stream hs']
 
 theorem load_sys {aV aA : Addr64}

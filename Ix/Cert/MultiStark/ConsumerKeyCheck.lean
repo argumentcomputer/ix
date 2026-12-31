@@ -7,9 +7,10 @@ import Ix.Cert.MultiStark.StarkKey
 `ix verify` checks a key once per (key, program source, claim length) before trusting a proof
 under it: CertiFRI's bundled key checker with the per-key bounds (`FixedTables.programKeyCheck`)
 and the claim length of the consumer, the number of words of the one claim the consumer accepts
-from a batch proved under the key (`KeyBounds.claimLenOk`): `10` for an IxVM proof, `18` for an
-aggregation proof (`MultiStark/MultiStark/Modules/Aggregation.lean`,
-`aggr_child_check_env_digest`). With the claim length checked, a batch whose claims bytes hold
+from a batch proved under the key (`KeyBounds.claimLenOk`). Protocol v7 checks 18 words for an
+IxVM proof and 34 for an aggregation proof (`AggregationV7::aggr_checked_child_digest`).
+The length names describe the statement ABI only. A key check on the legacy v6 verifier can
+also check the full-width ABI. With the claim length checked, a batch whose claims bytes hold
 that one claim passes CertiFRI's claims bound (`WireBridge.preambleClaimsOk_of_claimsAtMostOne`).
 -/
 
@@ -17,10 +18,16 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.ConsumerKeyCheck
 
-/-- The words of the claim the aggregator accepts from an IxVM child. -/
+/-- Protocol v7 leaf channel, entrypoint and the 16 limbs of the full claim digest. -/
+def ixvmClaimLengthV7 : Nat := 18
+
+/-- Protocol v7 recursive channel, entrypoint and the full allowed-program and claim digests. -/
+def aggregationClaimLengthV7 : Nat := 34
+
+/-- The words of the claim the legacy v6 aggregator accepts from an IxVM child. -/
 def ixvmClaimLength : Nat := 10
 
-/-- The words of the claim the aggregator accepts from an aggregation child, and of the root
+/-- The words of the claim the legacy v6 aggregator accepts from an aggregation child, and of the root
 claim. -/
 def aggregationClaimLength : Nat := 18
 

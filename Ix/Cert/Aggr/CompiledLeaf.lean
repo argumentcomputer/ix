@@ -4,18 +4,20 @@ import Ix.Cert.Aggr.Security128Audit
 import Ix.Cert.Aggr.MonolithicRom
 import Ix.Cert.MultiStark.VerifierRefinement.Batch
 import Ix.Aggr.Protocol
+import Ix.Cert.IxVMBridge.Digest
 
 /-! # Compiled-Leaf Aggregation Soundness & 128-Bit Static Cap Audit (`Ix.Cert.Aggr.CompiledLeaf`)
 
 Provides the compiled-leaf aggregation soundness instance and static 128-bit verifying-key
-shape/tensor-cap checker for compiled `IxVM` leaves feeding into the 19-shape recursive
-aggregator (`MultiStark::ix_aggr`):
+shape/tensor-cap checker for compiled `IxVM` leaves. The public messages here use the
+full-width v7 ABI. The 19-shape semantic model and CertiFRI verifier results below retain
+their original scope.
 
 1. **Compiled-Leaf Public-Claim & VK-Pinning Interface:**
-   - Exact 10-word leaf public-claim encoding `[1, verifyIdx, d0..d7]` (`compiledLeafClaimWords`,
-     matching `MultiStark/Modules/Aggregation.lean`) and 18-word recursive child encoding
-     `[1, aggrIdx, allowed0..7, out0..7]` (`recursiveAggrClaimWords`);
-   - Parametric leaf VK pinning supporting both the 80-byte dynamic allowed-blob mode
+   - Exact 18-word leaf public-claim encoding `[1, verifyIdx, d0..d15]` (`compiledLeafClaimWords`,
+     matching `AggregationV7::aggr_checked_child_digest`) and 34-word recursive child encoding
+     `[1, aggrIdx, allowed0..15, out0..15]` (`recursiveAggrClaimWords`);
+   - Parametric leaf VK pinning supporting both the 144-byte dynamic allowed-blob mode
      (`CompiledLeafVkMode.dynamicAllowed`) and the compiled fixed-leaf-VK mode
      (`CompiledLeafVkMode.fixedLeafVk`), together with tree-wide leaf VK pinning
      (`CompiledLeafVkPinned`) over all kind-0 leaves in an `AcceptedAggrTree`;
@@ -79,32 +81,62 @@ open _root_.Aggr
 
 /-! ## 1. Compiled-Leaf Public-Claim Layout, VK Pinning, and Soundness Interface -/
 
-/-- Pack a 32-byte `Address` digest into 8 little-endian 32-bit `Goldilocks` field elements,
-matching `Blake3::pack_digest` and `Ix.Cert.MultiStarkRefinement.packDigest8`. -/
-def packDigest8F (a : Address) : Array F :=
-  (Array.range 8).map fun i =>
+/-- Pack the full 64-byte `B2M16` digest into 16 little-endian 32-bit `Goldilocks` field elements,
+matching `AggregationV7::aggr_pack_digest` and `IxVM.Refinement.packDigest`. -/
+def packDigest16F (a : Address) : Array F :=
+  (Array.range 16).map fun i =>
     let b (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
     Goldilocks.ofUInt64 (UInt64.ofNat
       (b (4 * i) + 256 * b (4 * i + 1) + 65536 * b (4 * i + 2) + 16777216 * b (4 * i + 3)))
 
-/-- Exact 10-word public claim exposed by a compiled leaf proof (`kind = 0`):
-`[1, verifyIdx, d0, d1, d2, d3, d4, d5, d6, d7]` (channel `1`, entrypoint index `verifyIdx`,
-8 packed-4-LE-byte digest words of the claim bytes). Matches `Aggregation::aggr_child_check_env_digest`. -/
+/-- Exact 18-word public claim exposed by a compiled leaf proof (`kind = 0`):
+`[1, verifyIdx, d0..d15]` (channel `1`, entrypoint index `verifyIdx`,
+16 packed-4-LE-byte digest words of the claim bytes). Matches `AggregationV7::aggr_checked_child_digest`. -/
 def compiledLeafClaimWords (verifyIdx : Nat) (claimDigest : Address) : Array F :=
-  #[Goldilocks.one, Goldilocks.ofUInt64 (UInt64.ofNat verifyIdx)] ++ packDigest8F claimDigest
+  #[Goldilocks.one, Goldilocks.ofUInt64 (UInt64.ofNat verifyIdx)] ++ packDigest16F claimDigest
 
-/-- Exact 18-word public claim exposed by a recursive `ix_aggr` child proof (`kind = 1`):
-`[1, aggrIdx, allowed0..7, out0..7]`. Matches `Aggregation::aggr_child_check_env_digest`. -/
+/-- Exact 34-word public claim exposed by a recursive `ix_aggr_v7` child proof (`kind = 1`):
+`[1, aggrIdx, allowed0..15, out0..15]`. Matches `AggregationV7::aggr_checked_child_digest`. -/
 def recursiveAggrClaimWords (aggrIdx : Nat) (allowedDigest outClaimDigest : Address) : Array F :=
   #[Goldilocks.one, Goldilocks.ofUInt64 (UInt64.ofNat aggrIdx)] ++
-    packDigest8F allowedDigest ++ packDigest8F outClaimDigest
+    packDigest16F allowedDigest ++ packDigest16F outClaimDigest
 
-theorem packDigest8F_size (a : Address) : (packDigest8F a).size = 8 := by
-  simp [packDigest8F]
+theorem packDigest16F_size (a : Address) : (packDigest16F a).size = 16 := by
+  simp [packDigest16F]
+
+/-- Exact correspondence between `packDigest16F` and `IxVM.Refinement.packDigest`. -/
+theorem baseToFp_packDigest16F_eq_packDigest (a : _root_.Address) :
+    (packDigest16F a).toList.map Ix.Cert.MultiStark.baseToFp =
+      List.ofFn (IxVM.Refinement.packDigest a) := by
+  apply List.ext_getElem
+  · simp [packDigest16F]
+  · intro i hi1 hi2
+    simp only [packDigest16F, Array.toList_map, List.map_map, List.getElem_map,
+      Array.toList_range, List.getElem_range, Function.comp_apply, List.getElem_ofFn,
+      Ix.Cert.MultiStark.baseToFp, Goldilocks.toZMod_ofUInt64, IxVM.Refinement.packDigest]
+    have hlt256 : ∀ k, (a.hash.data.getD k 0).toNat < 256 := fun k => UInt8.toNat_lt _
+    have hw_lt : (a.hash.data.getD (4 * i) 0).toNat +
+        256 * (a.hash.data.getD (4 * i + 1) 0).toNat +
+        65536 * (a.hash.data.getD (4 * i + 2) 0).toNat +
+        16777216 * (a.hash.data.getD (4 * i + 3) 0).toNat < 2 ^ 64 := by
+      have h0 := hlt256 (4 * i)
+      have h1 := hlt256 (4 * i + 1)
+      have h2 := hlt256 (4 * i + 2)
+      have h3 := hlt256 (4 * i + 3)
+      omega
+    rw [UInt64.toNat_ofNat_of_lt' hw_lt]
+    rfl
+
+/-- Equality of the sixteen public limbs identifies the complete address. -/
+theorem packDigest16F_inj {a b : Address} (ha : a.hash.size = 64) (hb : b.hash.size = 64)
+    (heq : packDigest16F a = packDigest16F b) : a = b := by
+  apply IxVM.Refinement.packDigest_inj ha hb
+  apply List.ofFn_injective
+  rw [← baseToFp_packDigest16F_eq_packDigest, ← baseToFp_packDigest16F_eq_packDigest, heq]
 
 theorem compiledLeafClaimWords_size (verifyIdx : Nat) (claimDigest : Address) :
-    (compiledLeafClaimWords verifyIdx claimDigest).size = 10 := by
-  simp [compiledLeafClaimWords, packDigest8F_size]
+    (compiledLeafClaimWords verifyIdx claimDigest).size = 18 := by
+  simp [compiledLeafClaimWords, packDigest16F_size]
 
 theorem compiledLeafClaimWords_channel (verifyIdx : Nat) (claimDigest : Address) :
     (compiledLeafClaimWords verifyIdx claimDigest)[0]? = some Goldilocks.one := by
@@ -120,20 +152,20 @@ theorem compiledLeafClaimWords_entryIdx (verifyIdx : Nat) (claimDigest : Address
   rfl
 
 theorem recursiveAggrClaimWords_size (aggrIdx : Nat) (allowedDigest outClaimDigest : Address) :
-    (recursiveAggrClaimWords aggrIdx allowedDigest outClaimDigest).size = 18 := by
-  simp [recursiveAggrClaimWords, packDigest8F_size]
+    (recursiveAggrClaimWords aggrIdx allowedDigest outClaimDigest).size = 34 := by
+  simp [recursiveAggrClaimWords, packDigest16F_size]
 
 /-- How the aggregator commits to the compiled leaf verifying key:
-- `dynamicAllowed`: standard 80-byte allowed-identity blob committing to both the compiled leaf VK
+- `dynamicAllowed`: standard 144-byte allowed-identity blob committing to both the compiled leaf VK
   digest (`verifyIdx`) and the recursive aggregator VK digest (`aggrIdx`);
 - `fixedLeafVk`: leaf VK compiled directly into the aggregator circuit (no dynamic leaf VK
-  deserialization, same 10-word public-claim interface). -/
+  deserialization, same 18-word public-claim interface). -/
 inductive CompiledLeafVkMode where
   | dynamicAllowed (aggrVkDigest : Address) (aggrIdx : Nat)
   | fixedLeafVk
   deriving DecidableEq, Repr
 
-/-- Configuration identifying a compiled `IxVM` leaf system accepted by `MultiStark::ix_aggr`. -/
+/-- Configuration identifying a compiled `IxVM` leaf system accepted by the aggregator. -/
 structure CompiledLeafConfig where
   /-- Canonical `Address.blake3Pure` digest of the compiled leaf `StarkSystem` wire bytes. -/
   vkDigest : Address
@@ -143,18 +175,18 @@ structure CompiledLeafConfig where
   vkMode : CompiledLeafVkMode
   deriving DecidableEq, Repr
 
-/-- The 80-byte allowed identity blob when operating in dynamic-VK mode (`none` for fixed-leaf-VK). -/
+/-- The 144-byte allowed identity blob when operating in dynamic-VK mode (`none` for fixed-leaf-VK). -/
 def CompiledLeafConfig.allowedBlobBytes? (cfg : CompiledLeafConfig) : Option ByteArray :=
   match cfg.vkMode with
   | .dynamicAllowed aggrVkDigest aggrIdx =>
     some (_root_.Aggr.allowedOfDigests cfg.vkDigest.hash cfg.verifyIdx aggrVkDigest.hash aggrIdx)
   | .fixedLeafVk => none
 
-/-- A `vkBytes` blob matches `cfg` iff its canonical BLAKE3 digest equals `cfg.vkDigest`. -/
+/-- A `vkBytes` blob matches `cfg` iff its canonical B2M16 digest equals `cfg.vkDigest`. -/
 def CompiledLeafConfig.matchesChildVk (cfg : CompiledLeafConfig) (vkBytes : ByteArray) : Prop :=
   Address.blake3Pure vkBytes = cfg.vkDigest
 
-/-- A `claimsBytes` blob matches `cfg` on `claimDigest` iff it decodes to the singleton 10-word
+/-- A `claimsBytes` blob matches `cfg` on `claimDigest` iff it decodes to the singleton 18-word
 public claim `#[compiledLeafClaimWords cfg.verifyIdx claimDigest]`. -/
 def CompiledLeafConfig.matchesChildClaim (cfg : CompiledLeafConfig) (claimDigest : Address)
     (claimsBytes : ByteArray) : Prop :=
@@ -227,20 +259,28 @@ def CompiledLeafAccepted (cfg : CompiledLeafConfig) (claimDigest : Address) : Pr
 /-- **Run-scoped `B2M16` collision (`RunHashedCollision`):**
 A concrete collision witnessed specifically by a byte string `a ∈ hashedBlobs` that the compiled
 leaf run(s) actually hashed against either another hashed byte string or a reference byte string
-in `refs`, colliding on the 256-bit `packDigest8F (Address.blake3Pure _)` public claim digest
-prefix (every full 64-byte `Address.blake3Pure` collision implies this immediately via
-`RunHashedCollision.of_address_eq`). Unlike a global existential over all `ByteArray`, this
+in `refs`, colliding on the full 512-bit `packDigest16F (Address.blake3Pure _)` public claim digest
+(`packDigest16F_inj` and `RunHashedCollision.of_address_eq`). Unlike a global existential over all `ByteArray`, this
 predicate is non-vacuous (`¬ RunHashedCollision [] refs`, `¬ RunHashedCollision [b] [b]`). -/
 def RunHashedCollision (hashedBlobs refs : List ByteArray) : Prop :=
   ∃ a ∈ hashedBlobs, ∃ b ∈ hashedBlobs ++ refs,
-    a ≠ b ∧ packDigest8F (Address.blake3Pure a) = packDigest8F (Address.blake3Pure b)
+    a ≠ b ∧ packDigest16F (Address.blake3Pure a) = packDigest16F (Address.blake3Pure b)
 
 /-- Any full 64-byte `Address.blake3Pure` (`B2M16`) collision yields `RunHashedCollision`. -/
 theorem RunHashedCollision.of_address_eq {hashedBlobs refs : List ByteArray}
     {a b : ByteArray} (ha : a ∈ hashedBlobs) (hb : b ∈ hashedBlobs ++ refs)
     (hne : a ≠ b) (heq : Address.blake3Pure a = Address.blake3Pure b) :
     RunHashedCollision hashedBlobs refs :=
-  ⟨a, ha, b, hb, hne, congrArg packDigest8F heq⟩
+  ⟨a, ha, b, hb, hne, congrArg packDigest16F heq⟩
+
+/-- Every run-scoped collision in packed claim words is a collision of full B2M16 addresses. -/
+theorem RunHashedCollision.address_eq {hashedBlobs refs : List ByteArray}
+    (h : RunHashedCollision hashedBlobs refs) :
+    ∃ a ∈ hashedBlobs, ∃ b ∈ hashedBlobs ++ refs,
+      a ≠ b ∧ Address.blake3Pure a = Address.blake3Pure b := by
+  obtain ⟨a, ha, b, hb, hne, heq⟩ := h
+  exact ⟨a, ha, b, hb, hne,
+    packDigest16F_inj (Address.b2m16Pure_size a) (Address.b2m16Pure_size b) heq⟩
 
 /-- `RunHashedCollision` is monotone in both the hashed-blob and reference lists. -/
 theorem RunHashedCollision.mono {h₁ h₂ r₁ r₂ : List ByteArray}
@@ -2210,9 +2250,9 @@ theorem posControl_compiledPartitionCoherence_ofStepGlue
 
 /-! ## 7. Executable Sanity `#guard`s -/
 
-#guard (compiledLeafClaimWords 7 (Address.blake3Pure ByteArray.empty)).size == 10
+#guard (compiledLeafClaimWords 7 (Address.blake3Pure ByteArray.empty)).size == 18
 #guard (recursiveAggrClaimWords 3 (Address.blake3Pure ByteArray.empty)
-  (Address.blake3Pure ByteArray.empty)).size == 18
+  (Address.blake3Pure ByteArray.empty)).size == 34
 #guard checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) == true
 #guard checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) == true
 #guard compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) == true

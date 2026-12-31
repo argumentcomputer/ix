@@ -93,7 +93,7 @@ public def run : IO UInt32 := do
 
   -- 7. `ix compress --help` (100% Endpoint 1 STARK; legacy pairing confined to `ix legacy compress`)
   checkHelp ix #["compress", "--help"]
-    ["--mode", "--profile", "--hops", "--hops 1", "--backend"]
+    ["--mode", "--profile", "--hops", "shrinking hop count (default: 1", "Option D2 CertiWHIR", "--backend"]
     ["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"]
   checkHelp ix #["legacy", "compress", "--help"]
     ["--aiur-stages", "--bls12-381", "legacy"]
@@ -158,7 +158,7 @@ public def run : IO UInt32 := do
   -- single-run result instead (`ClaimPolicy.theoremLine`, `compiledTypingScope`).
   for needle in ["kind: check-env",
       "theorem: none; standalone ix verify does not replay the offline linked program",
-      "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
       "~124b classical byte-ROM"] do
     ensure (has compDirectStmt needle)
       s!"compiled direct claim statement missing '{needle}':\n{compDirectStmt}"

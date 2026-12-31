@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMLeaf
 import Ix.Cli.BatchVerifierOnce
 import CryptixProofs.CertiFRI.P3.FixedKeygenEq
 import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedBaseImported
@@ -153,7 +153,7 @@ theorem cli_direct_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u
     (hnot : ¬ IxVMVSetFullLeafConclusion hΩ
       (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))) :
     AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-      ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧ ¬ IxVMVSetFullLeafConclusion hΩ d := by
+      ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧ ¬ IxVMVSetFullLeafConclusion hΩ d := by
   rw [hout]
   exact ⟨acceptedAtRoot_of_ixVerifyOnce hdec hsys hkc hvk hr hl hacc, _,
     claimsFor_ixvmClaimsBytes 0 claim, hnot⟩
@@ -187,7 +187,7 @@ theorem cli_two_run_accept_headline_event (hΩ : Ix.Kernel.VSet.OmegaUniverses.{
       (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claimB)))) :
     AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (outB r.1.2.1) ∧
       AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (outA r.1.2.1) ∧
-      ∃ dB dA : Digest8,
+      ∃ dB dA : Digest16,
         ClaimsFor 0 dB (outB r.1.2.1).1 ∧
         ClaimsFor 0 dA (outA r.1.2.1).1 ∧
         ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB := by

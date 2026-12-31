@@ -123,27 +123,27 @@ theorem rel_encVerifyParams (P : Program) (p : VerifyParams) :
                     (And.intro (rel_encPairs P advice) True.intro)))))))))))
 
 /-- Under the decided manifest check `IxccAll.manifest.agrees P = true`, running the root on the
-canonical encoding of `(p, d0..d7)` terminates with `.ok (.lit (IxCCAiur.IxVM.verify p d0..d7))`. -/
+canonical encoding of `(p, d0..d15)` terminates with `.ok (.lit (IxCCAiur.IxVM.verify p d0..d15))`. -/
 theorem verify_run_of_agrees (P : Program) (hag : IxccAll.manifest.agrees P = true)
-    (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     ∃ k, run P k IxccAll.manifest.root
       [encVerifyParams pureVerifyCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)) :=
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) :=
   IxccAll.verify_run P (Manifest.agrees_sound hag) p
-    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7
+    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-- If the decided check passes on a program, any source run of the program's root on
-`encVerifyParams pureVerifyCIds p` and eight literals that returns `1` means the Lean pure
+`encVerifyParams pureVerifyCIds p` and sixteen literals that returns `1` means the Lean pure
 verifier returns `1`. -/
-theorem verify_of_agrees (P : Program) (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) {k : Nat}
+theorem verify_of_agrees (P : Program) (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) {k : Nat}
     (hag : IxccAll.manifest.agrees P = true)
     (h : run P k IxccAll.manifest.root
       [encVerifyParams pureVerifyCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] = .ok (.lit 1)) :
-    IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1 :=
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] = .ok (.lit 1)) :
+    IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1 :=
   IxccAll.verify_eq_one P (Manifest.agrees_sound hag) p
-    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7 h
+    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 h
 
 /-- Under the check, the constant that is run is the program's first root. -/
 theorem root_of_agrees (P : Program) (hag : IxccAll.manifest.agrees P = true) :
@@ -175,15 +175,16 @@ theorem verify_eq_one_of_fir_run_one
     (hag : IxccAll.manifest.agrees front.src = true)
     (hArity : pureVerifyRootArityOk front.src idx IxccAll.manifest.root = true)
     (hCtors : pureVerifyCtorsMatch front P4 desc pureVerifyCIds = true)
-    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d : Wire.DigestWords}
+    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d : Wire.Addr64}
     (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
-    (hdLt : IxCC.AiurBackend.ParamsEntry.digestAllLt32 d)
+    (hdLt : IxCC.AiurBackend.ParamsEntry.claimDigestAllLt32 d)
     {k : Nat}
     (hrun : IxCC.Fir.run front.fir k root
       (IxCC.AiurBackend.ParamsEntry.firEncParams P4 desc p ::
         IxCC.AiurBackend.ParamsEntry.firEncDigestArgs d) = .ok (.lit (.nat 1))) :
     IxCCAiur.IxVM.verify (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   verify_eq_one_of_pureVerifyRun hFront hsrc hexp hArity hCtors
     (verify_run_of_agrees front.src hag) hKeys hHints hdLt hrun
 
@@ -232,7 +233,7 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxCC.AiurBackend.IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxCC.AiurBackend.IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxCC.AiurBackend.IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxCC.AiurBackend.IxVMCertChain.G)}
     {output : Aiur.WireValue IxCC.AiurBackend.IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -254,7 +255,7 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
     (arguments : Aiur.DecodesValues
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -284,7 +285,7 @@ theorem h10_ixvmC_sound_instantiated.{w} (V : Type w) [Ix.Kernel.SetTheory V]
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
         IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion V p
-          (IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+          (IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator_parametric.{w} V hFrontDrv
     hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical certified bits
     groupPlan activated hBindFids valid signed rooted outside hrows hRowCap checked arguments
@@ -335,7 +336,7 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxCC.AiurBackend.IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxCC.AiurBackend.IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxCC.AiurBackend.IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxCC.AiurBackend.IxVMCertChain.G)}
     {output : Aiur.WireValue IxCC.AiurBackend.IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
@@ -357,7 +358,7 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
     (arguments : Aiur.DecodesValues
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -379,21 +380,21 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
           (IxCC.AiurBackend.IxVMCertChain.compiledOfCertified l.prepared compCfg
             perChipDegreeBudget logBlowup extDegree isZk hcomp) rom)) 0 = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -404,10 +405,11 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
         compiled.circuit.artifact ∧
       ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
         let p' := IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p
-        let d := IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨

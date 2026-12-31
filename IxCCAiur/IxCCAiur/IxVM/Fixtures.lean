@@ -91,8 +91,9 @@ def mkStore (consts : List (ByteList × ByteList)) : Frames :=
 
 /-- Run the shipped verifier `IxCCAiur.IxVM.verify` on `p` against the BLAKE3 digest of `p.claim`. -/
 def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-  let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
-  IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+  let d := IxCCAiur.IxVM.b2m16PureAddr64 p.claim
+  IxCCAiur.IxVM.verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
 
 /-- Claim context: the specification digest, the binding `RoleTable` address, and no axioms tree. -/
 def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
@@ -965,7 +966,10 @@ private def sealedLitOnly := sealConst litOnlyConst
          { pOk with claim := claimBad }
        runVerifyOn pOk == 1 && runVerifyOn pBad == 0 &&
        -- Tampered digest rejected:
-       IxCCAiur.IxVM.verify pOk 0 0 0 0 0 0 0 0 == 0
+       let d := b2m16PureAddr64 claimOk
+       IxCCAiur.IxVM.verify pOk
+         d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+         d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 (d.hi.w7 ^^^ 1) == 0
 
 -- 31b. `Reveal` (Variant 6, validator 0): `Defn` kind=0 (`defn`) accepted, kind=2 (`thm`) rejected
 #guard let claimOk := byteListAppend (byteListOfNatList [230, 4, 0])
@@ -1753,8 +1757,9 @@ private def c1FalseS : Ixon.Constant :=
     mkWord sD, mkWord sBBlk, mkWord sBIPrj, mkWord sBCPrj, mkWord sR, mkWord sS]
   let roles := [mkWord (emptyRoleAddr, emptyRoleBytes)]
   let runV (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-    let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
-    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+    let d := IxCCAiur.IxVM.b2m16PureAddr64 p.claim
+    IxCCAiur.IxVM.verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
   -- Attack A: unloaded dummy type/ctor/iota slots + `recModels = [D]`
   let payA :=
     prependAddr64 (addr64OfByteList sR.1) <|

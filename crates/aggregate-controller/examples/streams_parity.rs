@@ -3,9 +3,9 @@
 //! Rust encoder, from the same statements and proofs, and requires the same
 //! ordered streams byte for byte.
 //!
-//! - Pair cases also require the Rust statement fold to reach Lean's output
-//!   claim. Ownership for the fold: the first child's subjects belong to
-//!   shard 0, the second's to shard 1, any other constant to shard 2. Each
+//! - Pair and quad cases require the Rust statement fold to reach Lean's output
+//!   claim. Each child's subjects belong to its own shard. All other
+//!   constants belong to a separate shard after the last child. Each
 //!   child carries its claim (`Ix.Claim.ser`), whose context the rebuilt
 //!   statement takes and whose bytes it must reproduce.
 //! - Discharge cases require the Rust discharge fold
@@ -280,7 +280,7 @@ fn run(path: &str, catalog_path: Option<&str>) -> Result<usize, String> {
   let cases = fixture["cases"].as_array().ok_or("missing cases")?;
   for case in cases {
     let label = case["label"].as_str().unwrap_or("?");
-    if !matches!(case["type"].as_str(), Some("wrap" | "pair")) {
+    if !matches!(case["type"].as_str(), Some("wrap" | "pair" | "quad")) {
       let actual = extra_case(&identity, keys, case, shared_members)
         .map_err(|e| format!("{label}: {e}"))?;
       compare(label, &actual, &expected(case)?)?;
@@ -289,10 +289,8 @@ fn run(path: &str, catalog_path: Option<&str>) -> Result<usize, String> {
     let shape = u8::try_from(case["shape"].as_u64().unwrap_or(0))
       .map_err(|e| e.to_string())?;
     let mut owners: FxHashMap<Address, usize> = FxHashMap::default();
-    let children: Vec<Loaded> = case["children"]
-      .as_array()
-      .map(Vec::as_slice)
-      .unwrap_or_default()
+    let items = case["children"].as_array().ok_or("missing children")?;
+    let children: Vec<Loaded> = items
       .iter()
       .enumerate()
       .map(|(shard, child)| {
@@ -309,7 +307,10 @@ fn run(path: &str, catalog_path: Option<&str>) -> Result<usize, String> {
         let ctx = claim.context().ok_or("a child claim is not CheckEnv")?;
         let statement = Statement::new(
           ctx.clone(),
-          SubjectTree::canonical(subjects, ShardSet::singleton(shard, 3))?,
+          SubjectTree::canonical(
+            subjects,
+            ShardSet::singleton(shard, items.len() + 1),
+          )?,
           assumptions,
         );
         if statement.claim_bytes != claim_bytes {
@@ -325,7 +326,7 @@ fn run(path: &str, catalog_path: Option<&str>) -> Result<usize, String> {
       for leaf in
         child.statement.assumptions.iter().flat_map(|t| t.leaves.iter())
       {
-        owners.entry(leaf.clone()).or_insert(2);
+        owners.entry(leaf.clone()).or_insert(items.len());
       }
     }
     let field = |name: &str| bytes(&case[name]);
@@ -333,6 +334,29 @@ fn run(path: &str, catalog_path: Option<&str>) -> Result<usize, String> {
     let actual = match case["type"].as_str() {
       Some("wrap") => {
         entries(&streams::wrap(keys, shape, as_child(&children[0]).transport()))
+      },
+      Some("quad") => {
+        let [a, b, c, d] = children.as_slice() else {
+          return Err(format!("{label}: expected four children"));
+        };
+        let structural =
+          case["structural"].as_bool().ok_or("missing quad mode")?;
+        let nodes = [a, b, c, d];
+        output = Statement::join_quad(
+          nodes.map(|n| &n.statement),
+          structural,
+          &owners,
+        )?;
+        if output.claim_bytes != field("output")? {
+          return Err(format!("{label}: the Rust quad reached another claim"));
+        }
+        entries(&streams::quad(
+          keys,
+          nodes.map(as_child),
+          &output,
+          structural,
+          &owners,
+        )?)
       },
       Some("pair") => {
         let structural = case["structural"].as_bool().unwrap_or(false);

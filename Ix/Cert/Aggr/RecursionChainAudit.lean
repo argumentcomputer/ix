@@ -74,7 +74,7 @@ fun {Ω} Kr kA kV sysV TV idx childrenOf A E =>
       Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks → ℕ → Ix.Cert.Aggr.Recursion.ByteNode → Prop :=
 fun kA kV sysV TV idx c =>
   Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV c →
-    ∀ (d : Ix.Cert.IxVMBridge.Digest8),
+    ∀ (d : Ix.Cert.IxVMBridge.Digest16),
       Ix.Cert.IxVMBridge.ClaimsFor idx d c.2.1 →
         Ix.Cert.Aggr.RecursionConsumer.LeafFacts kV sysV TV idx d
           (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2).batch.preamble -/

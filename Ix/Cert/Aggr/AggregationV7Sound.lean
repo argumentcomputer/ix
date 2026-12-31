@@ -208,7 +208,7 @@ def ixAggrV7ExpectedDispatchTable : List (Nat × String) :=
 /-- Required calls inside `MultiStark::ix_aggr_v7` across all 21 shapes `0..20`. -/
 def ixAggrV7RequiredCalls : List String :=
   [ "StarkIO::read_byte_stream"
-  , "B2M16::pack_digest"
+  , "AggregationV7::aggr_pack_digest"
   , "ChallengerV7::b2m16_hash_v7"
   , "AggregationV7::aggr_wrap"
   , "AggregationV7::aggr_pair"
@@ -324,6 +324,26 @@ theorem aggregateV7Source_parse_eval_absent :
     hasModuleFunction MultiStark.V7.aggregationV7 "AggregationV7" "aggr_parse_eval" = false := by
   decide
 
+/-- Check the ordered limb projections, including multiplicity. A membership
+test alone cannot distinguish eight projected words from sixteen. -/
+private def exactDigestCalls {α : Type} (prog : Modules.Program α) (name : String)
+    (expected : List String) : Bool :=
+  match findModuleFunction? prog "AggregationV7" name with
+  | some fd => exprCalls fd.body == expected
+  | none => false
+
+private theorem exactDigestCalls_map {α β : Type} (f : α → β) (prog : Modules.Program α)
+    (name : String) (expected : List String) :
+    exactDigestCalls (prog.map f) name expected = exactDigestCalls prog name expected := by
+  unfold exactDigestCalls
+  rw [findModuleFunction?_map]
+  cases findModuleFunction? prog "AggregationV7" name with
+  | none => rfl
+  | some fd => simp only [Option.map_some, exprCalls_map]
+
+private def fullDigestCalls : List String :=
+  (List.replicate 8 ["Blake2b512::lo32", "Blake2b512::hi32"]).flatten
+
 /-- AST pin predicate on any Pure Protocol `v7` 21-shape aggregator program: pins
 `MultiStark::ix_aggr_v7` (all 21 shapes), `AggregationV7::aggr_quad_v7` (Shape 19),
 `AggregationV7::aggr_quad_structural_v7` (Shape 20), `AggregationV7::aggr_quad_discharge_choice`,
@@ -357,10 +377,20 @@ def AggregateV7ProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :
   fnHasCallsAndAsserts prog "AggregationV7" "aggr_range_join"
     ["aggr_child_range_v7", "aggr_output_range_v7", "B2M16::address64_eq",
      "GoldilocksExt5::eg5_add", "GoldilocksExt5::eg5_eq"] 6 &&
+  -- Range-root checks the six batch/range conditions directly. The shared
+  -- decoder checks the channel, both lengths and both entry indices.
   fnHasCallsAndAsserts prog "AggregationV7" "aggr_range_root"
     ["BatchVerifierV7::assert_shard_count_ok_v7", "RomAdmissionV7::assert_system_rom_admission",
      "BatchVerifierV7::assert_row_budget_v7", "BatchVerifierV7::messages_acc_v7",
-     "BatchVerifierV7::ext5_is_zero", "aggr_assert_digest"] 9 &&
+     "BatchVerifierV7::ext5_is_zero", "BatchVerifierV7::batch_claims", "aggr_only_claim",
+     "aggr_checked_child_digest", "aggr_assert_digest"] 6 &&
+  fnHasCallsAndAsserts prog "AggregationV7" "aggr_checked_child_digest"
+    ["Lists::length", "aggr_claim_field", "aggr_claim_digest", "aggr_assert_digest"] 5 &&
+  fnHasCallsAndAsserts prog "AggregationV7" "aggr_claim_limb"
+    ["Lists::lookup", "UInt8::to_field", "aggr_pack_le4"] 1 &&
+  fnHasCallsAndAsserts prog "AggregationV7" "aggr_assert_digest" [] 16 &&
+  exactDigestCalls prog "aggr_claim_digest" (List.replicate 16 "aggr_claim_limb") &&
+  exactDigestCalls prog "aggr_pack_digest" fullDigestCalls &&
   fnHasCallsAndAsserts prog "AggregationV7" "aggr_cross_binding"
     ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7 &&
   fnHasCallsAndAsserts prog "AggregationV7" "aggr_catalog_join"
@@ -483,7 +513,7 @@ theorem aggregateV7Program_ast_pinned :
     AggregateV7ProgramAstPinned MultiStark.aggregateV7Program = true := by
   have hdisj := libraries_disjoint_aggregateV7
   unfold MultiStark.aggregateV7Program MultiStark.withAggregateV7Libraries AggregateV7ProgramAstPinned
-  unfold fnHasCallsAndAsserts hasModuleFunction
+  unfold fnHasCallsAndAsserts hasModuleFunction exactDigestCalls
   rw [findModuleFunction?_append_right _ _ "MultiStark" _ hdisj.1]
   rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
@@ -498,8 +528,13 @@ theorem aggregateV7Program_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
   rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
+  rw [findModuleFunction?_append_right _ _ "AggregationV7" _ hdisj.2.1]
   have hsrc := aggregateV7Source_ast_pinned
-  unfold AggregateV7ProgramAstPinned fnHasCallsAndAsserts hasModuleFunction at hsrc
+  unfold AggregateV7ProgramAstPinned fnHasCallsAndAsserts hasModuleFunction exactDigestCalls at hsrc
   have h1 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
     "MultiStark" "ix_aggr_v7" ixAggrV7RequiredCalls 3
   have h2 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
@@ -536,7 +571,19 @@ theorem aggregateV7Program_ast_pinned :
     "AggregationV7" "aggr_range_root"
     ["BatchVerifierV7::assert_shard_count_ok_v7", "RomAdmissionV7::assert_system_rom_admission",
      "BatchVerifierV7::assert_row_budget_v7", "BatchVerifierV7::messages_acc_v7",
-     "BatchVerifierV7::ext5_is_zero", "aggr_assert_digest"] 9
+     "BatchVerifierV7::ext5_is_zero", "BatchVerifierV7::batch_claims", "aggr_only_claim",
+     "aggr_checked_child_digest", "aggr_assert_digest"] 6
+  have hChild := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
+    "AggregationV7" "aggr_checked_child_digest"
+    ["Lists::length", "aggr_claim_field", "aggr_claim_digest", "aggr_assert_digest"] 5
+  have hLimb := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
+    "AggregationV7" "aggr_claim_limb" ["Lists::lookup", "UInt8::to_field", "aggr_pack_le4"] 1
+  have hAssert := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
+    "AggregationV7" "aggr_assert_digest" [] 16
+  have hRead := exactDigestCalls_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
+    "aggr_claim_digest" (List.replicate 16 "aggr_claim_limb")
+  have hPack := exactDigestCalls_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
+    "aggr_pack_digest" fullDigestCalls
   have h10 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
     "AggregationV7" "aggr_cross_binding"
     ["aggr_node_hash", "aggr_opt_address_eq", "aggr_assert_axioms_merge"] 7
@@ -555,9 +602,11 @@ theorem aggregateV7Program_ast_pinned :
   have h14 := hasModuleFunction_map' (Nat.cast : Nat → Fp) MultiStark.aggregateV7Source
     "AggregationV7" "aggr_parse_eval"
   unfold fnHasCallsAndAsserts at h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13
+  unfold fnHasCallsAndAsserts at hChild hLimb hAssert
+  unfold exactDigestCalls at hRead hPack
   unfold hasModuleFunction at h14
   unfold Modules.Program.toField
-  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14]
+  rw [h1, h2, h3, h4, h5, h6, h7, h8, h9, hChild, hLimb, hAssert, hRead, hPack, h10, h11, h12, h13, h14]
   exact hsrc
 
 /-! ## 3. Quintic Goldilocks Extension (`Fp5Model`) Range Telescoping (Shapes `10–12`) -/

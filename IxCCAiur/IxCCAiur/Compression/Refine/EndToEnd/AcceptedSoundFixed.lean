@@ -15,7 +15,7 @@ for every accepted node with a valid extracted base-field witness (`twoKeyGood`)
 node's `MultiStark::ix_aggr` execution, canonical public digest pair `(ad, od)`,
 valid `WidthROM` (`≤ 2^39`), 19-shape child slots (at most 2 per node), and concrete
 recovered child `ByteNode`s (carrying `FixedChildBridge` weak/strong verifier gates
-up to explicit `B2M16` collisions) are extracted directly from the node itself.
+up to explicit B2M16 prefix collisions) are extracted directly from the node itself.
 
 Both non-deterministic extraction side conditions remain explicit rather than hidden:
 * compiler retention `retainedOkB (FixedVerifiedNode.frequent cs) linkA.cert` (discharged
@@ -40,7 +40,7 @@ open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp baseToFp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr (ixAggrEntry)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -52,9 +52,8 @@ open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open Refine (natV)
 open Refine.Aggr (WordsCanon wordsV)
-open Refine.Aggr.B2M16 (AllowedParams64 RepAddr64 allowedV64 allowedA64
-  b2m16Addr b2m16KeyDigest b2m16StmtDigest b2m16BytesToAddr_ofBytes
-  assertSameContextBase64)
+open Refine.Aggr.B2M16 (AllowedParams64 RepAddr64 allowedV64 allowedA64 b2m16Addr
+  b2m16KeyDigest b2m16StmtDigest assertSameContextBase64 b2m16BytesToAddr_ofBytes)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys aggr_of_key vm_of_key)
 open Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -122,11 +121,11 @@ def SlotChildSpec (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
       c.2.2.size = Refine.ProofDes.szBatch 1 B ∧
       (Refine.ProofDes.szBatch 1 B < 2 ^ 40 →
         verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true ∧
-        ∃ d : Digest8, ClaimsFor ap.verifyIdx d c.2.1 ∧ cd = digest32OfDigest8 d ∧
-          batchClaimsFp (pinnedBatchOf c.2.2).batch.preamble = [claimFp ap.verifyIdx d])
+        ∃ d : Digest8, ClaimsFor8 ap.verifyIdx d c.2.1 ∧ cd = digest32OfDigest8 d ∧
+          batchClaimsFp (pinnedBatchOf c.2.2).batch.preamble = [claimFp8 ap.verifyIdx d])
 
 /-- Verifier-gate upgrade of a recovered child `ByteNode` under `StaticPolicy`:
-recursive slots satisfy `RecursiveChildGates` up to an explicit two-element `B2M16`
+recursive slots satisfy `RecursiveChildGates` up to an explicit two-element B2M16 prefix
 collision against `vkA`, and leaf slots satisfy `LeafChildGates`. -/
 def SlotChildGates (kA kV : Key) (idxA idxV : Nat) (kb vkA : ByteArray)
     (ad : Digest32Words) (recursive : Bool) (cd : Digest32Words) (c : ByteNode) : Prop :=
@@ -216,10 +215,8 @@ theorem slotChildSpec_to_gates {s : Generic.Source Fp} {kb vkA : ByteArray}
         exact ⟨hs, familyGate_of_pinned hdecC P.rootA_eq hs⟩
     · left
       exact ⟨ofBytes c.1.data.toList, by simp, ofBytes vkA.data.toList, by simp,
-        fun he => hk (byteArray_eq_of_ofBytes_eq he),
-        b2m16BytesToAddr_hash (by
-          rw [b2m16BytesToAddr_ofBytes, b2m16BytesToAddr_ofBytes]
-          exact hdig)⟩
+        fun he => hk (byteArray_eq_of_ofBytes_eq he), b2m16BytesToAddr_hash (by
+          rw [b2m16BytesToAddr_ofBytes, b2m16BytesToAddr_ofBytes]; exact hdig)⟩
 
 /-- Exact per-shape child-slot list (`recursive : Bool`, `childDigest : Digest32Words`)
 for all 19 aggregation shapes `0..18`, matching `FixedRangeExecution.Observed`. -/
@@ -329,8 +326,7 @@ theorem observedSlots_of_observed {s : Generic.Source Fp} {kb : ByteArray}
     {tbl : FlatIxvmTables} {ad od : Digest32Words} {r : SourceValue Fp}
     {t : Heap Fp} {cs : List (Call Fp)}
     (obs : Refine.Aggr.FixedRangeExecution.Observed s kb tbl ad od r t cs) :
-    ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue Fp)
-      (m : Heap Fp) (calls : List (Call Fp))
+    ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue Fp) (m : Heap Fp) (calls : List (Call Fp))
       (slots : List (Bool × Digest32Words)),
       blob'.length = 144 ∧ ad = b2m16KeyDigest blob' ∧
       Refine.Canon (indexAt blob' 64) ∧ Refine.Canon (indexAt blob' 136) ∧
@@ -342,73 +338,72 @@ theorem observedSlots_of_observed {s : Generic.Source Fp} {kb : ByteArray}
         (Refine.Aggr.FixedEntry.args shape vAddr aAddr blob' (wordsV od)) m r t calls ∧
       slots.length ≤ 2 ∧
       ObservedSlots s kb tbl (params blob') ad od calls shape slots := by
-  obtain ⟨blob', hlen, had, hvi, hai, shape, vAddr, aAddr, m, calls, hlt, hsub, hvRep, haRep,
-    hmem, hobs, hwhole, hrange, hbind⟩ := obs
+  obtain ⟨blob', hlen, had, hvi, hai, shape, vAddr, aAddr, m, calls, hlt, hsub, hvAddr, haAddr, hmem, hobs,
+    hwhole, hrange, hbind⟩ := obs
   refine ⟨blob', shape, vAddr, aAddr, m, calls, ?_⟩
   interval_cases shape
-  · exact ⟨[(false, od)], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep, hmem, hobs, by simp,
+  · exact ⟨[(false, od)], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
       rfl, hwhole (by omega)⟩
-  · exact ⟨[(true, od)], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep, hmem, hobs, by simp,
+  · exact ⟨[(true, od)], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
       rfl, hwhole (by omega)⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(false, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(false, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(false, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(false, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
   · obtain ⟨l, r', o, ho, hl, hr, hctx⟩ := hwhole (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
-  · exact ⟨[], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep, hmem, hobs, by simp,
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr, hctx⟩
+  · exact ⟨[], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
       rfl, hrange (by omega) (by omega)⟩
   · obtain ⟨j, hj, hl, hr, hok⟩ := hrange (by omega) (by omega)
-    exact ⟨[(true, b2m16StmtDigest j.leftBytes), (true, b2m16StmtDigest j.rightBytes)], hlen, had,
-      hvi, hai, by omega, hsub, hvRep, haRep, hmem, hobs, by simp, j, hj, rfl, hl, hr, hok⟩
+    exact ⟨[(true, b2m16StmtDigest j.leftBytes), (true, b2m16StmtDigest j.rightBytes)], hlen, had, hvi, hai,
+      by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp, j, hj, rfl, hl, hr, hok⟩
   · have hres := hrange (by omega) (by omega)
     have ⟨bs, _, _, _, _, hch, _⟩ := hres
-    exact ⟨[(true, b2m16StmtDigest bs)], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep, hmem,
-      hobs, by simp, hres, bs, rfl, hch⟩
+    exact ⟨[(true, b2m16StmtDigest bs)], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
+      hres, bs, rfl, hch⟩
   · obtain ⟨l, r', o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨[(false, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
   · obtain ⟨l, r', o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (false, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
   · obtain ⟨l, r', o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
   · obtain ⟨l, r', o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨[(true, b2m16KeyDigest l), (true, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, l, r', o, ho, rfl, hl, hr⟩
   · obtain ⟨o, sys, claim, m', n', ext, ho, hver, hext,
       u, v, b, vk, entry, ins, outs, opt, cs', hstr, hparse, hcs', hbr⟩ := hbind (by omega)
     rcases hbr with hno | ⟨hsome, kind, bytes, hch⟩
-    · exact ⟨[], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep, hmem, hobs, by simp,
+    · exact ⟨[], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
         o, sys, claim, m', n', ext, ho, hver, hext,
         u, v, b, vk, entry, ins, outs, opt, cs', hstr, hparse, hcs', .inl ⟨hno, rfl⟩⟩
-    · exact ⟨[(kind, b2m16KeyDigest bytes)], hlen, had, hvi, hai, by omega, hsub, hvRep, haRep,
-        hmem, hobs, by simp,
+    · exact ⟨[(kind, b2m16KeyDigest bytes)], hlen, had, hvi, hai, by omega, hsub, hvAddr, haAddr, hmem, hobs, by simp,
         o, sys, claim, m', n', ext, ho, hver, hext,
         u, v, b, vk, entry, ins, outs, opt, cs', hstr, hparse, hcs',
         .inr ⟨hsome, kind, bytes, rfl, hch⟩⟩
   · obtain ⟨lb, rb, l, r', o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨[(lb, b2m16KeyDigest l), (rb, b2m16KeyDigest r')], hlen, had, hvi, hai, by omega,
-      hsub, hvRep, haRep, hmem, hobs, by simp, lb, rb, l, r', o, ho, rfl, hl, hr⟩
+      hsub, hvAddr, haAddr, hmem, hobs, by simp, lb, rb, l, r', o, ho, rfl, hl, hr⟩
 
 /-- Every slot listed in `ObservedSlots` is backed by a `FixedParent.Child`. -/
 theorem observedSlots_all_child {s : Generic.Source Fp} {kb : ByteArray}
@@ -469,8 +464,8 @@ theorem observedSlots_all_child {s : Generic.Source Fp} {kb : ByteArray}
     · obtain ⟨_, _, _, _, _, _, rfl, hl, hr⟩ := h
       rintro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
       rcases hsl with rfl | rfl <;> assumption
-  · obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
-    rw [Nat.add_comm] at h
+  · obtain ⟨n, hn⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_gt hlt)
+    rw [hn, Nat.add_comm 19 n] at h
     exact False.elim h
 
 /-- Recover concrete child `ByteNode`s matching every slot of `ObservedSlots` pairwise. -/
@@ -495,8 +490,7 @@ def FixedObservedChildren (s : Generic.Source Fp) (kb : ByteArray) (tbl : FlatIx
     (ad od : Digest32Words) (r : SourceValue Fp) (t : Heap Fp)
     (cs : List (Call Fp)) (children : List ByteNode) : Prop :=
   Refine.Aggr.FixedRangeExecution.Observed s kb tbl ad od r t cs ∧
-  ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue Fp)
-    (m : Heap Fp) (calls : List (Call Fp))
+  ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue Fp) (m : Heap Fp) (calls : List (Call Fp))
     (slots : List (Bool × Digest32Words)),
     blob'.length = 144 ∧ ad = b2m16KeyDigest blob' ∧
     Refine.Canon (indexAt blob' 64) ∧ Refine.Canon (indexAt blob' 136) ∧
@@ -516,11 +510,11 @@ theorem recover_children_of_observed {s : Generic.Source Fp} {kb : ByteArray}
     {t : Heap Fp} {cs : List (Call Fp)}
     (obs : Refine.Aggr.FixedRangeExecution.Observed s kb tbl ad od r t cs) :
     ∃ children : List ByteNode, FixedObservedChildren s kb tbl ad od r t cs children := by
-  obtain ⟨blob', shape, vAddr, aAddr, m, calls, slots, hlen, had, hvi, hai, hlt, hsub,
-    hvRep, haRep, hmem, hobs, hslen, hslots⟩ := observedSlots_of_observed obs
+  obtain ⟨blob', shape, vAddr, aAddr, m, calls, slots, hlen, had, hvi, hai, hlt, hsub, hvAddr, haAddr, hmem, hobs,
+    hslen, hslots⟩ := observedSlots_of_observed obs
   obtain ⟨children, hrel⟩ := observedSlots_recover_children hslots
-  exact ⟨children, obs, blob', shape, vAddr, aAddr, m, calls, slots, hlen, had, hvi, hai, hlt, hsub,
-    hvRep, haRep, hmem, hobs, hslen, hslots, hrel⟩
+  exact ⟨children, obs, blob', shape, vAddr, aAddr, m, calls, slots, hlen, had, hvi, hai, hlt, hsub, hvAddr, haAddr,
+    hmem, hobs, hslen, hslots, hrel⟩
 
 /-- Every `FixedObservedChildren` list has length at most `2` (bounded fanout `B = 2`). -/
 theorem fixedObservedChildren_length_le_two {s : Generic.Source Fp} {kb : ByteArray}
@@ -534,7 +528,7 @@ theorem fixedObservedChildren_length_le_two {s : Generic.Source Fp} {kb : ByteAr
 
 /-- Upgrade `FixedObservedChildren` at `ad = b2m16KeyDigest blob` under `StaticPolicy` to
 pairwise `SlotChildGates` (via `FixedChildBridge`), up to an explicit two-element
-`B2M16` collision on the allowed blob. -/
+B2M16 prefix collision on the allowed blob. -/
 theorem fixedObservedChildren_to_gates {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
@@ -557,12 +551,11 @@ theorem fixedObservedChildren_to_gates {s : Generic.Source Fp} {kb vkA : ByteArr
         (fun sl c => SlotChildGates kA kV idxA idxV kb vkA (b2m16KeyDigest blob) sl.1 sl.2 c)
         slots children := by
   subst ad
-  obtain ⟨_, blob', shape, vAddr, aAddr, m, calls, slots, hlen, hdig, _, _, hlt, hsub,
-    hvRep, haRep, _, hobs, hslen, hslots, hrel⟩ := h
+  obtain ⟨_, blob', shape, vAddr, aAddr, m, calls, slots, hlen, hdig, _, _, hlt, hsub, hvAddr, haAddr, _, hobs,
+    hslen, hslots, hrel⟩ := h
   rcases align_bytes hdig with hcol | rfl
   · exact .inl ⟨blob', hlen, hdig, hcol⟩
-  · refine .inr ⟨shape, vAddr, aAddr, m, calls, slots, hlt, hsub, hvRep, haRep, hobs, hslen,
-      hslots, ?_⟩
+  · refine .inr ⟨shape, vAddr, aAddr, m, calls, slots, hlt, hsub, hvAddr, haAddr, hobs, hslen, hslots, ?_⟩
     exact hrel.imp (fun _ _ hs => slotChildSpec_to_gates P hs)
 
 /-- Classical choice of the recovered child `ByteNode` list for one observed step. -/

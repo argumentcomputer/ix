@@ -47,7 +47,7 @@ structure WeakLeaf (R : RepIface) : Prop where
         true
 
 /-- The check at the position of the `i`-th child check holds, with the child it reads. -/
-theorem checkOk_of_good {R : RepIface} {dV dA : SourceValue F} {cs : List (Call F)}
+theorem checkOk_of_good {R : RepIface} {dV dA : B2M16.Addr64} {cs : List (Call F)}
     (hgood : Good R dV dA cs) {i : Nat}
     (hi : i < (Ix.Cert.Aggr.RecursionIx.childChecks cs).length) :
     ∃ (cB : Call F) (kb cb : List UInt8) (B : BatchProof),

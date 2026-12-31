@@ -43,16 +43,9 @@ pub fn address_key(address: &Address) -> Vec<u64> {
   address.as_bytes().iter().map(|&byte| u64::from(byte)).collect()
 }
 
-/// The packed `B2M16` digest of `bytes` as a key: the first eight
-/// little-endian `u32` words (`MultiStark.digestGs`,
-/// `ixon::witness::packed_digest_words`).
+/// Full B2M16 channel 4 key in circuit order (`MultiStark.digestGs`).
 pub fn digest_key(bytes: &[u8]) -> Vec<u64> {
-  Address::hash(bytes).as_bytes()[..32]
-    .as_chunks::<4>()
-    .0
-    .iter()
-    .map(|word| u64::from(u32::from_le_bytes(*word)))
-    .collect()
+  Address::hash(bytes).packed_words().to_vec()
 }
 
 impl<'a> Streams<'a> {
@@ -456,7 +449,7 @@ mod tests {
     assert_eq!(key.len(), 64);
     assert_eq!(key[0], u64::from(address.as_bytes()[0]));
     let digest = digest_key(b"preimage");
-    assert_eq!(digest.len(), 8);
+    assert_eq!(digest.len(), 16);
     let hash = Address::hash(b"preimage");
     assert_eq!(
       digest[1],

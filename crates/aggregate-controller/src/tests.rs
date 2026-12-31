@@ -89,13 +89,15 @@ fn word_identity_has_stable_test_vectors() {
      88cfa5381b85b633595c1f7714c4eb8707bb9f4e3fc3578eb52d3480906050f1\
      0500000000000000"
   );
-  let claim_digest: [u64; 8] = [
+  let claim_digest: [u64; 16] = [
     2887434467, 2755698809, 766022211, 3625753977, 1449584145, 823879279,
-    4208896617, 3570022119,
+    4208896617, 3570022119, 3275515561, 2538337396, 2909338020, 3777122769,
+    3360491365, 1955287103, 2949500568, 2745589299,
   ];
-  let allowed_digest: [u64; 8] = [
+  let allowed_digest: [u64; 16] = [
     2546496126, 1492352910, 3349729938, 71507806, 2778810147, 647494402,
-    916200070, 2824012777,
+    916200070, 2824012777, 2647983093, 1287755040, 816042417, 3379295341,
+    2178765715, 51305174, 669518475, 1597991636,
   ];
   let ixvm: Vec<u64> = [0, 3].into_iter().chain(claim_digest).collect();
   let aggr: Vec<u64> =
@@ -104,16 +106,16 @@ fn word_identity_has_stable_test_vectors() {
     (
       ChildKind::Ixvm,
       &ixvm,
-      "d04a6f2d2015ba5aca17da3a4e7719da62f710aa4f810a053f5b7abe8c6f6265",
-      "7f0e6c33b39d786f283759955548663db41b7cc4dad164e11ecd0fc7f1938649\
-       ebb62bce5c47c3b01e4f5b605b0a7867d1a9456af038db0ea9eca047d3862298",
+      "6d1003b4ba9c8a93039b81a4daada652539c86b1058f58d95acc27d1717dd964",
+      "3ad42ad7f3a936cf3c23344e6caf82c245ec4880e25333d694f4966ef2cd8fff\
+       9e088074e9897649e3397c41093173ce42e593449d306fb5c407fdccf1504d9e",
     ),
     (
       ChildKind::Aggr,
       &aggr,
-      "b4e08313ba1500933074df49f7a0d64c8cc355991ba1da268e8f1f849ab340ea",
-      "9de304fe2f43bad4c25b5fef55e6346188e8c5048b797ce58aef05436fe53f93\
-       774a5f1d4bd3bf0851cbd6da937250618b8ec7db57c30bcbff604d0002576896",
+      "22a305357f81691cd05a53697272e4300c7654811c3c012884eb8c74eb4c1938",
+      "610985cd61f399bac87909068d233b08348a5595f190b878d7b8132a62678b7b\
+       f3f034878bd38b17d9f7d23029f7719f7df97bd14eb747fd9e9ec9b3f96a319b",
     ),
   ] {
     assert_eq!(&words.outer_claim(kind, b"claim bytes"), outer);
@@ -126,8 +128,8 @@ fn word_identity_has_stable_test_vectors() {
   // Matches Lean `Aggr.aggregateCacheKey` (`Tests/AggrSemantics.lean`).
   assert_eq!(
     words_cache_key(b"vk", &[1, 2, 3]),
-    "4479a4dec2f96c7d5acba4d1d50605ec9ffb6300dbf868c757455016345ee395\
-     d612492f682cba8066489c76264a17fa820f50f32a29dd183c8039234a4d1fbb"
+    "78eb78a957afa0606d1135c185ae5cf2eec8306c4ad42bca9f82e36007d9cafa\
+     d76507a3eb44c07eb69648b3dcb53fca817f39650609f34c71720ccf14ce0911"
   );
 }
 
@@ -169,4 +171,25 @@ fn shard(id: u32, block: Address) -> ShardInfo {
     measured_peak_bytes: 0,
     measured_record_bytes: 0,
   }
+}
+
+#[test]
+fn v7_range_wire_matches_the_circuit() {
+  let digest = std::array::from_fn(|i| i as u8);
+  let lo = 1u64 << 33;
+  let hi = lo + 3;
+  let bytes = crate::protocol::encode_v7_range_statement(
+    &digest,
+    lo,
+    hi,
+    [2, 4, 6, 8, 10],
+  );
+  assert_eq!(bytes.len(), 121);
+  assert_eq!(bytes[0], 0x52);
+  assert_eq!(&bytes[1..65], &digest);
+  let decoded: Vec<_> = bytes[65..]
+    .chunks_exact(8)
+    .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+    .collect();
+  assert_eq!(decoded, [lo, hi, 2, 4, 6, 8, 10]);
 }

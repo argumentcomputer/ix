@@ -487,24 +487,22 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + ModulesArtifact + \
         CertiFRI ~123b classical byte-ROM, per-chip shipped IxVM-C build), with the compiled-IxVM \
-        binding proof for role table {ctx.binding} verified in this run, state (for historical \
-        Protocol v6 Fp^3 + BLAKE3 keys, ixvmClaimLength=10; active 0.6.0 runtime uses Pure \
-        Protocol v7 F9 00/F9 02 Fp^5 + BLAKE2b-512 verified by V7PureVerifier / \
-        verifyV7Envelope_qrom128_capstone): a hash collision, or the role table is valid and \
+        binding proof for role table {ctx.binding} verified in this run, state for the 18-word leaf \
+        and historical v6 proof machinery (see verifyV7Envelope_qrom128_capstone for separate \
+        v7 model assumptions) that a BLAKE3 collision occurs or the role table is valid and \
         the claimed constants' non-empty environment has a model in every set theory. They state \
         no typing by Lean's kernel"
     else
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
         translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
         CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
-        IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked \
+        IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + CertiFRI ~124b \
         classical byte-ROM, per-chip shipped IxVM-C build) concern a single certified compiled \
-        IxVM run (historical Protocol v6 Fp^3 + BLAKE3 key, ixvmClaimLength=10; active 0.6.0 \
-        runtime executes Pure Protocol v7 F9 00/F9 02 Fp^5 + BLAKE2b-512 via V7PureVerifier / \
-        verifyV7Envelope_qrom128_capstone), stating a hash collision or a non-empty environment \
-        with a model in every set theory under Ix's kernel rules. Full two-run role-table validity \
+        IxVM run with the 18-word leaf statement and historical v6 proof machinery, stating a BLAKE3 \
+        collision or a non-empty environment with a model in every set theory under Ix's kernel \
+        rules. Full two-run role-table validity \
         (compiled_ixvm_certified_two_run_soundness_withCap_fused_fromExport_perChip / \
         Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked, \
         ~123b classical byte-ROM) additionally requires an accepted binding proof for role table \
@@ -690,8 +688,7 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         frontend_link_gate_elab_stx_single_run, frontend_link_gate_elab_single_run, \
         frontend_link_gate_elab_ixon_lite_single_run, and \
         frontend_link_gate_elab_ixon_lite_bits_124 (per-chip shipped {prog} build, ~124b \
-        classical byte-ROM) state (for historical Protocol v6 Fp^3 + BLAKE3 frontend keys, \
-        ixvmClaimLength=10; active 0.6.0 runtime uses Pure Protocol v7 Fp^5 + BLAKE2b-512): a hash \
+        classical byte-ROM) state for the 18-word leaf under the historical v6 proof machinery a BLAKE3 \
         collision or the pure frontend verifier accepts the committed ElabClaim bytes. They state \
         no kernel typing (pair with a check-env proof for end-to-end source-to-model certification)"
     | .compiledFrontend false prog =>

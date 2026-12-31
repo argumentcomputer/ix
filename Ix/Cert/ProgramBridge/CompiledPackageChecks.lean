@@ -61,7 +61,7 @@ def checkCompiledIxVMPackageBytesPerChip {source : Generic.Source Fp} {entry : S
 
 /-- Decidable check binding a per-chip compiled IxVM `.ixa` package, its verifying key, and its
 fixed-table source to `(pc, ex)`, pinned pure-Lean BLAKE3 digests for both `.ixa` and verifying
-key, and `consumerKeyCheck` at `ixvmClaimLength = 10`. -/
+key, and `consumerKeyCheck` at `ixvmClaimLengthV7 = 18`. -/
 def checkCompiledIxVMKeyPinPerChip {source : Generic.Source Fp} {entry : String}
     {id : String → Except String Nat} (pc : CompiledCertOfPerChip source entry id)
     (ex : Aiur.Execution.Export Fp)
@@ -72,7 +72,7 @@ def checkCompiledIxVMKeyPinPerChip {source : Generic.Source Fp} {entry : String}
   (match FixedTables.Source.ofBytes sourceBytes with
    | some src => ixvmSourceEqB src (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex))
    | none => false) &&
-  ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes
+  ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLengthV7 vkBytes sourceBytes
 
 /-! ## Verify-time key-only checks (`W7` / `R19` G3) -/
 

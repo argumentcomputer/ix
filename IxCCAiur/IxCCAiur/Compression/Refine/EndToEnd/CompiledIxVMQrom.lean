@@ -7,7 +7,7 @@ import Ix.Cert.Security.SecurityAudit
 
 Connects CertiFRI's concrete standard-QRO soundness stack (`Cryptix.CertiFRI.Qrom`,
 `Ix.Cert.Security.SecurityAudit`) to the compiler-driver-certified IxVM verification
-pipeline (`IxCCAiur.IxVM.CompiledDriverBridge`, `--params-entry` 8-scalar-field ABI,
+pipeline (`IxCCAiur.IxVM.CompiledDriverBridge`, `--params-entry` 16-scalar-field ABI,
 `strictOk = true`) with **ZERO custom axioms**, **ZERO `balanceKeyOk`**, **ZERO `statementOk`**,
 and **ZERO open `hDepth` / `hbud` / `hentries` / `hEntryTransfer` / `ModelAdviceRemapsAddr`**.
 
@@ -1993,7 +1993,7 @@ theorem compiledIxVMConclusion_of_qrom_fieldBase_withCap (V : Type w) [Ix.Kernel
     {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {entryIdx : Nat}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
@@ -2006,7 +2006,7 @@ theorem compiledIxVMConclusion_of_qrom_fieldBase_withCap (V : Type w) [Ix.Kernel
     (hQacc : QromAcceptedBatchWithCap rowCap s₀ key sys B H d pa)
     (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
-    {d8 : Digest8}
+    {d8 : Digest16}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
     IxVMCompiledConclusion V d8 := by
@@ -2022,7 +2022,7 @@ theorem compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap (V : Type w) [Ix
     {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {entryIdx : Nat}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
@@ -2035,7 +2035,7 @@ theorem compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap (V : Type w) [Ix
     (hQacc : QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCap s₀ key sys B H d pa)
     (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
-    {d8 : Digest8}
+    {d8 : Digest16}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
     IxVMCompiledConclusion V d8 := by
@@ -2051,7 +2051,7 @@ theorem compiledElabIxonLiteConclusion_of_qrom_shared_fieldBase_withCap
     {source : Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {entryIdx : Nat}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedFrontendProgramBoundedArgsWithCap rowCap verifyElabIxonLitePure
       source entry argsOf L.cert)
@@ -2065,7 +2065,7 @@ theorem compiledElabIxonLiteConclusion_of_qrom_shared_fieldBase_withCap
     (hQacc : QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCap s₀ key sys B H d pa)
     (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
-    {d8 : Digest8}
+    {d8 : Digest16}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
     CompiledElabIxonLiteConclusion d8 := by
@@ -2098,7 +2098,7 @@ private theorem compiledIxVMKeyPin_facts_of_checks_qrom
       pinnedPkgDigest pinnedVkDigest = true) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true := by
   have hfacts := checkCompiledIxVMKeyPin_spec hpin
   obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
@@ -2127,7 +2127,7 @@ private theorem programLink_of_cert_exact_qrom
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
@@ -2185,7 +2185,7 @@ private theorem programLink_of_cert_exact_qrom
 
 private theorem verifiedIxVMProgramBoundedArgsWithCap_cast_qrom {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -2196,7 +2196,7 @@ private theorem verifiedIxVMProgramBoundedArgsWithCap_cast_qrom {rowCap : Nat}
 
 private theorem verifiedFrontendProgramBoundedArgsWithCap_cast_qrom {rowCap : Nat}
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -2328,14 +2328,14 @@ private structure DriverIxVMQromSetup
       pinnedPkgDigest pinnedVkDigest) where
   hMod : Nonempty (Aiur.Optimized.ModulesArtifact l.prepared)
   hPinFacts : PinFacts
-  hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key)
+  hClaimLen : ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key)
   hImported : (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
     false true = true
   L : ProgramLink l.prepared.environment.source l.entry key sys
     (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
-    entryIdx (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d)
-  hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
+    entryIdx (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d)
+  hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
   hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
@@ -2358,11 +2358,11 @@ private theorem exists_driverIxVMQromSetup
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2381,7 +2381,7 @@ private theorem exists_driverIxVMQromSetup
     (hkey : Pinned.keyOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B cert
+    (hroot : rootChecksFields16B cert
       (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2414,15 +2414,15 @@ private theorem exists_driverIxVMQromSetup
   rw [callableIndexFast_eq] at hroot'
   have hfacts := compiledIxVMKeyPin_facts_of_checks_qrom hsys hdec hfixed hpin
   obtain ⟨hcommit, L, hLres, hLcert⟩ :=
-    programLink_of_cert_exact_qrom hb hex hk hsys (rootFactsFields8_of_checks hroot')
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
-  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+    programLink_of_cert_exact_qrom hb hex hk hsys (rootFactsFields16_of_checks hroot')
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hroot')
+  have hProgC : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelow_constFold
       (certifiedIxVMLinkedBelow_of_driverCertifiedOpt hFrontDrv hLinkDrv hGate hBind hRunTrans c23
         hBindFids)
       cert (bigPtrEqClockBudgetRelative_of_cutoverOpt_checkActivePtrEq hGate hPtrEq) hDepthCap hHfuel
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry L.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_cast_qrom hLcert hProgC
   have hplainC := constraintsPlainOk_of_keyedPlainOk_qrom hsys hcommit hplain hfixed
@@ -2459,11 +2459,11 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -2480,7 +2480,7 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
     (hkey : Pinned.keyOk key = true)
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false)
-    (hroot : rootChecksFields8B pc.cert
+    (hroot : rootChecksFields16B pc.cert
       (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
@@ -2520,18 +2520,18 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
   rw [callableIndexFast_eq] at hroot'
   obtain ⟨hfacts, hclaimLen, himported, hcommit, L, hLres, hLcert⟩ :=
     compiled_package_sound_fromExport_per_chip hb hk hsys hdec hfixed
-      (rootFactsFields8_of_checks hroot') hpin
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hroot')
+      (rootFactsFields16_of_checks hroot') hpin
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hroot')
   let c := certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
     hFrontDrv hLinkDrv hGate hBind hRunTrans
     ((IxCC.AiurBackend.StreamBindings.guardedLinked_of_check hLinked).sound
       hCut hClock.1 hClock.2.1 hClock.2.2)
-  have hProgC : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgC : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry pc.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_of_certifiedBelowStream_fused c pc.cert
       (bigPtrEqClockBudgetRelative_of_cutoverFusedStream_checkActivePtrEq hElim hGate hPtrEq)
       hDepthCap hHfuel
-  have hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source
+  have hProgL : VerifiedIxVMProgramFields16BoundedWithCap rowCap l.prepared.environment.source
       l.entry L.cert :=
     verifiedIxVMProgramBoundedArgsWithCap_cast_qrom hLcert hProgC
   have hplainC := constraintsPlainOk_of_keyedPlainOk_qrom hsys hcommit hplain hfixed
@@ -2564,13 +2564,13 @@ private structure FrontendQromSetup
     (packageBytesF vkBytesF sourceBytesF pinnedPkgDigestF pinnedVkDigestF : ByteArray) where
   hPinFacts : IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF
-  hClaimLen : ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF)
+  hClaimLen : ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF)
   hImported : (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF
     (FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables)
     false true = true
   LF : ProgramLink cF.linked.prepared.environment.source cF.publicEntry keyF sysF
     (FixedTables.fixedTrace sysF (fixedSourceOf ZMod.val (certBytecodeOf certF exF)).fixedTables)
-    entryIdxF (fun d : Digest8 => (List.ofFn d).map .field) (fun d : Digest8 => List.ofFn d)
+    entryIdxF (fun d : Digest16 => (List.ofFn d).map .field) (fun d : Digest16 => List.ofFn d)
   hProgF : VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
     cF.linked.prepared.environment.source cF.publicEntry
     (fun d => (List.ofFn d).map .field) LF.cert
@@ -2601,7 +2601,7 @@ private theorem exists_frontendQromSetup
     (hkeyF : Pinned.keyOk keyF = true)
     (hplainF : Pinned.keyedPlainOk keyF = true)
     (hfixedF : Pinned.noFixedOk keyF = false)
-    (hrootF : rootChecksFields8B certF
+    (hrootF : rootChecksFields16B certF
       (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
     (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF = true)
@@ -2622,8 +2622,8 @@ private theorem exists_frontendQromSetup
   rw [callableIndexFast_eq] at hrootF'
   have hfactsF := compiledIxVMKeyPin_facts_of_checks_qrom hsysF hdecF hfixedF hpinF
   obtain ⟨hcommitF, LF, hLresF, hLcertF⟩ :=
-    programLink_of_cert_exact_qrom hbF hexF hkF hsysF (rootFactsFields8_of_checks hrootF')
-  have hLUnitF : LF.result = .tuple [] := hLresF.trans (rootFactsFields8_of_checks_result hrootF')
+    programLink_of_cert_exact_qrom hbF hexF hkF hsysF (rootFactsFields16_of_checks hrootF')
+  have hLUnitF : LF.result = .tuple [] := hLresF.trans (rootFactsFields16_of_checks_result hrootF')
   have hProgF0 := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow cF certF hbudF hDepthCapF hHfuelF
   have hProgF : VerifiedFrontendProgramBoundedArgsWithCap rowCapF verifyElabIxonLitePure
       cF.linked.prepared.environment.source cF.publicEntry (fun d => (List.ofFn d).map .field) LF.cert :=
@@ -2698,7 +2698,7 @@ private theorem driver_single_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheor
       let d := pinnedFixedRootH s₀ sys T B.toBounds H
       QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
       P_att (attempt d a) ∧
-      ∃ d8 : Digest8,
+      ∃ d8 : Digest16,
         batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
         ¬ IxVMCompiledConclusion V d8) :
     (1 / (Fintype.card
@@ -2738,8 +2738,8 @@ private theorem driver_two_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheory V
       PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) →
       PAttemptPruned Goldilocks GoldilocksExt3 Digest)
     (P_att : PAttemptPruned Goldilocks GoldilocksExt3 Digest → Prop)
-    (Rel : Digest8 → Digest8 → Prop)
-    (hRel : ∀ {dB dA : Digest8},
+    (Rel : Digest16 → Digest16 → Prop)
+    (hRel : ∀ {dB dA : Digest16},
       IxVMCompiledConclusion V dB → IxVMCompiledConclusion V dA → Rel dA dB)
     (hlk : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa →
@@ -2790,7 +2790,7 @@ private theorem driver_two_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheory V
       QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
       P_att (attemptB d a) ∧
       P_att (attemptA d a) ∧
-      ∃ dB dA : Digest8,
+      ∃ dB dA : Digest16,
         batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
         batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
         ¬ Rel dA dB) :
@@ -3025,7 +3025,7 @@ private theorem frontend_ixvm_single_qrom_of_setups
         (attemptV ds a) ∧
       P_attF (attemptF ds a) ∧
       P_attV (attemptV ds a) ∧
-      ∃ dF dV : Digest8,
+      ∃ dF dV : Digest16,
         batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
         batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
         ¬ FrontendIxVMComposedConclusion hΩ dF dV) :
@@ -3189,7 +3189,7 @@ private theorem frontend_ixvm_two_run_qrom_of_setups
       P_attF (attemptF ds a) ∧
       P_attV (attemptB ds a) ∧
       P_attV (attemptA ds a) ∧
-      ∃ dF dB dA : Digest8,
+      ∃ dF dB dA : Digest16,
         batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
         batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
         batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -3286,11 +3286,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -3313,7 +3313,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -3340,7 +3340,7 @@ include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
   hb hex hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
 
 /-- **Driver-Certified Full-Cap `61.5`-Bit Standard-QRO Single-Run Compiled IxVM Soundness
-(`strictOk = true`, `--params-entry` 8-field ABI, parametric `rowCap ≤ 2^39`):**
+(`strictOk = true`, `--params-entry` 16-field ABI, parametric `rowCap ≤ 2^39`):**
 Zero `balanceKeyOk`, zero `statementOk`, zero `BatchLogDegLE`, zero `hDepth`, zero `hbud`. -/
 theorem compiled_ixvm_driver_single_run_qrom61_5_strict_withCap :
     let T := FixedTables.fixedTrace sys
@@ -3348,7 +3348,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_strict_withCap :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3369,7 +3369,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_strict_withCap :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -3379,7 +3379,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_strict_withCap :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -3408,7 +3408,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict_withCap :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3430,7 +3430,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict_withCap :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -3442,7 +3442,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict_withCap :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -3482,7 +3482,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -3511,14 +3511,14 @@ include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
 
 /-- **Driver-Certified Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO Single-Run Compiled IxVM
 Soundness (`BatchLogDegLE 23`, `IxVm2p23_4096ShShape`, `strictOk = true`, `--params-entry`
-8-field ABI, parametric `rowCap ≤ 2^39`):**
+16-field ABI, parametric `rowCap ≤ 2^39`):**
 Zero `balanceKeyOk`, zero `statementOk`, zero `sys.maxLogDegree ≤ 23` restriction, zero `hDepth`. -/
 theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict_withCap :
     let T := FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3540,7 +3540,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict_withCap :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -3551,7 +3551,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict_withCap :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -3581,7 +3581,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict_withCap :
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3605,7 +3605,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict_withCap :
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -3619,7 +3619,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict_withCap :
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -3668,11 +3668,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -3695,7 +3695,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -3722,14 +3722,14 @@ include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
   hb hex hk hsys hdec hkey hplain hfixed hroot hpin hT hDepthCap hHfuel
 
 /-- **Driver-Certified Full-Cap `61.5`-Bit Standard-QRO Single-Run Compiled IxVM Soundness
-(`rowCap = 2^39`, `strictOk = true`, `--params-entry` 8-field ABI).** -/
+(`rowCap = 2^39`, `strictOk = true`, `--params-entry` 16-field ABI).** -/
 theorem compiled_ixvm_driver_single_run_qrom61_5_strict :
     let T := FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3750,7 +3750,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_strict :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -3760,7 +3760,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_strict :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -3780,7 +3780,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3802,7 +3802,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -3814,7 +3814,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -3841,7 +3841,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -3869,13 +3869,13 @@ include hFrontDrv hLinkDrv hStrict hBind hRunTrans c23 hBindFids
   hb hex hk hsys hdec hkey hplain hfixed hroot hpin hT hshape hDepthCap hHfuel
 
 /-- **Driver-Certified Tightened `64.0`-Bit `ixvm-2p23` Standard-QRO Single-Run Compiled IxVM
-Soundness (`rowCap = 2^39`, `strictOk = true`, `--params-entry` 8-field ABI).** -/
+Soundness (`rowCap = 2^39`, `strictOk = true`, `--params-entry` 16-field ABI).** -/
 theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict :
     let T := FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3897,7 +3897,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -3908,7 +3908,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -3927,7 +3927,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict :
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -3951,7 +3951,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict :
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -3965,7 +3965,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_strict :
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -4000,11 +4000,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -4027,7 +4027,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -4061,7 +4061,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict_withCap :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4082,7 +4082,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict_withCap :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4094,7 +4094,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict_withCap :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4126,7 +4126,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4147,7 +4147,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4159,7 +4159,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4192,7 +4192,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4214,7 +4214,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4233,7 +4233,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4272,7 +4272,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4294,7 +4294,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4313,7 +4313,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4368,7 +4368,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -4402,7 +4402,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict_withCap 
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4424,7 +4424,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict_withCap 
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4437,7 +4437,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict_withCap 
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4468,7 +4468,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4490,7 +4490,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4503,7 +4503,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4535,7 +4535,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4559,7 +4559,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4580,7 +4580,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4618,7 +4618,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4642,7 +4642,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4663,7 +4663,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4727,11 +4727,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -4754,7 +4754,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -4788,7 +4788,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4809,7 +4809,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4821,7 +4821,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4842,7 +4842,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict :
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4863,7 +4863,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict :
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4875,7 +4875,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict :
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -4897,7 +4897,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4919,7 +4919,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4938,7 +4938,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -4966,7 +4966,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -4988,7 +4988,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5007,7 +5007,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5041,7 +5041,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B cert
+  (hroot : rootChecksFields16B cert
     (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -5075,7 +5075,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict :
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5097,7 +5097,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5110,7 +5110,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5130,7 +5130,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict :
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5152,7 +5152,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5165,7 +5165,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5186,7 +5186,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5210,7 +5210,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5231,7 +5231,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5258,7 +5258,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5282,7 +5282,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5303,7 +5303,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5349,11 +5349,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
   (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -5374,7 +5374,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B pc.cert
+  (hroot : rootChecksFields16B pc.cert
     (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -5411,7 +5411,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5432,7 +5432,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -5442,7 +5442,7 @@ theorem compiled_ixvm_driver_single_run_qrom61_5_withCap_fused_stream_fromExport
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -5472,7 +5472,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_pe
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5494,7 +5494,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_pe
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -5506,7 +5506,7 @@ theorem compiled_ixvm_driver_two_run_qrom61_5_withCap_fused_stream_fromExport_pe
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -5545,7 +5545,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B pc.cert
+  (hroot : rootChecksFields16B pc.cert
     (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -5582,7 +5582,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fro
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5604,7 +5604,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fro
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ d8 : Digest8,
+          ∃ d8 : Digest16,
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             ¬ IxVMCompiledConclusion V d8)],
       let NT := fixedRootQueries starkModel sys T
@@ -5615,7 +5615,7 @@ theorem compiled_ixvm_driver_single_run_qrom64_ixvm2p23_withCap_fused_stream_fro
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ d8 : Digest8,
+            ∃ d8 : Digest16,
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               ¬ IxVMCompiledConclusion V d8)
             (runWithOracle H
@@ -5645,7 +5645,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromEx
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5669,7 +5669,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromEx
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ dB dA : Digest8,
+          ∃ dB dA : Digest16,
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             ¬ IxVMTwoRunConclusion V dA dB)],
@@ -5683,7 +5683,7 @@ theorem compiled_ixvm_driver_two_run_qrom64_ixvm2p23_withCap_fused_stream_fromEx
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ dB dA : Digest8,
+            ∃ dB dA : Digest16,
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               ¬ IxVMTwoRunConclusion V dA dB)
@@ -5733,11 +5733,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
   (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
@@ -5758,7 +5758,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B pc.cert
+  (hroot : rootChecksFields16B pc.cert
     (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -5794,7 +5794,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5815,7 +5815,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5827,7 +5827,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5859,7 +5859,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5880,7 +5880,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
         DecidablePred (fun a =>
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5892,7 +5892,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
           measProb (fun a =>
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -5925,7 +5925,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -5947,7 +5947,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -5966,7 +5966,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6005,7 +6005,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
     let B := (Pinned.aiurProfile key).bounds
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -6027,7 +6027,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6046,7 +6046,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6100,7 +6100,7 @@ variable
   (hkey : Pinned.keyOk key = true)
   (hplain : Pinned.keyedPlainOk key = true)
   (hfixed : Pinned.noFixedOk key = false)
-  (hroot : rootChecksFields8B pc.cert
+  (hroot : rootChecksFields16B pc.cert
     (callableIndexFast (certBytecodeOf pc.cert ex)) entryIdx = true)
   (hpin : checkCompiledIxVMKeyPinPerChip pc ex packageBytes vkBytes sourceBytes
     pinnedPkgDigest pinnedVkDigest = true)
@@ -6136,7 +6136,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -6158,7 +6158,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6171,7 +6171,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6202,7 +6202,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -6224,7 +6224,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
-          ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+          ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6237,7 +6237,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
-            ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
+            ∃ (d8 : Digest16) (refClaim refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -6270,7 +6270,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -6294,7 +6294,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6315,7 +6315,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6354,7 +6354,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
       (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots) (_hwidth : 32 ≤ width)
@@ -6378,7 +6378,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
-          ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6399,7 +6399,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
-            ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+            ∃ (dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
               (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
@@ -6477,7 +6477,7 @@ variable
   (hkeyF : Pinned.keyOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF
+  (hrootF : rootChecksFields16B certF
     (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF = true)
@@ -6509,11 +6509,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -6532,7 +6532,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV
+  (hrootV : rootChecksFields16B certV
     (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
@@ -6587,11 +6587,11 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap :
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6626,7 +6626,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap :
             (attemptF ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
-          ∃ dF dV : Digest8,
+          ∃ dF dV : Digest16,
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ FrontendIxVMComposedConclusion hΩ dF dV)],
@@ -6643,7 +6643,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict_withCap :
               (attemptF ds a) ∧
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
-            ∃ dF dV : Digest8,
+            ∃ dF dV : Digest16,
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               ¬ FrontendIxVMComposedConclusion hΩ dF dV)
@@ -6712,11 +6712,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6750,7 +6750,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6776,7 +6776,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6862,11 +6862,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -6900,7 +6900,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6926,7 +6926,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7005,7 +7005,7 @@ variable
   (hkeyF : Pinned.keyOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF
+  (hrootF : rootChecksFields16B certF
     (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF = true)
@@ -7038,11 +7038,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -7062,7 +7062,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV
+  (hrootV : rootChecksFields16B certV
     (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
@@ -7108,11 +7108,11 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap :
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7149,7 +7149,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap :
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ dF dV : Digest8,
+          ∃ dF dV : Digest16,
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ FrontendIxVMComposedConclusion hΩ dF dV)],
@@ -7168,7 +7168,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict_withCap :
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptF ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ dF dV : Digest8,
+            ∃ dF dV : Digest16,
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               ¬ FrontendIxVMComposedConclusion hΩ dF dV)
@@ -7235,11 +7235,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7276,7 +7276,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7305,7 +7305,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
               BatchLogDegLE 23 (attemptF ds a) ∧
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7389,11 +7389,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7430,7 +7430,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7459,7 +7459,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
               BatchLogDegLE 23 (attemptF ds a) ∧
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7555,7 +7555,7 @@ variable
   (hkeyF : Pinned.keyOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF
+  (hrootF : rootChecksFields16B certF
     (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF = true)
@@ -7587,11 +7587,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -7610,7 +7610,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV
+  (hrootV : rootChecksFields16B certV
     (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
@@ -7652,11 +7652,11 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict :
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7691,7 +7691,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict :
             (attemptF ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
-          ∃ dF dV : Digest8,
+          ∃ dF dV : Digest16,
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ FrontendIxVMComposedConclusion hΩ dF dV)],
@@ -7708,7 +7708,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom61_5_strict :
               (attemptF ds a) ∧
             QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
-            ∃ dF dV : Digest8,
+            ∃ dF dV : Digest16,
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               ¬ FrontendIxVMComposedConclusion hΩ dF dV)
@@ -7745,11 +7745,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7783,7 +7783,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7809,7 +7809,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7855,11 +7855,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -7893,7 +7893,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7919,7 +7919,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyF sysF BF H dF_H (attemptF ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -7958,7 +7958,7 @@ variable
   (hkeyF : Pinned.keyOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF
+  (hrootF : rootChecksFields16B certF
     (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF packageBytesF vkBytesF sourceBytesF
     pinnedPkgDigestF pinnedVkDigestF = true)
@@ -7991,11 +7991,11 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFoldV true).strictOk = true)
   {manifestRootV : IxCC.Src.CId} {transCIdsV : PureVerifyCIds}
   (hBindV : checkTranslatorBinding frV.levels frV.input.env rootIdxV manifestRootV transCIdsV = true)
-  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTransV : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run frV.levels.src k manifestRootV
       [encVerifyParams transCIdsV p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlopeV bindSlackV maxDepthV : Nat}
   (c23V : CertifiedBindings23Cert (functionsOnly lV.firWork) lV.lowered.cert lV.bigNatPlan
     lV.prepared.environment.source bindSlopeV bindSlackV maxDepthV)
@@ -8015,7 +8015,7 @@ variable
   (hkeyV : Pinned.keyOk keyV = true)
   (hplainV : Pinned.keyedPlainOk keyV = true)
   (hfixedV : Pinned.noFixedOk keyV = false)
-  (hrootV : rootChecksFields8B certV
+  (hrootV : rootChecksFields16B certV
     (callableIndexFast (certBytecodeOf certV exV)) entryIdxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV packageBytesV vkBytesV sourceBytesV
     pinnedPkgDigestV pinnedVkDigestV = true)
@@ -8056,11 +8056,11 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict :
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -8097,7 +8097,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict :
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
-          ∃ dF dV : Digest8,
+          ∃ dF dV : Digest16,
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             ¬ FrontendIxVMComposedConclusion hΩ dF dV)],
@@ -8116,7 +8116,7 @@ theorem compiled_frontend_ixon_lite_ixvm_qrom64_ixvm2p23_strict :
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptF ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
-            ∃ dF dV : Digest8,
+            ∃ dF dV : Digest16,
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               ¬ FrontendIxVMComposedConclusion hΩ dF dV)
@@ -8151,11 +8151,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -8192,7 +8192,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -8221,7 +8221,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
               BatchLogDegLE 23 (attemptF ds a) ∧
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -8265,11 +8265,11 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
     let rowMax := twoCircuitRowMax sysF sysV
     IxVMKeyPinFacts certF exF packageBytesF vkBytesF sourceBytesF
       pinnedPkgDigestF pinnedVkDigestF ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyF) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyF) ∧
     (Pinned.aiurProfile keyF).keyChecksPinnedImported .binary vkBytesF TF false true = true ∧
     IxVMKeyPinFacts certV exV packageBytesV vkBytesV sourceBytesV
       pinnedPkgDigestV pinnedVkDigestV ∧
-    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen keyV) ∧
+    ConsumerKeyCheck.ixvmClaimLengthV7 ≤ max 3 (Pinned.maxLookupLen keyV) ∧
     (Pinned.aiurProfile keyV).keyChecksPinnedImported .binary vkBytesV TV false true = true ∧
     ∀ (s₀ : Digest) {fslots slots width : ℕ}
       (_hfslots : 32 ≤ fslots)
@@ -8306,7 +8306,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
           BatchLogDegLE 23 (attemptF ds a) ∧
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
-          ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+          ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
             (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -8335,7 +8335,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
               BatchLogDegLE 23 (attemptF ds a) ∧
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
-              ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
+              ∃ (dF dB dA : Digest16) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
                 (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧

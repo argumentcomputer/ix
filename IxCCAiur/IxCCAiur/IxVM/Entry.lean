@@ -7,8 +7,9 @@ import IxCK.Kernel.Checker
 
 Pure, Mathlib-free Lean 4 entrypoint invoking the **unmodified** certified kernel
 (`Ix.Kernel.checkDeclsPure` and `Ix.Kernel.TypeChecker` core) under the exact
-8-field `IxVM::verify_claim` public ABI (`d0 .. d7 : Nat`, the 8 little-endian
-32-bit words of the claim digest).
+16-field `IxVM::verify_claim` public ABI (`d0 .. d15 : Nat`, all 16 little-endian
+32-bit words of the B2M16 claim digest). The two diagnostic slices retain their
+independent eight-word test inputs.
 
 ## Architecture
 * Imports ONLY `IxCCAiur.IxVM.Wire` and `IxCK.Kernel.Checker` (zero
@@ -71,7 +72,7 @@ def buildSliceDecls (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : List (Declaration .anon) :
   else
     [.defnDecl ⟨key, [0], polyIdType⟩ polyIdBadVal (.regular 1)]
 
-/-- **Full-kernel diagnostic slice entrypoint (`IxVM::verify_claim` 8-word ABI)**:
+/-- **Full-kernel diagnostic slice entrypoint**:
 runs the certified kernel `Ix.Kernel.checkDeclsPure` in `.verified`
 mode on `buildSliceDecls d0..d7`. Returns `1` iff accepted, `0` otherwise. -/
 def entryCheckSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
@@ -80,7 +81,7 @@ def entryCheckSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   | .ok _ => 1
   | .error _ => 0
 
-/-- **Pure typing-core micro-slice (`IxVM::verify_claim` 8-word ABI)**:
+/-- **Pure typing-core micro-slice**:
 runs `annotateCore` + `inferTypeCore` + `ensureSortCore` + `isDefEqCore`
 directly on the polymorphic identity slice (`d0 = 1` valid, else ill-typed). -/
 def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
@@ -107,10 +108,10 @@ def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
             | _ => 0
 
 /-- **Unified pure `VerifyParams` entrypoint (`IxCCAiur.IxVM.verify`)**:
-re-exports the IO-placeholder-free, pure-BLAKE3 verifier over explicit `VerifyParams`
+re-exports the IO-placeholder-free, pure-B2M16 verifier over explicit `VerifyParams`
 paired with `ParamsEntrySound.paramsEntryFn` for `IxVM::verify_claim` compilation. -/
-def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
+def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+  IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-! ## Pure `#guard` Equivalence & Negative-Control Tests -/
 
@@ -122,10 +123,21 @@ def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) 
 #guard entryCheckCoreSlice 1 0 0 0 0 0 0 0 == 1
 #guard entryCheckCoreSlice 0 0 0 0 0 0 0 0 == 0
 
-#guard verifyPure default 0 0 0 0 0 0 0 0 == 0
+#guard verifyPure default 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 == 0
 #guard
   let claim : ByteList := .cons 9 .nil
-  let d := (IxCCAiur.IxVM.b2m16PureAddr64 claim).lo
-  verifyPure { claim } d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 == 0
+  let d := IxCCAiur.IxVM.b2m16PureAddr64 claim
+  verifyPure { claim } d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 == 0
+
+-- Authentication is independent of the subsequent header and kernel checks.
+#guard
+  let p : VerifyParams := { claim := .cons 9 .nil }
+  let d := b2m16PureAddr64 p.claim
+  (p.index.readClaim d).isSome &&
+    (p.index.readClaim { d with lo.w0 := d.lo.w0 ^^^ 1 }).isNone &&
+    (p.index.readClaim { d with hi.w0 := d.hi.w0 ^^^ 1 }).isNone &&
+    (p.index.readClaim { d with hi.w7 := d.hi.w7 ^^^ 1 }).isNone &&
+    (p.index.readClaim { d with hi.w7 := d.hi.w7 + 2^32 }).isNone
 
 end IxCCAiur.IxVM.Entry

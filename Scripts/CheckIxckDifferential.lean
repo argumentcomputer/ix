@@ -1,4 +1,5 @@
 import Lean
+import Ix.Ixon
 
 /-! # Lean vs IxCK differential check (`Scripts/CheckIxckDifferential.lean`)
 
@@ -58,20 +59,24 @@ private def isLowerHex (c : Char) : Bool :=
 private def isWordChar (c : Char) : Bool :=
   c.isAlphanum || c == '_'
 
-/-- Match `<prefixStr>([a-f0-9]{64})\b` in `text`, returning the 64-hex capture. -/
-private def findHex64After? (text prefixStr : String) : Option String := Id.run do
+/-- Capture the complete lowercase host address, with a word boundary. -/
+private def findAddressAfter? (text prefixStr : String) : Option String := Id.run do
   let parts := text.splitOn prefixStr
   for seg in parts.drop 1 do
     let cs := seg.toList
-    if cs.length ≥ 64 then
-      let hex := cs.take 64
-      let rest := cs.drop 64
+    if cs.length ≥ Address.hexLen then
+      let hex := cs.take Address.hexLen
+      let rest := cs.drop Address.hexLen
       let boundary := match rest.head? with
         | none => true
         | some c => !isWordChar c
       if boundary && hex.all isLowerHex then
         return some (String.ofList hex)
   return none
+
+#guard findAddressAfter? ("host " ++ toString Address.zero) "host " == some (toString Address.zero)
+#guard findAddressAfter? ("host " ++ String.ofList (List.replicate 64 'a')) "host " == none
+#guard findAddressAfter? ("host " ++ toString Address.zero ++ "0") "host " == none
 
 private def endsWithBytes (haystack suffix : ByteArray) : Bool :=
   suffix.size ≤ haystack.size &&
@@ -94,6 +99,33 @@ private def jsonFloat (obj : Lean.Json) (field : String) : IO Float := do
   | .num n => return n.toFloat
   | other => throw <| IO.userError s!"expected numeric field {field}, got {other}"
 
+/-- Check the live compiler refusal and independently exercise the checker
+on a well-formed, unsupported axiom. The compiler emits only the typing-tier
+template. The negative fixture is local to this test and is never certified. -/
+private def unsupportedFixture (dir source artifact : FilePath) : IO Unit := do
+  let compiler := (binDir / "ix-compile").toString
+  let args := #["--local", "--no-build", "--workers", "2", "--out", artifact.toString]
+  let _ ← runCmd compiler (#[source.toString] ++ args) (code := 1)
+    (marker := "non-standard axiom (HostCompatibility.extraNatural)")
+  if ← artifact.pathExists then throw (IO.userError "refused compiler input emitted an artifact")
+  let template := dir / "AxiomTemplate.lean"
+  IO.FS.writeFile template "namespace HostCompatibility\nunsafe axiom extraNatural : Nat\nend HostCompatibility\n"
+  let _ ← runCmd compiler (#[template.toString] ++ args)
+  let env ← IO.ofExcept (Ixon.deEnv (← IO.FS.readBinFile artifact))
+  let some (name, row) := env.named.toList.find? (fun p => toString p.1 == "HostCompatibility.extraNatural")
+    | throw (IO.userError "missing template name")
+  let some lazy := env.consts[row.addr]? | throw (IO.userError "missing template axiom")
+  let original ← IO.ofExcept lazy.get
+  let .axio ax := original.info | throw (IO.userError "expected axiom")
+  unless ax.isUnsafe do throw (IO.userError "expected typing-tier template")
+  let negative := { original with info := .axio { ax with isUnsafe := false } }
+  let addr := Address.admissionHash (Ixon.serConstant negative)
+  let fixture := { env with
+    consts := (env.consts.erase row.addr).insert addr (Ixon.LazyConstant.ofConstant negative)
+    named := env.named.insert name { row with addr }
+    main := env.main.map (fun a => if a == row.addr then addr else a) }
+  IO.FS.writeBinFile artifact (← IO.ofExcept (Ixon.serEnv fixture))
+
 private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
   let source := dir / s!"{c.name}.lean"
   let artifact := dir / s!"{c.name}.ixe"
@@ -101,8 +133,11 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
   let timings := dir / s!"{c.name}.json"
   IO.FS.writeFile source s!"namespace HostCompatibility\n{c.body}\nend HostCompatibility\n"
   let _ ← runCmd "lean" #["-DwarningAsError=true", source.toString]
-  let _ ← runCmd (binDir / "ix-compile").toString
-    #[source.toString, "--local", "--no-build", "--workers", "2", "--out", artifact.toString]
+  if c.name == "UserAxiom" then
+    unsupportedFixture dir source artifact
+  else
+    discard <| runCmd (binDir / "ix-compile").toString
+      #[source.toString, "--local", "--no-build", "--workers", "2", "--out", artifact.toString]
   let ixck := (binDir / "ixck").toString
   let checker : Array String := #["check", artifact.toString, "--workers", "2"]
   -- The quiet path admits first. JSON requests declaration diagnostics first.
@@ -125,23 +160,30 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
       throw <| IO.userError s!"{c.name} issued a receipt for an unsupported input"
     let _ ← runCmd ixck (checker ++ #["--allow-declined"])
       (code := 8) (marker := "uncertified per-record verdict")
+  else if c.expected == 9 then
+    let some warning := findAddressAfter? output "WARNING tier axiom "
+      | throw (IO.userError "missing full tier axiom address")
+    let v2 := dir / s!"{c.name}.v2.ixhc"
+    let second ← runCmd ixck (checker ++ #["--host-out", v2.toString])
+      (code := 9) (marker := "host statement output suppressed")
+    unless hasSubstr second s!"WARNING tier axiom {warning}" do
+      throw (IO.userError "tier warning differs across receipt modes")
+    for (report, path) in [(output, receipt), (second, v2)] do
+      if (← path.pathExists) || hasSubstr report "host admission statement:" ||
+          !hasSubstr report "host statement output suppressed" then
+        throw (IO.userError "a tier warning must suppress host receipts")
   else
-    let some stmtAddr := findHex64After? output "host admission statement: "
+    let some stmtAddr := findAddressAfter? output "host admission statement: "
       | throw <| IO.userError s!"{c.name} missing receipt address"
     let replay ← runCmd ixck
       #["verify-host", "--v1", stmtAddr, artifact.toString, "--statement-file", receipt.toString]
       (code := c.expected) (marker := "published names not compared")
-    if c.expected == 9 then
-      let some warnHex := findHex64After? output "WARNING tier axiom "
-        | throw <| IO.userError s!"{c.name} missing tier warning"
-      let fullWarning := s!"WARNING tier axiom {warnHex}"
-      unless hasSubstr replay fullWarning do
-        throw <| IO.userError s!"{c.name} inconsistent tier warning on replay"
+    unless hasSubstr replay "admission replayed" do throw (IO.userError "missing v1 verdict")
     -- V2 is the default on `--host-out` and `verify-host`, replaying under independent policy and limits.
     let v2 := dir / s!"{c.name}.v2.ixhc"
     let issued ← runCmd ixck (checker ++ #["--host-out", v2.toString])
       (code := c.expected) (marker := "IXHC v2, checker build")
-    let some v2Addr := findHex64After? issued "host admission statement: "
+    let some v2Addr := findAddressAfter? issued "host admission statement: "
       | throw <| IO.userError s!"{c.name} v2 missing receipt address"
     let v2Bytes ← IO.FS.readBinFile v2
     let v1Bytes ← IO.FS.readBinFile receipt
@@ -170,8 +212,18 @@ private def mkTempDirUnderLake : IO FilePath := do
 def run : IO UInt32 := do
   let tmp ← mkTempDirUnderLake
   try
+    -- An earlier failure must not hide the remaining verdicts. Every
+    -- original expectation remains required for success.
+    let mut failed := 0
     for c in cases do
-      checkCase tmp c
+      try
+        checkCase tmp c
+      catch err =>
+        IO.eprintln s!"{c.name} failed. {err}"
+        failed := failed + 1
+    if failed != 0 then
+      IO.eprintln s!"{failed} of {cases.length} IxCK differential cases failed"
+      return 1
     return 0
   finally
     try IO.FS.removeDirAll tmp catch _ => pure ()

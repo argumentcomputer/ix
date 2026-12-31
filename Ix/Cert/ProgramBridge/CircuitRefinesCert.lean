@@ -1196,7 +1196,7 @@ constructs a complete `ProgramLink source entry key sys T entryIdx argsOf wordsO
 1. `N` independently kernel-checked per-circuit `checkCircuitRefines` proofs,
 2. `key.preprocessedIndices = prepIndices key.circuits` (`O(N)`),
 3. `planKeyCheck` (`O(N)`), `fixedMapsOf`, and `fixedTablesCheck`,
-4. `RootFactsOf` (`rootChecksOfB` / `rootChecksFields8B`),
+4. `RootFactsOf` (`rootChecksOfB` / `rootChecksFields16B`),
 with **zero `formalKeyOf` and zero `FixedKeygen.fixedRoot` computation in the Lean kernel**. -/
 theorem programLink_of_perCircuit_certs
     {source : Aiur.Generic.Source Fp} {entry : String}

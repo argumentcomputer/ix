@@ -72,8 +72,8 @@ pipeline `Ix.Kernel.Admission.checkBytes` / `Ix.Kernel.Cached.checkDecls` /
 `Ix.Kernel.Audit.Roots`, backed by additive certified fast-checker modules in
 `IxCK/Kernel/{Env,Checker,Verify,Audit}/` with 5 standalone `leanchecker`
 audits: `RebaseAudit`, `SilentAudit`, `IndexedAudit`, `TrieAudit`, `FinalAudit`)
-directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
-`Field` public inputs `d0..d7`, unit `()` output) using out-of-band
+directly into a Formal Aiur `IxVM::verify_claim` circuit (16 flat Goldilocks
+`Field` public inputs `d0..d15`, unit `()` output) using out-of-band
 `Ix.Circuit` annotations so Ixon content addresses stay strictly invariant:
 
 | Module | Role |
@@ -81,8 +81,8 @@ directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
 | `IxVM/Wire.lean` | Pure monomorphic `ByteList`/`NatList`/`DigestWords` ADTs, exact Ixon v5 `TagN` and `IxVM` claim header decoders (rejecting retired variant `9`), and `ixvm.io.*` / `blake3.*` intrinsic stubs. |
 | `IxVM/IxonWire.lean` | Pure first-order Ixon v5 constant decoder/serializer, list-based `RoleTable` validator, `AssumptionTree` Merkle verifier, and lowering to `Ix.Kernel` types (zero `EStateM`, `Std.HashMap`, or `USize`). |
 | `IxVM/ClaimVerify.lean` | Full claim verifier covering `Eval` (3), `Check` (4), `CheckEnv` (5), `Reveal` (6), `Contains` (7), and `Binding` (10) over certified `Ix.Kernel` trie/final fast-checker and pure reference entrypoints. |
-| `IxVM/Entry.lean` | 8-word `IxVM::verify_claim` ABI entrypoints (`entryCheckSlice`, `entryCheckCoreSlice`, and the `verify` alias `verifyPure`) importing zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
-| `IxVM/PureVerify.lean` | Pure parameter-taking `IxCCAiur.IxVM.verify` over `VerifyParams` with real `Blake3.Pure` (zero IO placeholders), closing `D2′` orphan recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5` 108-role `allRolesBoundB` + `checkRoleEquationsStrictFO`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block coherence. |
+| `IxVM/Entry.lean` | The 16-word verifier alias `verifyPure` and the independent eight-word diagnostic slices `entryCheckSlice` and `entryCheckCoreSlice` import zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
+| `IxVM/PureVerify.lean` | Pure parameter-taking `IxCCAiur.IxVM.verify` over `VerifyParams` with full-width B2M16 authentication (zero IO placeholders), closing `D2′` orphan recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5` 108-role `allRolesBoundB` + `checkRoleEquationsStrictFO`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block coherence. |
 | `IxVM/VerifySemantics.lean`, `IxVM/AxiomsTreeSemantics.lean`, `IxVM/PartitionGlue.lean` | Non-vacuous byte-tied semantic soundness of `IxCCAiur.IxVM.verify = 1`, run-hashed `ByteArray` `no-False` corollaries, unconditional `Binding` `PrimEqnEnv`/`PrimEnableValid`, and `TopoShardOrdered` sharded multi-leaf gluing (`Ix.Cert.Aggr.CompiledLeaf`). |
 | `IxVM/CompiledVerifyBridge.lean`, `IxVM/CompiledChain.lean`, `IxVM/CompiledDriverBridge.lean`, `IxVM/CompiledEndToEnd.lean` | Zero-`hDepth` certified `--params-entry` compiler bridges (`--preset ixvm` default `fuel_erase_min = 2^61` at `rowCap = 2^39`), `.ixa`/VK pinning, and CertiFRI probabilistic 124b single-run / 123b two-run `VSet.{u}` `no-False` theorems. |
 | `IxVM/Schedule.lean` | Out-of-band `open scoped Ix.Circuit` `@[circuit_inline]`, `@[circuit_noinline]`, and `@[circuit_intrinsic]` bindings on `IxCCAiur.IxVM.*` and `Ix.Kernel` (0 Ixon address mutation; omitted from `IxCCAiur`'s default Lake `roots` and built on demand as `IxCCAiur.IxVM.Schedule`). |
@@ -92,10 +92,21 @@ directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
 ### Certified Frontend circuits (`IxCCAiur/IxCCAiur/Frontend/`)
 
 Compiles all **4/4** pure `VerifyParams` frontend verifiers (`verifyParsePure`, `verifyElabPure`,
-`verifyElabStxPure`, and `verifyElabIxonLitePure`) under the exact 9-argument certified
+`verifyElabStxPure`, and `verifyElabIxonLitePure`) under the exact 17-argument certified
 `--params-entry` ABI, with end-to-end 124-bit single-run and 123-bit `Frontend → IxonLite → Compiled IxVM → VSet.{u}` soundness in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` (zero `sorry`, standard axioms only).
 
+The public message contains the function channel, entry index, and 16 little-endian
+`UInt32` words of the 64-byte B2M16 claim digest, for 18 fields total. The eight-word
+keys on witness channels select candidate records. Authenticated reads compare both
+halves of the retrieved record's hash. Legacy v6 VM claims contain 10 fields and cannot
+establish this statement. `CompiledChain.claimsFor_not_legacy` proves this directly.
+
 ### End-to-end compression & multi-hop refinement (`IxCCAiur/IxCCAiur/Compression/Refine/`)
+
+The existing 19-shape fixed aggregation path expects ten fields for a VM child.
+The direct 16-word proofs live in `CompiledIxVMLeaf` and `StreamDriverDirect`.
+Release pins and the following historical closure manifest need regeneration and
+verification before they cover this ABI.
 
 The 466-root SHA-256 definitional closure manifest `Refine.EndToEnd.CompiledIxVMClosureManifest`
 (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`, `61,432` lines / `61,429` constants, pinned digest
@@ -149,7 +160,7 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 | `--preset ixvm` | Certified-by-default IxVM preset (`--params-entry`, default `--fuel-erase-min 2^61` matching `rowCap = 2^39`, unfused, `constFold = false`, `certifiedWordPrimsOnly = true`, passthrough `IxVM::verify_claim` alias). Combine with `--uncertified` for the legacy uncertified benchmark preset. |
 | `--uncertified` | Opts out of fail-closed certified-by-default mode (required for wide fields `--field bn254\|bls12-381`, `--inline-fuse`, `--const-fold`, `--enable-guesses`, `--partial-eval`, `--field-lower`, and `--auto-vectorize`; stamps `"certified_build": false` on `PACKAGE.ixa.pin.json`). |
 | `--root SPEC` | Selects the root declaration (`NAME`, hex `ADDR`, or `NAME=ADDR`). Export `0` of the selected root becomes the circuit entry. |
-| `--params-entry` | Selects the certified `VerifyParams` entry (`Prog::params_main<i>(d0..d7)` reading records from `ixvm.params.*` channels); enabled by default under `--preset ixvm` and `--certified-build` (the earlier `--params-stream-entry` ABI is retired and rejected fail-closed). |
+| `--params-entry` | Selects the certified `VerifyParams` entry (`Prog::params_main<i>(d0..d15)` reading records from `ixvm.params.*` channels); enabled by default under `--preset ixvm` and `--certified-build` (the earlier `--params-stream-entry` ABI is retired and rejected fail-closed). |
 | `--recursive-entry` | Selects a root with two `StarkWire.Digest32Words` and three `StarkWire.ByteList` arguments. Its public entry takes two eight-word arrays, reads key, claims and proof from STARK channels 1, 2 and 0, and asserts that the verifier returned one. Use `--entry-name MultiStark::verify_multi_stark_proof` for the existing Rust executor. |
 | `--aggr-envelope-entry` | Selects `AggrEnvelope.verify`, the complete dispatcher for shapes 0 through 18. |
 | `--aggr-range-entry` | Selects shape 10 at `MultiStark::ix_aggr_range_leaf` with six keyed byte streams. |
@@ -226,9 +237,9 @@ lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.Schedule ix
 lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness
 ```
 
-Compile and prove a single-source `IxVM::verify_claim` circuit (zero Ixon
-address mutation), run `--pin` + `--controls`, and verify `CompressWrap`
-compatibility:
+The following commands check the release pipeline after pin rotation. A changed verifier
+must fail the committed root check until the audited pins are updated. The final wrap
+check also requires a compatible recursive format.
 
 ```sh
 # 1. Compile out-of-band schedule + pure IxVM entry to Ixon closure + schedule sidecar

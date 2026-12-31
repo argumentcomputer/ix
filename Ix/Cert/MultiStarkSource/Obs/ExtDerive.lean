@@ -32,7 +32,10 @@ def extTarget (names : List String) : Target MultiStark.F :=
 def extRunPure (names : List String) : Except String ObsExt.Run :=
   letI : Target MultiStark.F := extTarget names
   (ObsExt.nameTable MultiStark.F).map fun table =>
-    ObsExt.run table MultiStarkSource.Aggregate.source (names.contains ·)
+    -- The equal-first-half path projects 128 bytes and packs 32 words
+    -- before its second comparison. Keep all of those facts.
+    ObsExt.runWithFactLimit table MultiStarkSource.Aggregate.source (names.contains ·)
+      (fun n => if n == "Aggregation::aggr_address_order" then 180 else 150)
 
 /-- The functions among `names` that `Obs.Rest`'s deriver derives, under its caps. -/
 def plainDerived (names : List String) : List String :=

@@ -958,8 +958,8 @@ def HashedBlockProjImage (calls : List (Call IxVM_A.F)) (image : ByteArray) : Pr
       ∃ i j : UInt64,
         image = Ixon.serConstant ⟨.cPrj ⟨i, j, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩)
 
-/-- **A BLAKE3 collision the run hashed or computed one side of**: a byte string the run hashed
-and a different byte string with the same pure BLAKE3 hash that the view holds under that hash,
+/-- **A B2M16 collision the run hashed or computed one side of**: a byte string the run hashed
+and a different byte string with the same pure B2M16 hash that the view holds under that hash,
 that is one of `extra`, or that the run hashed too; the same with a projection image of a block
 the run hashed (`HashedBlockProjImage`) in place of the byte string the run hashed; or a
 preimage of the zero address that the run hashed or the view holds at that address. Every case
@@ -1011,7 +1011,7 @@ private theorem held_selfHashed {V : View} (hV : SelfHashed V) {extra : List Byt
 /-- **Over a view stored under its own hashes, the collision alternative is a collision**:
 `View.HashedCollision` counts a byte string the view holds at an address as a preimage of
 that address whatever its hash; when the view's data is stored under its own hashes, the
-alternative exhibits two different byte strings with one BLAKE3 hash, one of them hashed by
+alternative exhibits two different byte strings with one B2M16 hash, one of them hashed by
 the run or a projection image of a block the run hashed, and the other held by the view under
 that hash, one of `extra`, or hashed by the run; or a preimage of the zero address. -/
 theorem hashedCollision_genuine {V : View} (hV : SelfHashed V) {extra : List ByteArray}
@@ -1027,7 +1027,9 @@ theorem hashedCollision_genuine {V : View} (hV : SelfHashed V) {extra : List Byt
     exact Or.inr (Or.inl ⟨held, image, hanchor, ⟨blk, cb, ms, hb, hdec, hms, himg⟩, hne,
       hx.trans hx'.symm⟩)
   · exact Or.inr (Or.inr (Or.inl ⟨bytes, hb, hp⟩))
-  · exact Or.inr (Or.inr (Or.inr ⟨held, bytes, hheld, hh, hne, hpk⟩))
+  · -- Equality of all sixteen packed words gives equality of the entire B2M16 addresses.
+    exact Or.inl ⟨held, bytes, Or.inr hheld, hh, hne,
+      packDigest_inj (Address.b2m16Pure_size bytes) (Address.b2m16Pure_size held) hpk⟩
 
 /-- **The statement over a view stored under its own hashes**: a collision between a byte
 string the run hashed, or a projection image of a block it hashed, and one in hand (held by

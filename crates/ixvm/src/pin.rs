@@ -21,7 +21,7 @@
 //!   (`params_stream_entry`, `recursive_entry`, `bignat_proof_fragment`,
 //!   `aggregation_*`),
 //! - recognized IxVM entrypoint (`IxVM::verify_claim`, or `Prog::verify_claim`
-//!   only under [`PinPolicy::AllowUncertified`]) taking 8 field inputs and
+//!   only under [`PinPolicy::AllowUncertified`]) taking 16 field inputs and
 //!   returning unit,
 //! - all five `ixvm.params.{claim_len,count,key,span,tagkey}` hint channels
 //!   present in the decoded bytecode, and zero `"ixcc.guess.*"` channels.
@@ -495,11 +495,11 @@ fn check_certified_program_abi(
         "certified ABI: entry {entry_name:?} not found in artifact entries"
       )),
       Some(entry) => {
-        let inputs_ok = entry.inputs.len() == 8
+        let inputs_ok = entry.inputs.len() == crate::CLAIM_WORDS
           && entry.inputs.iter().all(|ty| matches!(ty, IoType::Field));
         if !inputs_ok || !is_unit_io_output(&entry.output) {
           mismatches.push(format!(
-            "certified ABI: entry {entry_name:?} must take 8 Field inputs and return unit"
+            "certified ABI: entry {entry_name:?} must take 16 Field inputs and return unit"
           ));
         }
         match prog.functions.get(entry.function) {
@@ -508,11 +508,11 @@ fn check_certified_program_abi(
             entry.function
           )),
           Some(func) => {
-            let params_ok = func.params.len() == 8
+            let params_ok = func.params.len() == crate::CLAIM_WORDS
               && func.params.iter().all(|ty| matches!(ty, Type::Field));
             if !params_ok || !is_unit_type(&func.result) {
               mismatches.push(format!(
-                "certified ABI: function {:?} for {entry_name:?} must take 8 Field params and return unit",
+                "certified ABI: function {:?} for {entry_name:?} must take 16 Field params and return unit",
                 func.name
               ));
             }
@@ -1197,43 +1197,43 @@ mod tests {
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
     let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
     let code = vec![
-      Instruction::Literal { dest: 8, value: 0 },
-      Instruction::Literal { dest: 9, value: 2 },
-      Instruction::Literal { dest: 10, value: 3 },
+      Instruction::Literal { dest: 16, value: 0 },
+      Instruction::Literal { dest: 17, value: 2 },
+      Instruction::Literal { dest: 18, value: 3 },
       Instruction::Hint {
         channel: PARAMS_CLAIM_LEN_CHANNEL.into(),
         key_type: Type::Field,
         r#type: Type::Field,
-        key: vec![8],
-        dest: vec![11],
+        key: vec![16],
+        dest: vec![19],
       },
       Instruction::Hint {
         channel: PARAMS_COUNT_CHANNEL.into(),
         key_type: Type::Field,
         r#type: Type::Field,
-        key: vec![9],
-        dest: vec![12],
+        key: vec![17],
+        dest: vec![20],
       },
       Instruction::Hint {
         channel: PARAMS_KEY_CHANNEL.into(),
         key_type: pair.clone(),
         r#type: words8,
-        key: vec![9, 8],
-        dest: (13..21).collect(),
+        key: vec![17, 16],
+        dest: (21..29).collect(),
       },
       Instruction::Hint {
         channel: PARAMS_SPAN_CHANNEL.into(),
         key_type: pair.clone(),
         r#type: pair.clone(),
-        key: vec![9, 8],
-        dest: vec![21, 22],
+        key: vec![17, 16],
+        dest: vec![29, 30],
       },
       Instruction::Hint {
         channel: PARAMS_TAGKEY_CHANNEL.into(),
         key_type: pair,
         r#type: bytes64,
-        key: vec![10, 8],
-        dest: (23..87).collect(),
+        key: vec![18, 16],
+        dest: (31..95).collect(),
       },
       Instruction::Ret { value: vec![] },
     ];
@@ -1242,9 +1242,9 @@ mod tests {
       modulus: 0xffff_ffff_0000_0001,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
-        registers: 87,
+        registers: 95,
         code,
       }],
       enums: vec![],
@@ -1253,7 +1253,7 @@ mod tests {
       entries: vec![Entry {
         name: "IxVM::verify_claim".into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: None,
       }],
     }
@@ -1265,9 +1265,9 @@ mod tests {
       modulus: 0xffff_ffff_0000_0001,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
-        registers: 8,
+        registers: 16,
         code: vec![Instruction::Ret { value: vec![] }],
       }],
       enums: vec![],
@@ -1276,7 +1276,7 @@ mod tests {
       entries: vec![Entry {
         name: "IxVM::verify_claim".into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: None,
       }],
     }
@@ -1358,7 +1358,7 @@ mod tests {
     let exec_bytes = ExecutionPackage {
       package: Package { program: prog.clone(), trace: None },
       package_digest: Digest::of(&pkg_bytes),
-      args: vec![0; 8],
+      args: vec![0; 16],
       invalid_args: vec![],
       hints: vec![],
     }

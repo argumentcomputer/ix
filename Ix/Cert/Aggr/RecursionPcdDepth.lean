@@ -60,7 +60,7 @@ namespace Ix.Cert.Aggr.RecursionPcdDepth
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Digest16 Consumer2)
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -460,7 +460,7 @@ theorem not_consumerFails_of_valid {kA kV : Key} {sysV : System Goldilocks Diges
     (hall : ∀ p : List ℕ, p.length ≤ d → ∀ m,
       nodeAt (pruneLeaves (IsVmNode kA kV) children) l n₀ p = some m → Valid l m) :
     ¬ ConsumerFails kA kV idx (pruneLeaves (IsVmNode kA kV) children) n₀ d l := by
-  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest8), p.length ≤ d →
+  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest16), p.length ≤ d →
       nodeAt (pruneLeaves (IsVmNode kA kV) children) l n₀ p = some n → IsVmNode kA kV n →
       ClaimsFor idx dd n.2.1 →
       LeafFacts kV sysV TV idx dd (pinnedBatchOf n.2.2).batch.preamble :=
@@ -1074,7 +1074,7 @@ theorem ix_entry_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA 
       (R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
         hvA hvV children calls) hS H).gate (aggrEntryGate kA kV idxA)) hK adv hQ root hcl d
 
-/-! ## Decoding `entryClaimOk` into two 8-word digests and direct relativized depth soundness (R24) -/
+/-! ## Decoding legacy v6 `entryClaimOk` into two 8-word digests and direct relativized depth soundness (R24) -/
 
 /-- Split a 16-word list of field elements into two 8-word digests `(a, b)`. -/
 def splitDigestPair (ws : List Ix.Cert.MultiStark.Fp) : Digest8 × Digest8 :=

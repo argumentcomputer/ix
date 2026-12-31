@@ -59,7 +59,7 @@ open Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.RecursionPcdKinds
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (ClaimsFor Digest8 batchClaimsFp claimFp)
+open Ix.Cert.IxVMBridge (ClaimsFor Digest16 batchClaimsFp claimFp)
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -393,7 +393,7 @@ theorem leafFacts_of_accepted_weak {kV : Key} {sysV : System Goldilocks Digest}
     (hfam : ∃ d, n.1 = encodeKey (keyWith kV d))
     (hacc : ∃ G : DomainSep.KeyedInput → Digest,
       (aiurProfile kV).verifyBytesPinnedWeakOf G n.1 n.2.1 (proofMessagesBytes n.2.2) n.2.2 = true)
-    (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true) {idx : ℕ} {d : Digest8}
+    (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true) {idx : ℕ} {d : Digest16}
     (hcl : ClaimsFor idx d n.2.1)
     (hs : BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod
       (aiurProfile kV).bounds (pinnedBatchOf n.2.2).batch.preamble) :

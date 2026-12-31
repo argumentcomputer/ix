@@ -147,7 +147,7 @@ structure Statement (G : Domain) where
   accept : G.H → Attempt → Prop
   rows : G.D → Rows
 
-def leaf (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest8) : Statement G where
+def leaf (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest16) : Statement G where
   vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedBatchSharedWithCap G.steps G.chunks G.rows rowCap G.seed key
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ BatchLogDegLE 23 p ∧
@@ -269,7 +269,7 @@ and claim chain are public inputs fixed before sampling the shared oracle.
 The leaf budget includes all queries made during extraction. -/
 theorem single_outer_ixvm_qrom (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget k : ℕ} {ε : ℝ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget k : ℕ} {ε : ℝ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -278,7 +278,7 @@ theorem single_outer_ixvm_qrom (V : Type*) [Ix.Kernel.SetTheory V]
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
     (fit : c.Fits budget)
-    (d : Digest8) {last : Statement G}
+    (d : Digest16) {last : Statement G}
     (chain : Chain (leaf c key idx rowCap d) budget last Q (k+1) ε)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) ≤

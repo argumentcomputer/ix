@@ -215,7 +215,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -227,7 +227,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -238,7 +238,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -249,7 +249,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -260,7 +260,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -352,7 +352,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R17"
@@ -361,7 +361,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R18"
@@ -370,7 +370,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R19"
@@ -379,7 +379,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R20"
@@ -397,7 +397,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R22"
@@ -406,7 +406,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R23"
@@ -415,7 +415,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:checkPinnedLiteralRoles"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards",
        "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]

@@ -24,11 +24,11 @@ target satisfiability witness:
    lossless conversion between `ParamsEntry.VerifyParams` (`List UInt8`) and
    `IxCCAiur.IxVM.VerifyParams` (`Wire.ByteList`), automatic `WireLift.ByteListOk`, exact
    equivalence between `IxCCAiur.IxVM.blake3PureWords` and `Address.blake3Pure`, and
-   Goldilocks `ZMod` digest recovery (`d = ⟨d0.val, ..., d7.val⟩`). All collision disjuncts are
+   Goldilocks `ZMod` digest recovery (`d = ⟨⟨d0.val, ..., d7.val⟩, ⟨d8.val, ..., d15.val⟩⟩`). All collision disjuncts are
    strictly run-scoped to the witness `p` actually hashed by the accepted run (no global
    `Blake3Collision` existential).
 2. **Non-empty `BigNatPlan` ↔ `ParamsDesc` bridge (`paramsBigRepClean`, `btvr_of_tvr_closed`):**
-   computable check ensuring the 7 `VerifyParams` wrapper types, 8 digest arguments, and `Nat`
+   computable check ensuring the 7 `VerifyParams` wrapper types, 16 digest arguments, and `Nat`
    return of `root` stay at their base representations under `(cert, plan)`, lifting
    `ParamsEntry.paramsAndDigest_to_tvrs_valsOk` into `BTVRs` and composing
    `ParamsEntry.paramsEntry_eval_root_N` + `BigNatChainBridge` with call-depth-relative
@@ -47,7 +47,7 @@ target satisfiability witness:
    `BigNat` + `FirChain`, eliminating the universal `hclock` hypothesis from the fused pipeline.
 4. **Parametric translator agreement (`CD3RootAgreement`) & `IxCC.Recheck.StructuredFront`:**
    connects `Fir.run front.fir k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`
-   to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0 ... d.w7 = 1` via
+   to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.lo.w0 ... d.hi.w7 = 1` via
    `IxCC.Recheck.verify_of_fir_run_one`.
 5. **Top-level end-to-end headlines (`ixvmC_sound`, `ixvmC_sound_of_rowCap`, `ixvmC_sound_of_minFuel55`,
    `ixvmC_sound_of_compileAndReplayParCertified`, `ixvmC_sound_inlineFuse`,
@@ -58,7 +58,7 @@ target satisfiability witness:
    conditional on their explicit compiler, precompile-contract (`BigBoundSoundRelative`,
    `BigPtrEqClockBudgetRelative`, `U32WorldSpecBounded`), translator (`CD3RootAgreement`), and
    `hfuel` hypotheses, lift an accepted Goldilocks grouped depth-checked trace to
-   `∃ p, IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)` — directly wiring
+   `∃ p, IxVMKernelConclusion V p (goldilocksDigestWords d0..d15)` — directly wiring
    `IxCCAiur.IxVM.VerifySemantics.{verify_selfContained_semantic,verify_contains_semantic}` so
    `IxVMKernelConclusion` is strictly non-vacuous (`env.consts ≠ []` plus full claim-tied
    semantics) at the top-level headline (with `ixvmC_sound_consumer_ref` binding
@@ -116,7 +116,7 @@ open IxCC.AiurBackend.WitnessIO
    streamToDataByteListFn)
 open IxCC.AiurBackend.ParamsEntry
   (ParamsDesc ParamsReadersWorld ParamsStreamReadersWorld VerifyParams
-   digestToNats digestToFields digestAllLt32
+   digestToNats claimDigestToNats digestToFields claimDigestAllLt32
    firEncParams firEncDigestArgs paramsEntryParamNames
    paramsEntryBody paramsEntryFn paramsEntryStreamBody paramsEntryStreamFn
    checkU32Name checkU32Body checkU32Fn
@@ -157,7 +157,7 @@ open IxCC.AiurBackend.InlineFuseDriverBridge
    evalFn_unfusedWorld_to_source evalFn_unfusedWorldExcept_to_source
    U32WorldSpecBounded inlineFuseDepthBound
    inlineFuse_driver_entry_backward_bounded inlineFuse_driver_entry_backward_except_bounded)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 
 /-- Goldilocks base field (`p = 2^64 - 2^32 + 1`). -/
 abbrev G : Type := Aiur.Library.U32.Goldilocks.F
@@ -202,13 +202,12 @@ theorem paramsByteListOk_toPureVerifyParams (p : ParamsEntry.VerifyParams) :
     exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
 
 /-- `IxCCAiur.IxVM.b2m16PureAddr64` coincides with `WireLift.addr64OfAddress` of
-`Address.blake3Pure` (`Address.b2m16Pure`, 64 B) on the decoded `ByteArray`, and its low 256-bit
-half coincides with `WireLift.digestWordsOfAddress`. -/
-theorem b2m16PureAddr64_lo_eq_digestWordsOfAddress (bs : IxCCAiur.IxVM.Wire.ByteList) :
-    (IxCCAiur.IxVM.b2m16PureAddr64 bs).lo =
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress
+`Address.blake3Pure` (`Address.b2m16Pure`, 64 B) on the decoded `ByteArray`. -/
+theorem b2m16PureAddr64_eq_addr64OfAddress (bs : IxCCAiur.IxVM.Wire.ByteList) :
+    IxCCAiur.IxVM.b2m16PureAddr64 bs =
+      IxCCAiur.IxVM.WireLift.addr64OfAddress
         (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)) :=
-  (IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure bs).symm
+  IxCCAiur.IxVM.WireLift.b2m16PureAddr64_eq_addr64OfAddr bs
 
 /-- Matching `b2m16PureAddr64 bs` against a 64-byte `Address` yields exact
 `Address.blake3Pure` (`Address.b2m16Pure`) equality on `byteArrayOfByteList bs`. -/
@@ -223,14 +222,14 @@ def allSuppliedBlobs (p : IxCCAiur.IxVM.VerifyParams) : List IxCCAiur.IxVM.Wire.
   p.claim :: (p.consts.map Prod.snd ++ p.blobs.map Prod.snd ++ p.roles.map Prod.snd ++
     p.trees.map Prod.snd ++ p.advice.map Prod.snd)
 
-/-- Explicit run-scoped 256-bit claim-prefix `B2M16` collision (`packDigest8F (Address.blake3Pure _)`)
+/-- Explicit run-scoped 256-bit claim-prefix `B2M16` collision (`packDigest16F (Address.blake3Pure _)`)
 between a prover-supplied byte string in `p` and a consumer reference byte string `refBytes`. -/
 def CollidesWith (p : IxCCAiur.IxVM.VerifyParams) (refBytes : ByteArray) : Prop :=
   ∃ raw ∈ allSuppliedBlobs p,
     IxCCAiur.IxVM.Wire.byteArrayOfByteList raw ≠ refBytes ∧
-    Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+    Ix.Cert.Aggr.CompiledLeaf.packDigest16F
         (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw)) =
-      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure refBytes)
+      Ix.Cert.Aggr.CompiledLeaf.packDigest16F (Address.blake3Pure refBytes)
 
 /-- Decoded `ByteArray` list of every prover-supplied byte blob in `p` (claim + tables). -/
 def suppliedBlobBytes (p : IxCCAiur.IxVM.VerifyParams) : List ByteArray :=
@@ -254,16 +253,16 @@ theorem runHashedCollision_of_collidesWith {p : IxCCAiur.IxVM.VerifyParams}
     List.mem_map.mpr ⟨raw, hmem, rfl⟩,
     refBytes, List.mem_append_right _ List.mem_cons_self, hne, heq⟩
 
-/-- If `(b2m16PureAddr64 p.claim).lo` matches the digest words of `Address.blake3Pure refBytes`,
+/-- If `b2m16PureAddr64 p.claim` matches the digest words of `Address.blake3Pure refBytes`,
 then either `byteArrayOfByteList p.claim = refBytes` or `CollidesWith p refBytes`. -/
 theorem claim_eq_or_collides {p : IxCCAiur.IxVM.VerifyParams} {refBytes : ByteArray}
-    (hhash : (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo =
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refBytes)) :
+    (hhash : IxCCAiur.IxVM.b2m16PureAddr64 p.claim =
+      IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure refBytes)) :
     IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = refBytes ∨ CollidesWith p refBytes := by
   by_cases hEq : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = refBytes
   · exact Or.inl hEq
   · refine Or.inr ⟨p.claim, List.mem_cons_self, hEq, ?_⟩
-    exact IxCCAiur.IxVM.PartitionGlue.packDigest8F_eq_of_b2m16Lo_eq hhash
+    exact IxCCAiur.IxVM.PartitionGlue.packDigest16F_eq_of_b2m16_eq hhash
 
 /-- An Aiur source value representing the empty tuple `.tuple []` is itself `.tuple []`. -/
 theorem represents_tuple_nil_eq {F : Type} {rom : Aiur.ROM F} {heap : Heap F}
@@ -272,70 +271,47 @@ theorem represents_tuple_nil_eq {F : Type} {rom : Aiur.ROM F} {heap : Heap F}
   cases h with
   | tuple items => cases items; rfl
 
-/-- Canonical `DigestWords` reconstructed from 8 Goldilocks field elements. -/
-def goldilocksDigestWords (d0 d1 d2 d3 d4 d5 d6 d7 : G) : DigestWords :=
-  { w0 := d0.val, w1 := d1.val, w2 := d2.val, w3 := d3.val,
-    w4 := d4.val, w5 := d5.val, w6 := d6.val, w7 := d7.val }
+/-- Canonical `Addr64` reconstructed from 16 Goldilocks field elements. -/
+def goldilocksDigestWords (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G) : Addr64 :=
+  ⟨⟨d0.val, d1.val, d2.val, d3.val, d4.val, d5.val, d6.val, d7.val⟩,
+      ⟨d8.val, d9.val, d10.val, d11.val, d12.val, d13.val, d14.val, d15.val⟩⟩
 
 private theorem goldilocks_val_eq_of_lt32 {n : Nat} {x : G}
     (hn : n < 2 ^ 32) (hx : x = (n : G)) : x.val = n := by
   subst hx
   exact ZMod.val_natCast_of_lt (Nat.lt_trans hn (by decide))
 
-/-- Recover exact `DigestWords` identity `d = goldilocksDigestWords d0..d7` from
-`[d0..d7] = digestToFields d` and `digestAllLt32 d`. -/
-theorem digestWords_eq_goldilocks {d0 d1 d2 d3 d4 d5 d6 d7 : G} {d : DigestWords}
-    (hds : [d0, d1, d2, d3, d4, d5, d6, d7] = digestToFields (F := G) d)
-    (hlt : digestAllLt32 d) :
-    d = goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 ∧
-    digestAllLt32 (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hlt
-  simp only [digestToFields, digestToNats, List.map, List.cons.injEq, and_true] at hds
-  obtain ⟨e0, e1, e2, e3, e4, e5, e6, e7⟩ := hds
-  have v0 := goldilocks_val_eq_of_lt32 h0 e0
-  have v1 := goldilocks_val_eq_of_lt32 h1 e1
-  have v2 := goldilocks_val_eq_of_lt32 h2 e2
-  have v3 := goldilocks_val_eq_of_lt32 h3 e3
-  have v4 := goldilocks_val_eq_of_lt32 h4 e4
-  have v5 := goldilocks_val_eq_of_lt32 h5 e5
-  have v6 := goldilocks_val_eq_of_lt32 h6 e6
-  have v7 := goldilocks_val_eq_of_lt32 h7 e7
-  have hd : d = goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 := by
-    cases d
-    simp only [goldilocksDigestWords, DigestWords.mk.injEq] at v0 v1 v2 v3 v4 v5 v6 v7 ⊢
-    exact ⟨v0.symm, v1.symm, v2.symm, v3.symm, v4.symm, v5.symm, v6.symm, v7.symm⟩
-  exact ⟨hd, hd ▸ ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩⟩
+/-- Recover exact `Addr64` identity `d = goldilocksDigestWords d0..d15` from
+`[d0..d15] = digestToFields d` and `claimDigestAllLt32 d`. -/
+theorem digestWords_eq_goldilocks {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G} {d : Addr64}
+    (hds : [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15] = digestToFields (F := G) d)
+    (hlt : claimDigestAllLt32 d) :
+    d = goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 ∧
+    claimDigestAllLt32 (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
+  have hd : d = goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 := by
+    rcases d with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+    obtain ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7⟩,
+      ⟨h8, h9, h10, h11, h12, h13, h14, h15⟩⟩ := hlt
+    simp only [digestToFields, claimDigestToNats, digestToNats, List.cons_append, List.nil_append,
+      List.map, List.cons.injEq, and_true] at hds
+    obtain ⟨e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15⟩ := hds
+    simp only [goldilocksDigestWords, Addr64.mk.injEq, DigestWords.mk.injEq]
+    exact ⟨⟨(goldilocks_val_eq_of_lt32 h0 e0).symm, (goldilocks_val_eq_of_lt32 h1 e1).symm, (goldilocks_val_eq_of_lt32 h2 e2).symm, (goldilocks_val_eq_of_lt32 h3 e3).symm, (goldilocks_val_eq_of_lt32 h4 e4).symm, (goldilocks_val_eq_of_lt32 h5 e5).symm, (goldilocks_val_eq_of_lt32 h6 e6).symm, (goldilocks_val_eq_of_lt32 h7 e7).symm⟩,
+      ⟨(goldilocks_val_eq_of_lt32 h8 e8).symm, (goldilocks_val_eq_of_lt32 h9 e9).symm, (goldilocks_val_eq_of_lt32 h10 e10).symm, (goldilocks_val_eq_of_lt32 h11 e11).symm, (goldilocks_val_eq_of_lt32 h12 e12).symm, (goldilocks_val_eq_of_lt32 h13 e13).symm, (goldilocks_val_eq_of_lt32 h14 e14).symm, (goldilocks_val_eq_of_lt32 h15 e15).symm⟩⟩
+  exact ⟨hd, hd ▸ hlt⟩
 
-/-- Convert `Address` into 8 Goldilocks field elements matching `digestWordsOfAddress`. -/
+/-- Convert the full address into sixteen Goldilocks field elements. -/
 def addressToGoldilocksWords (a : Address) :
-    G × G × G × G × G × G × G × G :=
-  let d := IxCCAiur.IxVM.WireLift.digestWordsOfAddress a
-  ((d.w0 : G), (d.w1 : G), (d.w2 : G), (d.w3 : G),
-   (d.w4 : G), (d.w5 : G), (d.w6 : G), (d.w7 : G))
+    G × G × G × G × G × G × G × G × G × G × G × G × G × G × G × G :=
+  let d := IxCCAiur.IxVM.WireLift.addr64OfAddress a
+  ((d.lo.w0 : G), (d.lo.w1 : G), (d.lo.w2 : G), (d.lo.w3 : G), (d.lo.w4 : G), (d.lo.w5 : G), (d.lo.w6 : G), (d.lo.w7 : G), (d.hi.w0 : G), (d.hi.w1 : G), (d.hi.w2 : G), (d.hi.w3 : G), (d.hi.w4 : G), (d.hi.w5 : G), (d.hi.w6 : G), (d.hi.w7 : G))
 
-/-- For any 64-byte `Address`, `goldilocksDigestWords` of `addressToGoldilocksWords a`
-recovers `WireLift.digestWordsOfAddress a` exactly. -/
+/-- Decoding the public words recovers both halves of any 64-byte address exactly. -/
 theorem goldilocksDigestWords_addressToGoldilocksWords {a : Address} (hsz : a.hash.size = 64) :
     let ws := addressToGoldilocksWords a
-    goldilocksDigestWords ws.1 ws.2.1 ws.2.2.1 ws.2.2.2.1 ws.2.2.2.2.1
-      ws.2.2.2.2.2.1 ws.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2 =
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress a := by
-  have hok := IxCCAiur.IxVM.WireLift.digestWordsOk_ofAddress64 hsz
-  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hok
-  dsimp only [addressToGoldilocksWords, goldilocksDigestWords]
-  cases hd : IxCCAiur.IxVM.WireLift.digestWordsOfAddress a with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
-    rw [hd] at h0 h1 h2 h3 h4 h5 h6 h7
-    dsimp only at h0 h1 h2 h3 h4 h5 h6 h7
-    have v0 := goldilocks_val_eq_of_lt32 h0 (rfl : ((w0 : G) = (w0 : G)))
-    have v1 := goldilocks_val_eq_of_lt32 h1 (rfl : ((w1 : G) = (w1 : G)))
-    have v2 := goldilocks_val_eq_of_lt32 h2 (rfl : ((w2 : G) = (w2 : G)))
-    have v3 := goldilocks_val_eq_of_lt32 h3 (rfl : ((w3 : G) = (w3 : G)))
-    have v4 := goldilocks_val_eq_of_lt32 h4 (rfl : ((w4 : G) = (w4 : G)))
-    have v5 := goldilocks_val_eq_of_lt32 h5 (rfl : ((w5 : G) = (w5 : G)))
-    have v6 := goldilocks_val_eq_of_lt32 h6 (rfl : ((w6 : G) = (w6 : G)))
-    have v7 := goldilocks_val_eq_of_lt32 h7 (rfl : ((w7 : G) = (w7 : G)))
-    simp only [v0, v1, v2, v3, v4, v5, v6, v7]
+    goldilocksDigestWords ws.1 ws.2.1 ws.2.2.1 ws.2.2.2.1 ws.2.2.2.2.1 ws.2.2.2.2.2.1 ws.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 =
+      IxCCAiur.IxVM.WireLift.addr64OfAddress a := by
+  apply (digestWords_eq_goldilocks rfl (IxCCAiur.IxVM.WireLift.addr64Ok_ofAddress hsz)).1.symm
 
 /-! ## Section 2: `ParamsDesc` ↔ `BTVR` Bridge for Non-Empty `BigNatPlan` -/
 
@@ -561,9 +537,9 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
     {root : FunId} {fd : Fun} (hfun : P.fun? root = some fd)
     {desc : ParamsDesc} (hdesc : desc.matches P cert root = true)
     (hclean : paramsBigRepClean P cert plan desc root = true)
-    {h : Heap F} {p : ParamsEntry.VerifyParams} {vp : SourceValue F} {d : DigestWords}
+    {h : Heap F} {p : ParamsEntry.VerifyParams} {vp : SourceValue F} {d : Addr64}
     (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
-    (hParams : ParamsEntry.ParamsRel desc h p vp) (hDig : digestAllLt32 d) :
+    (hParams : ParamsEntry.ParamsRel desc h p vp) (hDig : claimDigestAllLt32 d) :
     BTVRs P cert plan (bigFast P cert) h
       (paramBigReps cert plan (bigFast P cert) root fd)
       (firEncParams P desc p :: firEncDigestArgs d)
@@ -614,65 +590,64 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
     cases hps : (cert.fn root).params with
     | nil => rw [hps] at hMatch; cases hMatch
     | cons shP r1 =>
-      cases r1 with
-      | nil => rw [hps] at hMatch; cases hMatch
-      | cons s0 r2 =>
-        cases r2 with
-        | nil => rw [hps] at hMatch; cases hMatch
-        | cons s1 r3 =>
-          cases r3 with
-          | nil => rw [hps] at hMatch; cases hMatch
-          | cons s2 r4 =>
-            cases r4 with
-            | nil => rw [hps] at hMatch; cases hMatch
-            | cons s3 r5 =>
-              cases r5 with
-              | nil => rw [hps] at hMatch; cases hMatch
-              | cons s4 r6 =>
-                cases r6 with
-                | nil => rw [hps] at hMatch; cases hMatch
-                | cons s5 r7 =>
-                  cases r7 with
-                  | nil => rw [hps] at hMatch; cases hMatch
-                  | cons s6 r8 =>
-                    cases r8 with
-                    | nil => rw [hps] at hMatch; cases hMatch
-                    | cons s7 r9 =>
-                      cases r9 with
-                      | cons _ _ => rw [hps] at hMatch; cases hMatch
-                      | nil =>
-                        rw [hps] at hMatch
-                        simp only [Bool.and_eq_true] at hMatch
-                        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩ := hMatch
-                        have hU32Clean : ∀ s, ParamsEntry.u32ShapeOk P cert (scanFeatures P) s = true →
-                            CleanRep (paramsDataIds desc) (repOf P cert (scanFeatures P) s) := by
-                          intro s hs
-                          unfold ParamsEntry.u32ShapeOk at hs
-                          cases s with
-                          | nat =>
-                            have heq : repOf P cert (scanFeatures P) .nat = .nat natLimit :=
-                              of_decide_eq_true hs
-                            rw [heq]; trivial
-                          | natLt b =>
-                            have heq : repOf P cert (scanFeatures P) (.natLt b) = .nat b :=
-                              (of_decide_eq_true hs).2
-                            rw [heq]; trivial
-                          | _ => cases hs
-                        have hPRep : repOf P cert (scanFeatures P) shP = .data desc.params.dataId := by
-                          unfold ParamsEntry.dataShapeOk at hP
-                          exact (of_decide_eq_true hP).2
-                        intro r hr
-                        simp only [List.map, List.mem_cons, List.not_mem_nil, or_false] at hr
-                        rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-                        · rw [hPRep]; simp [CleanRep, paramsDataIds]
-                        · exact hU32Clean _ hs0
-                        · exact hU32Clean _ hs1
-                        · exact hU32Clean _ hs2
-                        · exact hU32Clean _ hs3
-                        · exact hU32Clean _ hs4
-                        · exact hU32Clean _ hs5
-                        · exact hU32Clean _ hs6
-                        · exact hU32Clean _ hs7
+      rcases r1 with _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, _ | ⟨s4, _ | ⟨s5, _ | ⟨s6, _ | ⟨s7, _ | ⟨s8, _ | ⟨s9, _ | ⟨s10, _ | ⟨s11, _ | ⟨s12, _ | ⟨s13, _ | ⟨s14, _ | ⟨s15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch; cases hMatch
+      · rw [hps] at hMatch
+        simp only [Bool.and_eq_true] at hMatch
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩, hs8⟩, hs9⟩, hs10⟩, hs11⟩, hs12⟩, hs13⟩, hs14⟩, hs15⟩ := hMatch
+        have hU32Clean : ∀ s, ParamsEntry.u32ShapeOk P cert (scanFeatures P) s = true →
+            CleanRep (paramsDataIds desc) (repOf P cert (scanFeatures P) s) := by
+          intro s hs
+          unfold ParamsEntry.u32ShapeOk at hs
+          cases s with
+          | nat =>
+            have heq : repOf P cert (scanFeatures P) .nat = .nat natLimit :=
+              of_decide_eq_true hs
+            rw [heq]; trivial
+          | natLt b =>
+            have heq : repOf P cert (scanFeatures P) (.natLt b) = .nat b :=
+              (of_decide_eq_true hs).2
+            rw [heq]; trivial
+          | _ => cases hs
+        have hPRep : repOf P cert (scanFeatures P) shP = .data desc.params.dataId := by
+          unfold ParamsEntry.dataShapeOk at hP
+          exact (of_decide_eq_true hP).2
+        intro r hr
+        simp only [List.map, List.mem_cons, List.not_mem_nil, or_false] at hr
+        rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+        · rw [hPRep]; simp [CleanRep, paramsDataIds]
+        · exact hU32Clean _ hs0
+        · exact hU32Clean _ hs1
+        · exact hU32Clean _ hs2
+        · exact hU32Clean _ hs3
+        · exact hU32Clean _ hs4
+        · exact hU32Clean _ hs5
+        · exact hU32Clean _ hs6
+        · exact hU32Clean _ hs7
+        · exact hU32Clean _ hs8
+        · exact hU32Clean _ hs9
+        · exact hU32Clean _ hs10
+        · exact hU32Clean _ hs11
+        · exact hU32Clean _ hs12
+        · exact hU32Clean _ hs13
+        · exact hU32Clean _ hs14
+        · exact hU32Clean _ hs15
+      · rw [hps] at hMatch; cases hMatch
   have hRetEq : retBigRep cert plan (bigFast P cert) root =
       .base (repOf P cert (scanFeatures P) (cert.fn root).ret) := by
     unfold retBigRep
@@ -784,10 +759,10 @@ theorem paramsEntry_backward_big_bound_firChain_bounded [DecidableEq F]
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
       ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      claimDigestAllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
@@ -1119,21 +1094,21 @@ theorem paramsEntry_inlineFuse_big_bound_firChain (fc : FieldCompatible64 F)
       BigBoundSoundRelative P4 cert bigPlan
         (unfusedWorld sPruned.world lpRun.program.functions) g chip bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
-    {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h' : Heap F}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : F} {h' : Heap F}
     (hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
       (bigFast P4 cert).isPtrData dId = true →
       BTVR P4 cert bigPlan (bigFast P4 cert) h' (.base (.data dId)) v w →
       firValCtorDepth v ≤ valCap)
     (ev : EvalFnN sPruned.world depth (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h')
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      [d0, d1, d2, d3, d4, d5, d6, d7] = digestToFields (F := F) d ∧
-      digestAllLt32 d ∧
+      [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15] = digestToFields (F := F) d ∧
+      claimDigestAllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
@@ -1162,7 +1137,7 @@ theorem paramsEntry_inlineFuse_big_bound_firChain (fc : FieldCompatible64 F)
     rfl
   have evUnfused : EvalFnN (unfusedWorld sPruned.world lpRun.program.functions)
       (inlineFuseDepthBound u32D depth) (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h' :=
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h' :=
     inlineFuse_driver_entry_backward_bounded hdrv spec0 hEntryMem hfoEntry rfl ev
   exact paramsEntry_backward_big_bound_firChain_bounded hc fc lwOrig hbc hixOrig
     hfun hsz hplan hexp0 desc hdesc hclean hentryOrig hreadersOrig hbud hBound hEmpty hcap
@@ -1209,21 +1184,21 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
       BigBoundSoundRelative P4 cert bigPlan
         (unfusedWorldExcept skip sPruned.world lpRun.program.functions) g chip bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
-    {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h' : Heap F}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : F} {h' : Heap F}
     (hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
       (bigFast P4 cert).isPtrData dId = true →
       BTVR P4 cert bigPlan (bigFast P4 cert) h' (.base (.data dId)) v w →
       firValCtorDepth v ≤ valCap)
     (ev : EvalFnN sPruned.world depth (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h')
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      [d0, d1, d2, d3, d4, d5, d6, d7] = digestToFields (F := F) d ∧
-      digestAllLt32 d ∧
+      [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15] = digestToFields (F := F) d ∧
+      claimDigestAllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
@@ -1254,7 +1229,7 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
     rfl
   have evUnfused : EvalFnN (unfusedWorldExcept skip sPruned.world lpRun.program.functions)
       (inlineFuseDepthBound u32D depth) (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h' :=
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h' :=
     inlineFuse_driver_entry_backward_except_bounded hdrv spec0 hEntryMem hfoEntry rfl ev
   exact paramsEntry_backward_big_bound_firChain_bounded hc fc lwOrig hbc hixOrig
     hfun hsz hplan hexp0 desc hdesc hclean hentryOrig hreadersOrig hbud hBound hEmpty hcap
@@ -1343,22 +1318,22 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
           lpOrig desc.byteListDesc ((bindings.map Prod.fst).map funName) f13Spec? stageBSpecs)
         g chip bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
-    {d0 d1 d2 d3 d4 d5 d6 d7 : F} {h' : Heap F}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : F} {h' : Heap F}
     (hcap : ∀ (hOrig' : Heap F), StreamElimBridge.ShadowHeap desc.byteListDesc h' hOrig' →
       ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
         (bigFast P4 cert).isPtrData dId = true →
         BTVR P4 cert bigPlan (bigFast P4 cert) hOrig' (.base (.data dId)) v w →
         firValCtorDepth v ≤ valCap)
     (ev : EvalFnN sPruned.world depth (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h')
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D depth +
         Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      [d0, d1, d2, d3, d4, d5, d6, d7] = digestToFields (F := F) d ∧
-      digestAllLt32 d ∧
+      [d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15] = digestToFields (F := F) d ∧
+      claimDigestAllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
@@ -1388,7 +1363,7 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
     obtain ⟨_, _, rfl⟩ := hpr
     rfl
   have evUnfused : EvalFnN wOpt (inlineFuseDepthBound u32D depth) (qualified entryName)
-      ([d0, d1, d2, d3, d4, d5, d6, d7].map .field) [] (.tuple []) h' :=
+      ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map .field) [] (.tuple []) h' :=
     inlineFuse_driver_entry_backward_except_bounded hdrv spec0 hEntryMem hfoEntry rfl ev
   obtain ⟨p, d, vpOpt, hOpt1, dRoot, hlt, hds, hdLt, hKeys, hHints, hStreamRel, evRootOpt⟩ :=
     paramsEntry_stream_eval_root_N hixOpt hreadersOpt hentryOpt evUnfused
@@ -1531,28 +1506,29 @@ end InlineFuseParams
 
 /-- **Parametric Translator Agreement Contract (`CD3RootAgreement`):**
 States that for every well-formed structured parameter record `p : ParamsEntry.VerifyParams`
-(`p.allKeysLt32 ∧ p.allHintsLt56`) and 32-bit digest `d : DigestWords` (`digestAllLt32 d`),
+(`p.allKeysLt32 ∧ p.allHintsLt56`) and 32-bit digest `d : DigestWords` (`claimDigestAllLt32 d`),
 there exist source arguments `srcArgs : List IxCC.Src.Value` aligned with
 `firEncParams P4 desc p :: firEncDigestArgs d` via `IxCC.Recheck.StructuredArgs`, covered
-by `front.CoveredFO cfg c idx 9`, such that running the translated `IxCC.Src` program at
-`srcRoot` terminates and reads back to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0..d.w7`. -/
+by `front.CoveredFO cfg c idx 17`, such that running the translated `IxCC.Src` program at
+`srcRoot` terminates and reads back to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.lo.w0..d.hi.w7`. -/
 structure CD3RootAgreement
     (cfg : IxCC.Recheck.Config) (Psrc : IxCC.Src.Program) (c : IxCC.Recheck.Cert)
     (front : IxCC.Recheck.FrontFir) (idx : Nat) (srcRoot : IxCC.Src.CId)
     (desc : ParamsDesc) (P4 : Program) : Prop where
-  covered : front.CoveredFO cfg c idx 9
-  agrees : ∀ (p : ParamsEntry.VerifyParams) (d : DigestWords),
-    p.allKeysLt32 → p.allHintsLt56 → digestAllLt32 d →
+  covered : front.CoveredFO cfg c idx 17
+  agrees : ∀ (p : ParamsEntry.VerifyParams) (d : Addr64),
+    p.allKeysLt32 → p.allHintsLt56 → claimDigestAllLt32 d →
     ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
       IxCC.Recheck.StructuredArgs front srcArgs (firEncParams P4 desc p :: firEncDigestArgs d) ∧
       IxCC.Src.run front.src kSrc srcRoot srcArgs = .ok vSrc ∧
       IxCC.Src.readbackAll front.src vSrc =
         some (.nat (IxCCAiur.IxVM.verify (toPureVerifyParams p)
-          d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7))
+          d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+            d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7))
 
 /-- Bridge a terminating `Fir.run front.fir k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`
 through `IxCC.Recheck.verify_of_fir_run_one` and `CD3RootAgreement` to
-`IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0..d.w7 = 1`. -/
+`IxCCAiur.IxVM.verify (toPureVerifyParams p) d.lo.w0..d.hi.w7 = 1`. -/
 theorem verify_eq_one_of_fir_run_one
     {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
     {front : IxCC.Recheck.FrontFir} {idx : Nat} {rootAddr : IxCC.Ixon.Address}
@@ -1561,12 +1537,13 @@ theorem verify_eq_one_of_fir_run_one
     (hsrc : front.src.roots[idx]? = some (rootAddr, srcRoot))
     (hexp : front.fir.exports[idx]? = some root)
     (hCD3 : CD3RootAgreement cfg Psrc c front idx srcRoot desc P4)
-    {p : ParamsEntry.VerifyParams} {d : DigestWords}
-    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : digestAllLt32 d)
+    {p : ParamsEntry.VerifyParams} {d : Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : claimDigestAllLt32 d)
     {k : Nat}
     (hrun : IxCC.Fir.run front.fir k root (firEncParams P4 desc p :: firEncDigestArgs d) =
       .ok (.lit (.nat 1))) :
-    IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
+    IxCCAiur.IxVM.verify (toPureVerifyParams p) d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 := by
   obtain ⟨srcArgs, kSrc, vSrc, hArgs, hSrcRun, hRb⟩ := hCD3.agrees p d hKeys hHints hdLt
   exact IxCC.Recheck.verify_of_fir_run_one hFront hsrc hexp hArgs hCD3.covered
     ⟨kSrc, vSrc, hSrcRun, hRb⟩ hrun
@@ -1576,8 +1553,8 @@ Captures the full non-vacuous semantic verdict established by an accepted compil
 on public digest words `d` in an arbitrary set theory `V`:
 1. `p : ParamsEntry.VerifyParams` with `< 2^32` keys, `< 2^56` hints, and valid `< 256`
    claim bytes `p' := toPureVerifyParams p`;
-2. `IxCCAiur.IxVM.verify p' d.w0..d.w7 = 1`;
-3. `blake3PureWords p'.claim = d` and `(Wire.parseClaimHeader p'.claim).ok = true`;
+2. `IxCCAiur.IxVM.verify p' d.lo.w0..d.hi.w7 = 1`;
+3. `b2m16PureAddr64 p'.claim = d` and `(Wire.parseClaimHeader p'.claim).ok = true`;
 4. For every self-contained kernel-checked claim (`Eval`, `Check`, `CheckEnv`, or `Binding`
    with `claimStoreFrontier = none`), BOTH:
    - the full claim-tied non-vacuous semantic conclusion
@@ -1591,18 +1568,20 @@ on public digest words `d` in an arbitrary set theory `V`:
 5. For every `Contains` claim, the authenticated membership verdict
    `IxCCAiur.IxVM.VerifySemantics.ContainsSemantic p' d`. -/
 def IxVMKernelConclusion (V : Type w) [Ix.Kernel.SetTheory V]
-    (p : ParamsEntry.VerifyParams) (d : DigestWords) : Prop :=
+    (p : ParamsEntry.VerifyParams) (d : Addr64) : Prop :=
   let p' := toPureVerifyParams p
-  digestAllLt32 d ∧
+  claimDigestAllLt32 d ∧
   p.allKeysLt32 ∧
   p.allHintsLt56 ∧
   IxCCAiur.IxVM.WireLift.ByteListOk p'.claim ∧
-  IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-  (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+  IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+  IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
   (IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim).ok = true ∧
   ((let hdr := IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim
     hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding) →
-   IxCCAiur.IxVM.claimStoreFrontier p'.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = none →
+   IxCCAiur.IxVM.claimStoreFrontier p'.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+     d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = none →
    IxCCAiur.IxVM.VerifySemantics.VerifySelfContainedSemantic V p' d ∧
    ∃ env : Ix.Kernel.Env .anon,
      env.consts ≠ [] ∧
@@ -1617,19 +1596,21 @@ def IxVMKernelConclusion (V : Type w) [Ix.Kernel.SetTheory V]
 /-- Discharge `IxVMKernelConclusion` directly from `IxCCAiur.IxVM.verify = 1` via
 `IxCCAiur.IxVM.VerifySemantics.{verify_selfContained_semantic,verify_contains_semantic}`. -/
 theorem ixvmKernelConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory V]
-    {p : ParamsEntry.VerifyParams} {d : DigestWords}
-    (hdLt : digestAllLt32 d) (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
+    {p : ParamsEntry.VerifyParams} {d : Addr64}
+    (hdLt : claimDigestAllLt32 d) (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
     (hv : IxCCAiur.IxVM.verify (toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
     IxVMKernelConclusion V p d := by
   cases d with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
+  | mk lo hi =>
     dsimp only [IxVMKernelConclusion]
-    have hread : ∃ bs, (toPureVerifyParams p).index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ = some bs ∧
+    have hread : ∃ bs, (toPureVerifyParams p).index.readClaim ⟨lo, hi⟩ = some bs ∧
         (IxCCAiur.IxVM.Wire.parseClaimHeader bs).ok = true := by
-      have hv' : IxCCAiur.IxVM.verify (toPureVerifyParams p) w0 w1 w2 w3 w4 w5 w6 w7 = 1 := hv
+      have hv' : IxCCAiur.IxVM.verify (toPureVerifyParams p)
+          lo.w0 lo.w1 lo.w2 lo.w3 lo.w4 lo.w5 lo.w6 lo.w7 hi.w0 hi.w1 hi.w2 hi.w3 hi.w4 hi.w5 hi.w6 hi.w7 = 1 := hv
       unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at hv'
-      cases hrc : (toPureVerifyParams p).index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
+      cases hrc : (toPureVerifyParams p).index.readClaim ⟨lo, hi⟩ with
       | none => rw [hrc] at hv'; exact False.elim (Nat.zero_ne_one hv')
       | some bs =>
         rw [hrc] at hv'; dsimp only at hv'
@@ -1804,7 +1785,7 @@ theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Progra
     (Nat.le_trans (by decide : 2 ^ 39 * 2 ^ 15 + 2 ^ 54 ≤ 2 ^ 55) hminFuel)
 
 /-- **Primary Goldilocks End-to-End `ixvmC_sound` Theorem (Call-Depth-Relative Bounds & ROM Pigeonhole):**
-Given an accepted Goldilocks grouped depth-checked circuit trace for `Prog::<entryName>(d0..d7)`
+Given an accepted Goldilocks grouped depth-checked circuit trace for `Prog::<entryName>(d0..d15)`
 under:
 - Certified `Aiur.Optimized.ModulesArtifact prepared` + `Physical.Prepared.DepthCertified`
   (`rows.length ≤ 2^39`, `cfg.bits ≤ 24`),
@@ -1819,7 +1800,7 @@ under:
 - Front-end recheck (`IxCC.Recheck.runFir`) and parametric translator agreement (`CD3RootAgreement`),
 
 there exists a structured parameter witness `p : ParamsEntry.VerifyParams` satisfying
-`IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)`. -/
+`IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)`. -/
 theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
     {P0 P1 P2 P3 P4 : Program}
     {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
@@ -1862,7 +1843,7 @@ theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -1874,7 +1855,7 @@ theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -1884,7 +1865,7 @@ theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside hrows
@@ -1904,7 +1885,7 @@ theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
   obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -1959,7 +1940,7 @@ theorem ixvmC_sound_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -1972,7 +1953,7 @@ theorem ixvmC_sound_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
     (hRowCapLe39 : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -1986,7 +1967,7 @@ theorem ixvmC_sound_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
       slackCap)
     (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
     selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
     hexpFront hCD3 valid signed rooted outside (hrows.trans hRowCapLe39) checked arguments decoded
@@ -2040,7 +2021,7 @@ theorem ixvmC_sound_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2052,7 +2033,7 @@ theorem ixvmC_sound_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -2066,7 +2047,7 @@ theorem ixvmC_sound_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
     selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
     hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded hbud hBound hEmpty
@@ -2162,7 +2143,7 @@ theorem ixvmC_sound_of_compileAndReplayParCertified (V : Type w) [Ix.Kernel.SetT
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).circuit.system
@@ -2179,7 +2160,7 @@ theorem ixvmC_sound_of_compileAndReplayParCertified (V : Type w) [Ix.Kernel.SetT
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues
       (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified prepared compCfg perChipDegreeBudget logBlowup extDegree isZk hcomp).specialized.program.enums =
       some (.tuple []))
@@ -2199,7 +2180,7 @@ theorem ixvmC_sound_of_compileAndReplayParCertified (V : Type w) [Ix.Kernel.SetT
         Aiur.Trace.compileAndReplayParCertified prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+        IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨hValid, hEqOk⟩ := compiledOfCertified_spec prepared compCfg perChipDegreeBudget
     logBlowup extDegree isZk hcomp
   exact ⟨hValid, hEqOk,
@@ -2276,7 +2257,7 @@ theorem ixvmC_sound_inlineFuse (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2287,12 +2268,12 @@ theorem ixvmC_sound_inlineFuse (V : Type w) [Ix.Kernel.SetTheory V]
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside bound
@@ -2313,7 +2294,7 @@ theorem ixvmC_sound_inlineFuse (V : Type w) [Ix.Kernel.SetTheory V]
   obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -2386,7 +2367,7 @@ theorem ixvmC_sound_inlineFuse_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2398,7 +2379,7 @@ theorem ixvmC_sound_inlineFuse_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
     (hRowCapLe39 : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
       (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
@@ -2407,7 +2388,7 @@ theorem ixvmC_sound_inlineFuse_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
       slackCap)
     (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_inlineFuse V hc prepared hlow hbc hRunTier hRunSub hKp hix hdrv spec0 compiled
     physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc
     hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront hCD3
@@ -2478,7 +2459,7 @@ theorem ixvmC_sound_inlineFuse_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2489,7 +2470,7 @@ theorem ixvmC_sound_inlineFuse_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hminFuel : 2 ^ 55 ≤ minFuel)
     (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
@@ -2498,7 +2479,7 @@ theorem ixvmC_sound_inlineFuse_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_inlineFuse V hc prepared hlow hbc hRunTier hRunSub hKp hix hdrv spec0 compiled
     physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc
     hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront hCD3
@@ -2570,7 +2551,7 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2581,12 +2562,12 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside bound
@@ -2607,7 +2588,7 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
   obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -2679,7 +2660,7 @@ theorem ixvmC_sound_inlineFuse_except_of_rowCap (V : Type w) [Ix.Kernel.SetTheor
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2691,7 +2672,7 @@ theorem ixvmC_sound_inlineFuse_except_of_rowCap (V : Type w) [Ix.Kernel.SetTheor
     (hRowCapLe39 : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
       (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
@@ -2700,7 +2681,7 @@ theorem ixvmC_sound_inlineFuse_except_of_rowCap (V : Type w) [Ix.Kernel.SetTheor
       slackCap)
     (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_inlineFuse_except V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv spec0
     compiled physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc
     hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront
@@ -2773,7 +2754,7 @@ theorem ixvmC_sound_inlineFuse_except_of_minFuel55 (V : Type w) [Ix.Kernel.SetTh
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2784,7 +2765,7 @@ theorem ixvmC_sound_inlineFuse_except_of_minFuel55 (V : Type w) [Ix.Kernel.SetTh
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hminFuel : 2 ^ 55 ≤ minFuel)
     (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
@@ -2793,7 +2774,7 @@ theorem ixvmC_sound_inlineFuse_except_of_minFuel55 (V : Type w) [Ix.Kernel.SetTh
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_inlineFuse_except V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv spec0
     compiled physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc
     hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront
@@ -2870,7 +2851,7 @@ theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -2881,12 +2862,12 @@ theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside bound
@@ -2909,7 +2890,7 @@ theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
   obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -2998,7 +2979,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -3009,12 +2990,12 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     (bound : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside bound
@@ -3040,7 +3021,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
   obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -3113,7 +3094,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.Se
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -3125,7 +3106,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.Se
     (hRowCapLe39 : rowCap ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
       (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
@@ -3134,7 +3115,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.Se
       slackCap)
     (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_inlineFuse_except_alias V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv
     spec0 compiled physical certified bits groupPlan activated selected hAlias hfun hsz hplan hexp0
     desc hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc
@@ -3143,22 +3124,22 @@ theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.Se
 
 /-- **Run-Scoped Consumer Reference-Claim Soundness (`ixvmC_sound_consumer_ref_of_conclusion`, `S3`/`A2-F5`):**
 Given consumer reference claim bytes `refClaim : ByteArray` whose BLAKE3 digest words equal
-`goldilocksDigestWords d0..d7` and any `IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)`,
-concludes BOTH `IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)` (holding on `p` in
+`goldilocksDigestWords d0..d15` and any `IxVMKernelConclusion V p (goldilocksDigestWords d0..d15)`,
+concludes BOTH `IxVMKernelConclusion V p (goldilocksDigestWords d0..d15)` (holding on `p` in
 both branches!) AND that EITHER `p` itself exhibits an explicit BLAKE3 collision against
 `refClaim` (`CollidesWith (toPureVerifyParams p) refClaim`) OR `p.claim` equals `refClaim`
 byte-for-byte. -/
 theorem ixvmC_sound_consumer_ref_of_conclusion (V : Type w) [Ix.Kernel.SetTheory V]
-    {p : ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {p : ParamsEntry.VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {refClaim : ByteArray}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refClaim) =
-      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
-    (hConc : IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) :
-    IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
+    (hConc : IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) :
+    IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) ∧
       (CollidesWith (toPureVerifyParams p) refClaim ∨
         IxCCAiur.IxVM.Wire.byteArrayOfByteList (toPureVerifyParams p).claim = refClaim) := by
-  have hhash : (IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim).lo =
-      IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refClaim) :=
+  have hhash : IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim =
+      IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure refClaim) :=
     hConc.2.2.2.2.2.1.trans hRef.symm
   rcases claim_eq_or_collides hhash with hEq | hCol
   · exact ⟨hConc, Or.inr hEq⟩
@@ -3166,9 +3147,9 @@ theorem ixvmC_sound_consumer_ref_of_conclusion (V : Type w) [Ix.Kernel.SetTheory
 
 /-- **End-to-End Run-Scoped Consumer Reference-Claim Soundness (`ixvmC_sound_consumer_ref`, `S3`/`A2-F5`):**
 Composes `ixvmC_sound` directly with consumer reference claim bytes `refClaim : ByteArray`:
-from an accepted Goldilocks circuit proof on `d0..d7` matching `Address.blake3Pure refClaim`,
+from an accepted Goldilocks circuit proof on `d0..d15` matching `Address.blake3Pure refClaim`,
 yields the concrete witness `p` extracted from the trace such that `IxVMKernelConclusion V p d`
-(including `verify (toPureVerifyParams p) d = 1` and `blake3PureWords p'.claim = d`) holds in
+(including `verify (toPureVerifyParams p) d = 1` and `b2m16PureAddr64 p'.claim = d`) holds in
 BOTH branches, and EITHER `CollidesWith (toPureVerifyParams p) refClaim` (a collision specifically
 between what the accepted run hashed and `refClaim`) OR `byteArrayOfByteList p'.claim = refClaim`. -/
 theorem ixvmC_sound_consumer_ref (V : Type w) [Ix.Kernel.SetTheory V]
@@ -3213,7 +3194,7 @@ theorem ixvmC_sound_consumer_ref (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : G}
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message G}
@@ -3225,7 +3206,7 @@ theorem ixvmC_sound_consumer_ref (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -3235,10 +3216,10 @@ theorem ixvmC_sound_consumer_ref (V : Type w) [Ix.Kernel.SetTheory V]
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim : ByteArray}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refClaim) =
-      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure refClaim) =
+      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) ∧
       (CollidesWith (toPureVerifyParams p) refClaim ∨
         IxCCAiur.IxVM.Wire.byteArrayOfByteList (toPureVerifyParams p).claim = refClaim) := by
   obtain ⟨p, hConc⟩ := ixvmC_sound V hc prepared lw hbc hix compiled physical certified bits
@@ -3283,13 +3264,13 @@ def IxVMLeafRunOk (V : Type w) [Ix.Kernel.SetTheory V]
     (claimDigest : Address) (hashedBlobs : List ByteArray) : Prop :=
   ∃ p : ParamsEntry.VerifyParams,
     hashedBlobs = suppliedBlobBytes (toPureVerifyParams p) ∧
-    IxVMKernelConclusion V p (IxCCAiur.IxVM.WireLift.digestWordsOfAddress claimDigest)
+    IxVMKernelConclusion V p (IxCCAiur.IxVM.WireLift.addr64OfAddress claimDigest)
 
 /-- **Compiled-Leaf Verdict (`IxVMLeafVerdict`):**
 Semantic verdict delivered by an accepted compiled `IxVM` leaf proof on
 `(claimDigest, claimBytes, claim, hashedBlobs)`: there exists a structured parameter witness `p`
 whose supplied byte blobs equal `hashedBlobs`, whose pure claim bytes equal `claimBytes`
-verbatim, decoding to `claim`, and satisfying `IxVMKernelConclusion V p (digestWordsOfAddress claimDigest)`
+verbatim, decoding to `claim`, and satisfying `IxVMKernelConclusion V p (addr64OfAddress claimDigest)`
 in set theory `V`. -/
 def IxVMLeafVerdict (V : Type w) [Ix.Kernel.SetTheory V]
     (claimDigest : Address) (claimBytes : ByteArray) (claim : Ix.Claim)
@@ -3298,7 +3279,7 @@ def IxVMLeafVerdict (V : Type w) [Ix.Kernel.SetTheory V]
     hashedBlobs = suppliedBlobBytes (toPureVerifyParams p) ∧
     IxCCAiur.IxVM.Wire.byteArrayOfByteList (toPureVerifyParams p).claim = claimBytes ∧
     Ix.Claim.de claimBytes = .ok claim ∧
-    IxVMKernelConclusion V p (IxCCAiur.IxVM.WireLift.digestWordsOfAddress claimDigest)
+    IxVMKernelConclusion V p (IxCCAiur.IxVM.WireLift.addr64OfAddress claimDigest)
 
 /-- **Compiled-Leaf Circuit Extraction Witness (`CompiledLeafCircuitWitness`):**
 Abstracts the STARK verifier-to-`groupPlan.checkMemo` extraction step for a compiled leaf
@@ -3333,7 +3314,7 @@ structure CompiledLeafCircuitWitness
       groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok () ∧
       Aiur.DecodesValues compiled.specialized.program.enums wires
         (Aiur.entryValues ([ws.1, ws.2.1, ws.2.2.1, ws.2.2.2.1, ws.2.2.2.2.1,
-          ws.2.2.2.2.2.1, ws.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2].map Aiur.Value.field)) ∧
+          ws.2.2.2.2.2.1, ws.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, ws.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2].map Aiur.Value.field)) ∧
       output.decode compiled.specialized.program.enums = some (.tuple []) ∧
       ixvmGroupedClockBound compiled rom rows.length
         bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel
@@ -3407,11 +3388,11 @@ theorem compiledLeafSound_of_ixvmC (V : Type w) [Ix.Kernel.SetTheory V]
       hBound hEmpty hFuel
     have hDigEq := goldilocksDigestWords_addressToGoldilocksWords hszDig
     rw [hDigEq] at hConc
-    have hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure claimBytes) =
-        IxCCAiur.IxVM.WireLift.digestWordsOfAddress claimDigest :=
-      congrArg IxCCAiur.IxVM.WireLift.digestWordsOfAddress hHash
-    have hClaimHash : (IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim).lo =
-        IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure claimBytes) :=
+    have hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure claimBytes) =
+        IxCCAiur.IxVM.WireLift.addr64OfAddress claimDigest :=
+      congrArg IxCCAiur.IxVM.WireLift.addr64OfAddress hHash
+    have hClaimHash : IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim =
+        IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure claimBytes) :=
       hConc.2.2.2.2.2.1.trans hRef.symm
     refine ⟨suppliedBlobBytes (toPureVerifyParams p), ⟨p, rfl, hConc⟩, ?_⟩
     rcases claim_eq_or_collides hClaimHash with hEq | hCol
@@ -3516,6 +3497,12 @@ theorem ixvmC_aggregated_root_sharded_model (V : Type w) [Ix.Kernel.SetTheory V]
       hFront hP0 hsrc hexpFront hCD3 hbud hBound hEmpty hExt)
     hPart hCoh hS t
 
+theorem verifiedAt_of_conclusion {V : Type w} [Ix.Kernel.SetTheory V]
+    {p : ParamsEntry.VerifyParams} {a : Address}
+    (h : IxVMKernelConclusion V p (IxCCAiur.IxVM.WireLift.addr64OfAddress a)) :
+    IxCCAiur.IxVM.PartitionGlue.VerifiedAt (toPureVerifyParams p) a :=
+  h.2.2.2.2.1
+
 private theorem shardLeafInputs_of_runOk (V : Type w) [Ix.Kernel.SetTheory V] {b : Address}
     {shardSpecs : List (ByteArray × Ix.Claim)}
     (hShards : ∀ pr ∈ shardSpecs,
@@ -3528,18 +3515,18 @@ private theorem shardLeafInputs_of_runOk (V : Type w) [Ix.Kernel.SetTheory V] {b
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk s.params ∧
         Ix.Claim.de s.claimBytes = .ok s.claim ∧
         IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b s.claim ∧
-        (let d := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes)
-         IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+        (IxCCAiur.IxVM.PartitionGlue.VerifiedAt s.params (Address.blake3Pure s.claimBytes)) ∧
         ∃ ps : ParamsEntry.VerifyParams,
           s.params = toPureVerifyParams ps ∧
           IxVMKernelConclusion V ps
-            (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) := by
+            (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) := by
   induction shardSpecs with
   | nil =>
     exact ⟨[], rfl, fun _ h => nomatch h⟩
   | cons hd tl ih =>
     rcases hd with ⟨cb, cl⟩
     obtain ⟨hDe, hScope, _, pHd, _, hConcHd⟩ := hShards (cb, cl) List.mem_cons_self
+    dsimp only at hConcHd
     obtain ⟨shardsTl, hMapTl, hAllTl⟩ :=
       ih (fun pr hmem => hShards pr (List.mem_cons_of_mem (cb, cl) hmem))
     let sHd : IxCCAiur.IxVM.PartitionGlue.ShardLeafInput :=
@@ -3548,7 +3535,7 @@ private theorem shardLeafInputs_of_runOk (V : Type w) [Ix.Kernel.SetTheory V] {b
     intro s hs
     rcases List.mem_cons.mp hs with rfl | hmem
     · exact ⟨paramsByteListOk_toPureVerifyParams pHd, hDe, hScope,
-        hConcHd.2.2.2.2.1, pHd, rfl, hConcHd⟩
+        verifiedAt_of_conclusion hConcHd, pHd, rfl, hConcHd⟩
     · exact hAllTl s hmem
 
 /-- **Real Closed-Ordered Partition Gluing from Accepted `IxVMLeafRunOk` Witnesses (`S2`/`A3-F3`):**
@@ -3577,11 +3564,11 @@ theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       IxVMKernelConclusion V pBind
-        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         IxVMKernelConclusion V ps
-          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -3603,7 +3590,7 @@ theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
       IxCCAiur.IxVM.PartitionGlue.VerifiedPartition (toPureVerifyParams pBind) bindRef b shards :=
     { bindOk := paramsByteListOk_toPureVerifyParams pBind
       bindDe := hBindDe
-      bindVer := hConcBind.2.2.2.2.1
+      bindVer := verifiedAt_of_conclusion hConcBind
       shardsValid := fun s hs =>
         let ⟨hok, hde, hsc, hver, _⟩ := hShardFacts s hs
         ⟨hok, hde, hsc, hver⟩ }
@@ -3697,11 +3684,11 @@ theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V
       (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
       shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
       IxVMKernelConclusion V pBind
-        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+        (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure bindRef)) ∧
       (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
         s.params = toPureVerifyParams ps ∧
         IxVMKernelConclusion V ps
-          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+          (IxCCAiur.IxVM.WireLift.addr64OfAddress (Address.blake3Pure s.claimBytes))) ∧
       (IxCCAiur.IxVM.PartitionGlue.HashedCollision
           (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
             (shards.map fun s => (s.params, s.claimBytes))) ∨
@@ -3763,8 +3750,8 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 /-! ## Section 7: Executable Sanity `#guard`s & Mechanical Axiom Fences -/
 
 #guard (paramsDataIds default).length == 7
-#guard (goldilocksDigestWords 0 1 2 3 4 5 6 7) ==
-  { w0 := 0, w1 := 1, w2 := 2, w3 := 3, w4 := 4, w5 := 5, w6 := 6, w7 := 7 }
+#guard (goldilocksDigestWords 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) ==
+  ⟨⟨0, 1, 2, 3, 4, 5, 6, 7⟩, ⟨8, 9, 10, 11, 12, 13, 14, 15⟩⟩
 #guard (allSuppliedBlobs (toPureVerifyParams default)).length == 1
 #guard (suppliedBlobBytes (toPureVerifyParams default)).length == 1
 

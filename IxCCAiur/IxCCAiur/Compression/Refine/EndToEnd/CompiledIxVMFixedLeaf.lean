@@ -19,7 +19,7 @@ open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp baseToFp)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp batchClaimsFp_eq)
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open StarkWire CompressWrapPure AggregatePure
@@ -53,7 +53,7 @@ native claims decoder. The fixed run supplies uniqueness and width. -/
 theorem public_claim (r : Run kb cb pb)
     (h0 : aggrClaimField (aggrOnlyClaim (claims cb)).claim 0 = 1)
     (h1 : aggrClaimField (aggrOnlyClaim (claims cb)).claim 1 = idx) :
-    ∃ d : Digest8, ClaimsFor idx d cb ∧
+    ∃ d : Digest8, ClaimsFor8 idx d cb ∧
       digest32OfDigest8 d = aggrClaimDigest (aggrOnlyClaim (claims cb)).claim 2 := by
   obtain ⟨row, hd, hr⟩ := claim_row r
   let c := (aggrOnlyClaim (claims cb)).claim
@@ -66,8 +66,8 @@ theorem public_claim (r : Run kb cb pb)
 
 /-- The fixed verifier's equality check and canonical decoding bind
 the proof preamble to the public digest. -/
-theorem preamble (r : Run kb cb pb) {d : Digest8} (hc : ClaimsFor idx d cb) :
-    batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp idx d] := by
+theorem preamble (r : Run kb cb pb) {d : Digest8} (hc : ClaimsFor8 idx d cb) :
+    batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp8 idx d] := by
   obtain ⟨a, ha, _, hcl⟩ := r.decoded
   obtain ⟨row, hd, he⟩ := hc
   have hpb : pinnedBatchOf pb = a := by simp [pinnedBatchOf, ha]
@@ -82,7 +82,7 @@ theorem family (r : Run kb cb pb) (weak : verifyBatchBytesPinnedWeak kb cb pb = 
     (h1 : aggrClaimField (aggrOnlyClaim (claims cb)).claim 1 = idx)
     (hk : kb = encodeKey k) (hd : decodeKey kb = some k)
     (hr : k.preprocessedCommit = some #[root]) :
-    ∃ d : Digest8, ClaimsFor idx d cb ∧
+    ∃ d : Digest8, ClaimsFor8 idx d cb ∧
       digest32OfDigest8 d = aggrClaimDigest (aggrOnlyClaim (claims cb)).claim 2 ∧
       familyGateWeak (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true ∧
       batchPolicyOk k (proofMessagesBytes pb) pb = true := by

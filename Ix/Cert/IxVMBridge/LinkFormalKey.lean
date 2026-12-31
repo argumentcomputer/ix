@@ -41,8 +41,8 @@ to the source message of `verify_claim`, outside the depth names, whose wires de
 `verify_claim(d)` at entry index `idx`, and which passes the shape and context checks. -/
 structure RootFacts {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
     (callableId : String → Nat) (idx : ℕ) where
-  rootOf : Digest8 → Message Fp
-  wiresOf : Digest8 → List (WireValue Fp)
+  rootOf : Digest16 → Message Fp
+  wiresOf : Digest16 → List (WireValue Fp)
   output : WireValue Fp
   result : Value Fp
   signed : ∀ d, Erasure.Signed cert.compiled.system ⟨IxVM_A.entry, wiresOf d, output⟩

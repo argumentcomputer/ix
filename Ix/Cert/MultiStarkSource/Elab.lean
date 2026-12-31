@@ -66,44 +66,45 @@ private def emit (name : Name) (type value : Lean.Expr) : CommandElabM Unit := d
 /-- Emit the prepared program `program` under `ns`, its tables being
 `Aiur.Library.U8.StaticTables.genericTables`. A function equal to one of `shared` (by name) is
 emitted as that function's constant under `sharedNs`. -/
-def emitPreparedWith [ToExpr F] (ns : Name) (program : Generic.Program F)
-    (shared : List (Generic.Function F)) (sharedNs : Name) : CommandElabM Unit := do
-  let fieldType := mkConst ``MultiStark.F
-  let functionType := mkApp (mkConst ``Generic.Function) fieldType
-  let mut functions : Array Lean.Expr := #[]
-  for func in program.functions do
-    let name := functionName ns func.name
-    let value := match shared.find? (·.name == func.name) with
-      | some g => if g == func then mkConst (functionName sharedNs func.name) else toExpr func
-      | none => toExpr func
-    emit name functionType value
-    functions := functions.push (mkConst name)
-  let functionList := functions.foldr
-    (fun f tail => mkApp3 (mkConst ``List.cons [0]) functionType f tail)
-    (mkApp (mkConst ``List.nil [0]) functionType)
-  let sections := [
-    ("functions", mkApp (mkConst ``List [0]) functionType, functionList),
-    ("enums", toTypeExpr (List Generic.EnumDecl), toExpr program.enums),
-    ("structs", toTypeExpr (List Generic.StructDecl), toExpr program.structs),
-    ("maps", toTypeExpr (List Generic.MapDecl), toExpr program.maps),
-    ("aliases", toTypeExpr (List Generic.AliasDecl), toExpr program.aliases),
-    ("consts", mkApp (mkConst ``List [0]) (mkApp (mkConst ``Generic.ConstDecl) fieldType),
-      toExpr program.consts)]
-  for (name, type, value) in sections do
-    emit (ns.str name) type value
-  let value := mkAppN (mkConst ``Generic.Program.mk) #[fieldType,
-    mkConst (ns.str "functions"), mkConst (ns.str "enums"), mkConst (ns.str "structs"),
-    mkConst ``Aiur.Library.U8.StaticTables.genericTables, mkConst (ns.str "maps"), mkConst (ns.str "aliases"),
-    mkConst (ns.str "consts")]
-  emit (ns.str "program") (mkApp (mkConst ``Generic.Program) fieldType) value
+def emitPreparedWith (quoteField : ToExpr F) (ns : Name) (program : Generic.Program F)
+    (shared : List (Generic.Function F)) (sharedNs : Name) : CommandElabM Unit :=
+  letI := quoteField
+  do
+    let fieldType := mkConst ``MultiStark.F
+    let functionType := mkApp (mkConst ``Generic.Function) fieldType
+    let mut functions : Array Lean.Expr := #[]
+    for func in program.functions do
+      let name := functionName ns func.name
+      let value := match shared.find? (·.name == func.name) with
+        | some g => if g == func then mkConst (functionName sharedNs func.name) else toExpr func
+        | none => toExpr func
+      emit name functionType value
+      functions := functions.push (mkConst name)
+    let functionList := functions.foldr
+      (fun f tail => mkApp3 (mkConst ``List.cons [0]) functionType f tail)
+      (mkApp (mkConst ``List.nil [0]) functionType)
+    let sections := [
+      ("functions", mkApp (mkConst ``List [0]) functionType, functionList),
+      ("enums", toTypeExpr (List Generic.EnumDecl), toExpr program.enums),
+      ("structs", toTypeExpr (List Generic.StructDecl), toExpr program.structs),
+      ("maps", toTypeExpr (List Generic.MapDecl), toExpr program.maps),
+      ("aliases", toTypeExpr (List Generic.AliasDecl), toExpr program.aliases),
+      ("consts", mkApp (mkConst ``List [0]) (mkApp (mkConst ``Generic.ConstDecl) fieldType),
+        toExpr program.consts)]
+    for (name, type, value) in sections do
+      emit (ns.str name) type value
+    let value := mkAppN (mkConst ``Generic.Program.mk) #[fieldType,
+      mkConst (ns.str "functions"), mkConst (ns.str "enums"), mkConst (ns.str "structs"),
+      mkConst ``Aiur.Library.U8.StaticTables.genericTables, mkConst (ns.str "maps"), mkConst (ns.str "aliases"),
+      mkConst (ns.str "consts")]
+    emit (ns.str "program") (mkApp (mkConst ``Generic.Program) fieldType) value
 
 /-- `emitPreparedWith`, field elements quoted as numerals of `MultiStark.F`. -/
 def emitPrepared (ns : Name) (program : Generic.Program F)
     (shared : List (Generic.Function F)) (sharedNs : Name) : CommandElabM Unit := do
   let quoteField ← liftTermElabM
     (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : F => x.val))
-  letI := quoteField
-  emitPreparedWith ns program shared sharedNs
+  emitPreparedWith quoteField ns program shared sharedNs
 
 /-- The prepared aggregator, and the tables its assembly carries. -/
 def aggregate : Except String (Generic.Source F × List (Generic.Table F)) :=

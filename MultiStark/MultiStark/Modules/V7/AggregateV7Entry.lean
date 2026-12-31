@@ -4,7 +4,7 @@ import Aiur.Modules.Frontend
 
 Top-level entrypoint of `MultiStark.aggregateV7Program`:
 - Verifies the 144-byte `B2M16` `allowed_blob` (`B2M16(ixvm_v7_vk) || verify_idx || B2M16(aggr_v7_vk) || aggr_idx`)
-  on IO channel 3 against `allowed_digest : [Field; 8]` (`B2M16[..32]`).
+  on IO channel 3 against `allowed_digest : [Field; 16]` (all 64 `B2M16` bytes).
 - Dispatches shape `0..20` from IO channel 6 to `AggregationV7` over native Protocol `v7`
   (`F9 00`, `GoldilocksExt5` + `BLAKE2b-512` + Stage-1 pinning) child STARK proofs —
   ZERO `Fp^3` and ZERO `BLAKE3`! -/
@@ -13,12 +13,12 @@ namespace MultiStark.V7
 
 def aggregateV7Entry : Aiur.Modules.Program Nat := aiur⟦
 module MultiStark {
-  fn ix_aggr_v7(allowed_digest: [Field; 8], out_claim_digest: [Field; 8]) -> () {
+  fn ix_aggr_v7(allowed_digest: [Field; 16], out_claim_digest: [Field; 16]) -> () {
       let (aidx, alen) = hint::<(Field, Field)>("stark.io.info", (3, 0));
       assert_eq!(alen, 144,
         "aggr v7: allowed blob must be exactly 144 bytes");
       let allowed_bytes = StarkIO::read_byte_stream(3, aidx, alen);
-      assert_eq!(B2M16::pack_digest(ChallengerV7::b2m16_hash_v7(allowed_bytes)), allowed_digest,
+      assert_eq!(AggregationV7::aggr_pack_digest(ChallengerV7::b2m16_hash_v7(allowed_bytes)), allowed_digest,
         "aggr v7: allowed blob digest mismatch");
       let (ixvm_vk_addr, as1) = AggregationV7::aggr_read_address(allowed_bytes);
       let (verify_idx_limb, as2) = ProofDeserializeV7::read_u64(as1);

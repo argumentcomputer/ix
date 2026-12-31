@@ -1473,7 +1473,7 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor claimFp batchClaimsFp)
 open Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
   Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -1731,7 +1731,7 @@ open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor callableIndexFast)
 open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
@@ -1744,8 +1744,8 @@ open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (CertifiedIxVMLinkedBelow effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
-  (VerifiedIxVMProgramBoundedArgs VerifiedIxVMProgramFields8Bounded IxVMCompiledConclusion
-   rootChecksFields8B rootFactsFields8_of_checks rootFactsFields8_of_checks_result
+  (VerifiedIxVMProgramBoundedArgs VerifiedIxVMProgramFields16Bounded IxVMCompiledConclusion
+   rootChecksFields16B rootFactsFields16_of_checks rootFactsFields16_of_checks_result
    compiledIxVMConclusion_of_fieldPlainBase_bounded)
 open IxCCAiur.IxVM.CompiledEndToEnd (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold)
 open IxCCAiur.IxVM.CompiledDriverBridge
@@ -1904,7 +1904,7 @@ private theorem programLink_of_cert_exact_sg
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
@@ -1962,7 +1962,7 @@ private theorem programLink_of_cert_exact_sg
 
 private theorem verifiedProg_cast_sg
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -1973,7 +1973,7 @@ private theorem verifiedProg_cast_sg
 /-- Compiled-IxVM leaf validity predicate (`SetTheory V`). -/
 def CompiledIxVMLeafValid (V : Type w) [Ix.Kernel.SetTheory V]
     (kA kV : Key) (idxV : ℕ) (n : ByteNode) : Prop :=
-  IsVmNode kA kV n → ∀ dd : Digest8, ClaimsFor idxV dd n.2.1 → IxVMCompiledConclusion V dd
+  IsVmNode kA kV n → ∀ dd : Digest16, ClaimsFor idxV dd n.2.1 → IxVMCompiledConclusion V dd
 
 /-- Compiled-IxVM tree failure event at depth `≤ d`: some kind-0 compiled-IxVM leaf fails
 `IxVMCompiledConclusion V`. -/
@@ -1981,7 +1981,7 @@ def CompiledIxVMTreeFails (V : Type w) [Ix.Kernel.SetTheory V]
     (kA kV : Key) (idxV : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode) (n₀ : ByteNode) (d : ℕ)
     (l : Log ByteAns) : Prop :=
-  ∃ (p : List ℕ) (n : ByteNode) (dd : Digest8),
+  ∃ (p : List ℕ) (n : ByteNode) (dd : Digest16),
     p.length ≤ d ∧ nodeAt children l n₀ p = some n ∧
     IsVmNode kA kV n ∧ ClaimsFor idxV dd n.2.1 ∧ ¬ IxVMCompiledConclusion V dd
 
@@ -1990,12 +1990,12 @@ private theorem compiledIxVMLeafValid_of_vmChildStatement (V : Type w) [Ix.Kerne
     {idV : String → Except String Nat} {certV : CompiledCertOf sourceV entryV idV}
     {exV : Aiur.Execution.Export Fp} {idxV : ℕ}
     {kA kV : Key} {sysV : System Goldilocks Digest}
-    (hProg : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProg : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     {n : ByteNode}
     (hStmt : VmChildStatement kA kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
@@ -2004,9 +2004,9 @@ private theorem compiledIxVMLeafValid_of_vmChildStatement (V : Type w) [Ix.Kerne
   intro hV dd hcl
   rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hrootV
   obtain ⟨_, L, hLres, hLcert⟩ :=
-    programLink_of_cert_exact_sg hbV hexV hkV hsV (rootFactsFields8_of_checks hrootV)
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hrootV)
-  have hProgL : VerifiedIxVMProgramFields8Bounded sourceV entryV L.cert :=
+    programLink_of_cert_exact_sg hbV hexV hkV hsV (rootFactsFields16_of_checks hrootV)
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hrootV)
+  have hProgL : VerifiedIxVMProgramFields16Bounded sourceV entryV L.cert :=
     verifiedProg_cast_sg hLcert hProg
   obtain ⟨hS, hm, hr, hh, ht, hl, hc⟩ := hStmt hV dd hcl
   exact compiledIxVMConclusion_of_fieldPlainBase_bounded V L hProgL hLUnit
@@ -2055,12 +2055,12 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
     {exV : Aiur.Execution.Export Fp} {idxV : ℕ}
     {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    (hProgV : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProgV : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -2161,12 +2161,12 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
     {vkA vkV : ByteArray} {kA kV : Key} {progA : Aiur.Modules.Program Fp}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     (hprog : MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    (hProgV : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProgV : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -2289,11 +2289,11 @@ private theorem driver_strict_to_prog_and_artifact_sg
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2316,7 +2316,7 @@ private theorem driver_strict_to_prog_and_artifact_sg
           MAX_BATCH_ROWS)
         0 constFold = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
-    VerifiedIxVMProgramFields8Bounded l.prepared.environment.source l.entry certV := by
+    VerifiedIxVMProgramFields16Bounded l.prepared.environment.source l.entry certV := by
   obtain ⟨hMand, hPtr⟩ := strictOk_parts_sg hStrict
   have hCut := certifiedCutoverChecks_opt_implies_hyps l fuelEraseMin false rootIdx (some fr) constFold hMand
   obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
@@ -2348,11 +2348,11 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2366,7 +2366,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
     (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hDepthCap :
       groupedCallDepth MAX_BATCH_ROWS
         certV.compiled.inlined.program.functions.length
@@ -2479,11 +2479,11 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7, .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2498,7 +2498,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
     (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hDepthCap :
       groupedCallDepth MAX_BATCH_ROWS
         certV.compiled.inlined.program.functions.length

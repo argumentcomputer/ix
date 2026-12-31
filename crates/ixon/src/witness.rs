@@ -13,8 +13,8 @@
 //!
 //! | ch | payload                         | key                         |
 //! |----|---------------------------------|-----------------------------|
-//! | 0  | claim wire bytes                | packed `blake3(claim)` (8 words) |
-//! | 1  | assumption tree serialization   | tree root (32 bytes)        |
+//! | 0  | claim wire bytes                | packed B2M16(claim) (16 words) |
+//! | 1  | assumption tree serialization   | tree root (64 bytes)        |
 //! | 2  | constant wire bytes             | constant address            |
 //! | 3  | reducibility hint, numeric tag  | definition address          |
 //! | 4  | blob bytes                      | blob address                |
@@ -97,15 +97,15 @@ pub const MODEL_CHANNEL: u8 = 7;
 /// The key a stream is stored under.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StreamKey {
-  /// A claim digest, keyed as the eight packed words `verify_claim`
+  /// A claim digest, keyed as the sixteen packed words `verify_claim`
   /// receives as its public input.
   ClaimDigest(Address),
-  /// A content address, keyed as its 32 bytes.
+  /// A content address, keyed as its 64 bytes.
   Address(Address),
 }
 
 impl StreamKey {
-  /// The key as field-sized words: eight packed little-endian `u32`s for
+  /// The key as field-sized words: sixteen packed little-endian `u32`s for
   /// a claim digest, one word per byte for an address.
   pub fn words(&self) -> Vec<u64> {
     match self {
@@ -117,12 +117,9 @@ impl StreamKey {
   }
 }
 
-/// An address as eight little-endian packed `u32` words: the
-/// `verify_claim` public input and the channel 0 key. Matches the
-/// in-circuit `b3_pack`.
-pub fn packed_digest_words(addr: &Address) -> [u64; 8] {
-  let words = addr.as_bytes().as_chunks::<4>().0;
-  std::array::from_fn(|i| u64::from(u32::from_le_bytes(words[i])))
+/// The full `verify_claim` public input and the channel 0 key.
+pub fn packed_digest_words(addr: &Address) -> [u64; 16] {
+  addr.packed_words()
 }
 
 /// A stream payload before field-element expansion.
@@ -179,7 +176,7 @@ pub struct ClaimWitness {
 
 impl ClaimWitness {
   /// The `verify_claim` public input.
-  pub fn digest_words(&self) -> [u64; 8] {
+  pub fn digest_words(&self) -> [u64; 16] {
     packed_digest_words(&self.digest)
   }
 }
@@ -648,16 +645,15 @@ mod tests {
 
   #[test]
   fn packed_digest_words_are_little_endian_u32() {
-    let addr = Address::hash(b"digest");
+    let addr = Address::from_bytes(std::array::from_fn(|i| i as u8));
     let words = packed_digest_words(&addr);
-    let bytes = addr.as_bytes();
-    assert_eq!(
-      words[1],
-      u64::from(bytes[4])
-        | u64::from(bytes[5]) << 8
-        | u64::from(bytes[6]) << 16
-        | u64::from(bytes[7]) << 24
-    );
+    assert_eq!(words.len(), 16);
+    assert_eq!(StreamKey::ClaimDigest(addr).words(), words);
+    let bytes: Vec<_> = words
+      .into_iter()
+      .flat_map(|w| u32::try_from(w).unwrap().to_le_bytes())
+      .collect();
+    assert_eq!(bytes, addr.as_bytes().as_slice());
   }
 
   #[test]

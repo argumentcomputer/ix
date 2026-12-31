@@ -286,7 +286,7 @@ def semanticSuite : IO UInt32 := do
   let cacheKeyBindsVk := leftKey != Aggr.aggregateCacheKey
     (selfVk.set! 0 (selfVk.data[0]! + 1)) childRecursionParameters leftOuter
   let cacheKeyBindsVersion := leftKey != Aggr.aggregateCacheKey
-    selfVk childRecursionParameters leftOuter 1
+    selfVk childRecursionParameters leftOuter 2
   let repeated07 : Nat := 506381209866536711
   let cacheVectorParameters : Aggr.RecursionParameters := {
     commitment := Aiur.defaultCommitmentParameters
@@ -301,7 +301,7 @@ def semanticSuite : IO UInt32 := do
   let cacheKeyMatchesRustVector :=
     toString (Aggr.aggregateCacheKey "vk".toUTF8
       cacheVectorParameters #[.ofNat 1, .ofNat 2, .ofNat 3]) ==
-      "4479a4dec2f96c7d5acba4d1d50605ec9ffb6300dbf868c757455016345ee395d612492f682cba8066489c76264a17fa820f50f32a29dd183c8039234a4d1fbb"
+      "78eb78a957afa0606d1135c185ae5cf2eec8306c4ad42bca9f82e36007d9cafad76507a3eb44c07eb69648b3dcb53fca817f39650609f34c71720ccf14ce0911"
 
   let ops : Array Ix.Shard.AggregationTree.FoldOp :=
     #[.leaf 0, .leaf 1, .join 0 1]
@@ -832,12 +832,12 @@ def semanticSuite : IO UInt32 := do
       defaultFriEncodingStable
     itBool "FRI and commitment overrides independently change recursion identity"
       recursionParametersIndependent
-    itBool "aggregate cache version is 2" (Aggr.aggregateCacheVersion == 2)
+    itBool "aggregate cache version is 3" (Aggr.aggregateCacheVersion == 3)
     itBool "aggregate cache key is stable for identical inputs" cacheKeyStable
     itBool "aggregate cache key binds the uniform outer claim" cacheKeyBindsOuter
     itBool "aggregate cache key binds recursion FRI parameters" cacheKeyBindsFri
     itBool "aggregate cache key binds the recursion verifying key" cacheKeyBindsVk
-    itBool "aggregate cache key rejects version-1 entries" cacheKeyBindsVersion
+    itBool "aggregate cache key rejects version-2 entries" cacheKeyBindsVersion
     itBool "Rust and Lean aggregate cache identity share a fixed vector"
       cacheKeyMatchesRustVector
     itBool "wrap-first specs precompute every uniform claim and cache key"

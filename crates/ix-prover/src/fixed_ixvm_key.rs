@@ -1,16 +1,16 @@
 //! Detection, metadata extraction, and fail-closed verification for fixed-`kind=0`
 //! `IxVM` verifying-key aggregation programs compiled by `MultiStark.FixedIxvmKey`
-//! (`stark-export export-trace --aggregate --ixvm-vk <vk>`).
+//! (`stark-export export-trace --aggregate-v7 --ixvm-vk <vk>`).
 //!
-//! A fixed-`IxVM`-VK aggregation artifact preserves the exact `MultiStark::ix_aggr`
-//! 16-word `allowed_digest || claim_digest` ABI while baking the `kind = 0` (`IxVM`)
+//! A fixed-`IxVM`-VK aggregation artifact preserves the exact `MultiStark::ix_aggr_v7`
+//! 32-word `allowed_digest || claim_digest` ABI while baking the `kind = 0` (`IxVM`)
 //! verifying key into six static `FixedIxvmKey::key_*` lookup tables and asserting
-//! `ixvm_vk_digest == DIGEST_0..7` in-circuit (`FixedIxvmKey::assert_vk_digest`).
+//! `ixvm_vk_digest == DIGEST_0..15` in-circuit (`FixedIxvmKey::assert_vk_digest`).
 //! `kind = 1` (`ix_aggr` internal nodes) and Shape 17 (`aggr_dynamic_link`) still
 //! verify their verifying keys dynamically via `SystemDeserialize` / `StarkVerifier`.
 //!
 //! Nothing here weakens circuit soundness (0 TCB): in-circuit assertions still
-//! enforce `DIGEST_0..7` and every table-backed constraint/lookup check, while
+//! enforce `DIGEST_0..15` and every table-backed constraint/lookup check, while
 //! out-of-circuit detection lets `Formal`, `ix-prover`, and the CLI:
 //! 1. Fail closed immediately if an `aggr` artifact pins a different `IxVM` VK than
 //!    the loaded `IxVM` system (or pinned `tools/formal-aiur.keys` digest), and
@@ -142,7 +142,7 @@ impl FixedIxvmKeyInfo {
   /// - `Ok(Some(info))` if `program` is a well-formed fixed-`IxVM`-VK aggregator
   ///   whose tables and all three `assert_vk_digest` sites are mutually consistent.
   /// - `Err(_)` (fail-closed) if any `FixedIxvmKey` marker is present but required
-  ///   maps, table shapes, or `DIGEST_0..7` assertions are missing or inconsistent.
+  ///   maps, table shapes, or `DIGEST_0..15` assertions are missing or inconsistent.
   ///
   /// `tlimb_values` must have the `buildTlimbs` layout of `19 + 7 * n` rows:
   /// - rows 0-3 are `3, 2, 0, 1`, row 11 (stage-1 pinning) is `1`, and rows
@@ -1899,10 +1899,11 @@ mod tests {
     let grouping_prog = crate::load_program(Path::new(GROUPING_FIXTURE)).unwrap();
     let memory_prog = crate::load_program(Path::new(MEMORY_FIXTURE)).unwrap();
     let grouping_v6 = load_system(GROUPING_FIXTURE);
-    let grouping_v7 =
-      V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).unwrap();
-    let memory_v7 =
-      V7System::prepare(&memory_prog, V7Parameters::INNER_DEFAULT).unwrap();
+    // The old binary preset is rejected before system preparation.
+    assert!(V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).is_err());
+    let params = crate::v7::DEFAULT_E2E_V7_PARAMETERS;
+    let grouping_v7 = V7System::prepare(&grouping_prog, params).unwrap();
+    let memory_v7 = V7System::prepare(&memory_prog, params).unwrap();
     let grouping_vk = grouping_v7.vk_bytes().unwrap();
     let memory_vk = memory_v7.vk_bytes().unwrap();
 

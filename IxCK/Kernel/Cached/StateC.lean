@@ -2504,34 +2504,26 @@ theorem level_substPW_of_isIdLevelSubstS {ks : List LevelParam} {us : List Level
   rw [hfn]
   exact PropWhen.bindZ_unit pw
 
+-- Use induction in the proof term. The equation compiler would otherwise
+-- emit separate recursive definitions that project binder display fields.
 theorem instantiateLevelParams_of_isIdLevelSubstS {ks : List LevelParam} {us : List Level}
-    (h : isIdLevelSubstS ks us = true) : ∀ (e : Expr md), e.instantiateLevelParams ks us = e
-  | .bvar _ => rfl
-  | .fvar _ ty => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty]
-  | .sort u => by simp only [Expr.instantiateLevelParams, level_subst_of_isIdLevelSubstS h u]
-  | .const _ vs => by
+    (h : isIdLevelSubstS ks us = true) : ∀ (e : Expr md), e.instantiateLevelParams ks us = e := by
+  intro e
+  induction e with
+  | bvar _ | lit _ => rfl
+  | fvar _ ty ih | proj _ _ ty ih => simp only [Expr.instantiateLevelParams, ih]
+  | sort u => simp only [Expr.instantiateLevelParams, level_subst_of_isIdLevelSubstS h u]
+  | const _ vs =>
     simp only [Expr.instantiateLevelParams]
     congr 1
     induction vs with
     | nil => rfl
     | cons v vs ih => simp only [List.map_cons, level_subst_of_isIdLevelSubstS h v, ih]
-  | .app f a => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h f,
-      instantiateLevelParams_of_isIdLevelSubstS h a]
-  | .lam ty body m => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
-      instantiateLevelParams_of_isIdLevelSubstS h body, level_substPW_of_isIdLevelSubstS h m.pw]
-  | .forallE ty body m => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
-      instantiateLevelParams_of_isIdLevelSubstS h body, level_substPW_of_isIdLevelSubstS h m.pw]
-  | .letE ty val body _ => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h ty,
-      instantiateLevelParams_of_isIdLevelSubstS h val,
-      instantiateLevelParams_of_isIdLevelSubstS h body]
-  | .lit _ => rfl
-  | .proj _ _ sub => by
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_isIdLevelSubstS h sub]
+  | app f a ihf iha => simp only [Expr.instantiateLevelParams, ihf, iha]
+  | lam ty body m iht ihb | forallE ty body m iht ihb =>
+    simp only [Expr.instantiateLevelParams, iht, ihb, level_substPW_of_isIdLevelSubstS h m.pw]
+  | letE ty val body _ iht ihv ihb =>
+    simp only [Expr.instantiateLevelParams, iht, ihv, ihb]
 
 theorem level_subst_of_not_hasParam {ks : List LevelParam} {us : List Level} :
     ∀ {u : Level}, levelHasParam u = false → Level.subst ks us u = u
@@ -2548,16 +2540,24 @@ theorem level_subst_of_not_hasParam {ks : List LevelParam} {us : List Level} :
     simp only [Level.subst, level_subst_of_not_hasParam h.1, level_subst_of_not_hasParam h.2]
 
 theorem instantiateLevelParams_of_not_hasLP {ks : List LevelParam} {us : List Level} :
-    ∀ {e : Expr md}, e.hasLP = false → e.instantiateLevelParams ks us = e
-  | .bvar _, _ => rfl
-  | .lit _, _ => rfl
-  | .fvar _ ty, h => by
+    ∀ {e : Expr md}, e.hasLP = false → e.instantiateLevelParams ks us = e := by
+  intro e
+  induction e with
+  | bvar _ | lit _ => intro _; rfl
+  | fvar _ ty ih =>
+    intro h
     simp only [Expr.hasLP_fvar] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h]
-  | .sort u, h => by
+    simp only [Expr.instantiateLevelParams, ih h]
+  | proj _ _ ty ih =>
+    intro h
+    simp only [Expr.hasLP_proj] at h
+    simp only [Expr.instantiateLevelParams, ih h]
+  | sort u =>
+    intro h
     simp only [Expr.hasLP_sort] at h
     simp only [Expr.instantiateLevelParams, level_subst_of_not_hasParam h]
-  | .const _ vs, h => by
+  | const _ vs =>
+    intro h
     simp only [Expr.hasLP_const] at h
     simp only [Expr.instantiateLevelParams]
     congr 1
@@ -2566,25 +2566,22 @@ theorem instantiateLevelParams_of_not_hasLP {ks : List LevelParam} {us : List Le
     | cons v vs ih =>
       simp only [levelsHaveParam, Bool.or_eq_false_iff] at h
       simp only [List.map_cons, level_subst_of_not_hasParam h.1, ih h.2]
-  | .app f a, h => by
+  | app f a ihf iha =>
+    intro h
     simp only [Expr.hasLP_app, Bool.or_eq_false_iff] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1,
-      instantiateLevelParams_of_not_hasLP h.2]
-  | .lam ty body m, h => by
+    simp only [Expr.instantiateLevelParams, ihf h.1, iha h.2]
+  | lam ty body m iht ihb =>
+    intro h
     simp only [Expr.hasLP_lam, Bool.or_eq_false_iff] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
-      instantiateLevelParams_of_not_hasLP h.1.2, Level.substPW_eq_self h.2]
-  | .forallE ty body m, h => by
+    simp only [Expr.instantiateLevelParams, iht h.1.1, ihb h.1.2, Level.substPW_eq_self h.2]
+  | forallE ty body m iht ihb =>
+    intro h
     simp only [Expr.hasLP_forallE, Bool.or_eq_false_iff] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
-      instantiateLevelParams_of_not_hasLP h.1.2, Level.substPW_eq_self h.2]
-  | .letE ty val body _, h => by
+    simp only [Expr.instantiateLevelParams, iht h.1.1, ihb h.1.2, Level.substPW_eq_self h.2]
+  | letE ty val body _ iht ihv ihb =>
+    intro h
     simp only [Expr.hasLP_letE, Bool.or_eq_false_iff] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h.1.1,
-      instantiateLevelParams_of_not_hasLP h.1.2, instantiateLevelParams_of_not_hasLP h.2]
-  | .proj _ _ sub, h => by
-    simp only [Expr.hasLP_proj] at h
-    simp only [Expr.instantiateLevelParams, instantiateLevelParams_of_not_hasLP h]
+    simp only [Expr.instantiateLevelParams, iht h.1.1, ihv h.1.2, ihb h.2]
 
 theorem instantiateLevelParams_of_skip {ks : List LevelParam} {us : List Level} {e : Expr md}
     (h : (isIdLevelSubstS ks us || !e.hasLP) = true) :

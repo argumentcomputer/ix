@@ -1025,6 +1025,9 @@ def compiledAggrTests : IO Spec := do
     contains lineHandZk "outerVerify_zk_sound_bits_123_7" &&
     contains lineHandZk "Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7" &&
     !contains lineHandZk "outerVerify_sound" &&
+    contains lineCert "does not establish full-width v7 acceptance" &&
+    contains lineFixed "does not establish full-width v7 acceptance" &&
+    contains lineHand "does not establish full-width v7 acceptance" &&
     contains lineCert "Refine.EndToEnd.CompiledIxVMAggrE2E" &&
     contains lineCert "compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip" &&
     contains lineCert "MultiStarkAggrPcd" &&
@@ -1558,8 +1561,8 @@ def compiledAggrTests : IO Spec := do
     | .error _ => pure false
   let u64le (n : Nat) : ByteArray :=
     ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
-  let allowedWords : Array Nat := #[11, 22, 33, 44, 55, 66, 77, 88]
-  let claimWords : Array Nat := #[1, 0] ++ allowedWords ++ #[1, 2, 3, 4, 5, 6, 7, 8]
+  let allowedWords : Array Nat := (Array.range 16).map (fun i => 11 * (i + 1))
+  let claimWords : Array Nat := #[1, 0] ++ allowedWords ++ Array.range 16
   let synthPreamble : ByteArray := Id.run do
     let mut out := u64le 1 ++ u64le 1 ++ ⟨#[1]⟩ ++ u64le 0 ++ u64le 1 ++ ⟨#[10]⟩ ++
       u64le 1 ++ u64le claimWords.size

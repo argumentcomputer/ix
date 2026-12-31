@@ -31,7 +31,7 @@ Three guards keep the statement about the deployed object:
   `IxVM_A.source`. This is a check, not a proof;
 * it is not vacuous, and its escape names a real function: in the checked
   source, `verify_claim` is an entry, its world prepares a call on a digest
-  argument, and the program has the function `Blake3::hash` the escape
+  argument, rejects the legacy eight-word input, and has the function `B2M16::hash` the escape
   observes, whose one parameter is a pointer to the byte-stream enum `Hashed`
   reads (`#guard`, evaluated when this module builds; an evaluation, not a
   proof). -/
@@ -80,7 +80,9 @@ run_meta do
 
 #guard IxVM_A.source.checkEntry IxVM.Refinement.verifyClaim matches .ok () &&
   (IxVM_A.source.world.prepare IxVM.Refinement.verifyClaim
-      [IxVM.Refinement.digestValue 0]).toBool &&
+      [IxVM.Refinement.digestValue (0 : IxVM.Refinement.Digest)]).toBool &&
+  !(IxVM_A.source.world.prepare IxVM.Refinement.verifyClaim
+      [IxVM.Refinement.digestValue (n := 8) 0]).toBool &&
   (match IxVM_A.source.program.sourceFunction? IxVM.Refinement.blake3Hash with
     | some f => f.params.map Prod.snd == [.ptr (.enum IxVM.Refinement.byteStreamEnum)]
     | none => false)
@@ -334,7 +336,7 @@ info: def IxVM.Refinement.byteStreamEnum : String :=
 
 /--
 info: @[reducible] def IxVM.Refinement.Digest : Type :=
-Fin 8 → Aiur.Library.U32.Goldilocks.F
+Fin 16 → Aiur.Library.U32.Goldilocks.F
 -/
 #guard_msgs in
 #print IxVM.Refinement.Digest
@@ -348,9 +350,12 @@ fun a i =>
 #guard_msgs in
 #print IxVM.Refinement.packDigest
 
+#guard_kernel_axioms IxVM.Refinement.packDigest_inj [propext, Classical.choice, Quot.sound]
+
 /--
-info: def IxVM.Refinement.digestValue : IxVM.Refinement.Digest → Aiur.SourceValue Aiur.Library.U32.Goldilocks.F :=
-fun d => Aiur.Value.tuple (List.ofFn fun i => Aiur.Value.field (d i))
+info: def IxVM.Refinement.digestValue : {n : ℕ} →
+  (Fin n → Aiur.Library.U32.Goldilocks.F) → Aiur.SourceValue Aiur.Library.U32.Goldilocks.F :=
+fun {n} d => Aiur.Value.tuple (List.ofFn fun i => Aiur.Value.field (d i))
 -/
 #guard_msgs in
 #print IxVM.Refinement.digestValue

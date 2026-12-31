@@ -52,7 +52,7 @@ open Ix.Cert.Aggr.Recursion (ByteNode)
 open Ix.Cert.Aggr.RecursionIx (IsVmNode)
 open Ix.Cert.Aggr.RecursionConsumer (ConsumerHolds)
 open Ix.Cert.Aggr.RecursionChain (consumerFailsList ksLeaf leafAdv HonestRootExtractor)
-open Ix.Cert.IxVMBridge (ClaimsFor Digest8)
+open Ix.Cert.IxVMBridge (ClaimsFor Digest16)
 
 /-! ## Bytes -/
 
@@ -291,7 +291,7 @@ theorem skeleton_skeleton (c : AggrChild) : c.skeleton.skeleton = c.skeleton := 
 `cs` contain a range batch whose assembled node is an IxVM node carrying the claim of
 `verify_claim(dd)` with `¬ ConsumerHolds dd`, the consumer event over `vmBatches cs` holds. -/
 theorem consumerFailsList_vmBatches_range {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ}
-    {cs : List AggrChild} {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest8}
+    {cs : List AggrChild} {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest16}
     (hmem : AggrChild.range vk pre ls ∈ cs) (hV : IsVmNode kA kV (rangeAssembledNode vk pre ls))
     (hcl : ClaimsFor idx dd (rangeAssembledNode vk pre ls).2.1) (hnot : ¬ ConsumerHolds dd) :
     consumerFailsList kA kV idx (vmBatches cs) :=
@@ -315,7 +315,7 @@ theorem not_consumerFailsList_byteChildren {kA kV : Cryptix.CertiFRI.P3.Wire.Key
 range batch whose assembled node fails its consumer statement, the event over `vmBatches`
 holds and the event over the byte-node children does not. -/
 theorem range_event_new_not_old {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ} {m : ByteNode}
-    (hm : ¬ IsVmNode kA kV m) {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest8}
+    (hm : ¬ IsVmNode kA kV m) {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest16}
     (hV : IsVmNode kA kV (rangeAssembledNode vk pre ls))
     (hcl : ClaimsFor idx dd (rangeAssembledNode vk pre ls).2.1) (hnot : ¬ ConsumerHolds dd) :
     consumerFailsList kA kV idx (vmBatches [.aggr m, .range vk pre ls]) ∧

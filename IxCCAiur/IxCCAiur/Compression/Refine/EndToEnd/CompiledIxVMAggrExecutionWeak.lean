@@ -36,7 +36,7 @@ open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq
   lookupRowsBudget_lt)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -290,7 +290,7 @@ theorem leafFacts_of_accepted_weak {kV : Key} {sysV : System Goldilocks Digest}
       (aiurProfile kV).verifyBytesPinnedWeakOf G n.1 n.2.1
         (proofMessagesBytes n.2.2) n.2.2 = true)
     (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true)
-    {idx : ℕ} {d : Digest8} (hcl : ClaimsFor idx d n.2.1)
+    {idx : ℕ} {d : Digest16} (hcl : ClaimsFor idx d n.2.1)
     (hs : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysV TV Goldilocks.toZMod
       (aiurProfile kV).bounds (pinnedBatchOf n.2.2).batch.preamble) :
     LeafFacts kV sysV TV idx d (pinnedBatchOf n.2.2).batch.preamble := by

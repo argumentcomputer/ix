@@ -399,20 +399,20 @@ mod tests {
       modulus: Element::ORDER_U64,
       functions: vec![Function {
         name: "verify_claim".into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
-        registers: 10,
+        registers: 18,
         code: vec![
           Instruction::Binary {
-            dest: 8,
+            dest: 16,
             operator: Binary::Add,
             left: 0,
             right: 1,
           },
           Instruction::Binary {
-            dest: 9,
+            dest: 17,
             operator: Binary::Mul,
-            left: 8,
+            left: 16,
             right: 2,
           },
           Instruction::Ret { value: vec![] },
@@ -424,17 +424,17 @@ mod tests {
       entries: vec![Entry {
         name: "verify_claim".into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
     let c1 = Polynomial::Sub(Box::new([
-      Polynomial::Var(8),
+      Polynomial::Var(16),
       Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(1)])),
     ]));
     let c2 = Polynomial::Sub(Box::new([
-      Polynomial::Var(9),
-      Polynomial::Mul(Box::new([Polynomial::Var(8), Polynomial::Var(2)])),
+      Polynomial::Var(17),
+      Polynomial::Mul(Box::new([Polynomial::Var(16), Polynomial::Var(2)])),
     ]));
     let leaf_trace = TraceArtifact {
       version: 3,
@@ -442,9 +442,9 @@ mod tests {
       limbs: vec![],
       chips: vec![Chip {
         name: "verify_claim".into(),
-        width: 11,
-        activation: 10,
-        inputs: (0..8).collect(),
+        width: 19,
+        activation: 18,
+        inputs: (0..16).collect(),
         output: vec![],
         constraints: vec![c1, c2],
         sends: vec![],
@@ -454,14 +454,14 @@ mod tests {
       functions: vec![FunctionPlan {
         name: "verify_claim".into(),
         chip: "verify_claim".into(),
-        witnesses: 10,
-        inputs: (0..8).collect(),
+        witnesses: 18,
+        inputs: (0..16).collect(),
         output: vec![],
         steps: vec![
           PopulationStep {
             guard: Polynomial::Const(1),
             action: Action::Assign {
-              dest: vec![8],
+              dest: vec![16],
               values: vec![Polynomial::Add(Box::new([
                 Polynomial::Var(0),
                 Polynomial::Var(1),
@@ -471,15 +471,15 @@ mod tests {
           PopulationStep {
             guard: Polynomial::Const(1),
             action: Action::Assign {
-              dest: vec![9],
+              dest: vec![17],
               values: vec![Polynomial::Mul(Box::new([
-                Polynomial::Var(8),
+                Polynomial::Var(16),
                 Polynomial::Var(2),
               ]))],
             },
           },
         ],
-        writes: (0..10)
+        writes: (0..18)
           .map(|col| ColumnWrite {
             column: col,
             source: col,
@@ -505,8 +505,8 @@ mod tests {
         .expect("aggr v7");
     let leaf_vk = leaf_v7.vk_bytes().expect("leaf vk");
     let aggr_vk = aggr_v7.vk_bytes().expect("aggr vk");
-    let leaf_entry = leaf_v7.entry_index("verify_claim", 8).expect("leaf idx");
-    let aggr_entry = aggr_v7.entry_index(V7_AGGR_ENTRY, 16).expect("aggr idx");
+    let leaf_entry = leaf_v7.entry_index("verify_claim", 16).expect("leaf idx");
+    let aggr_entry = aggr_v7.entry_index(V7_AGGR_ENTRY, 32).expect("aggr idx");
     let allowed = v7_allowed_blob(&leaf_vk, leaf_entry, &aggr_vk, aggr_entry);
 
     let mut addrs = [

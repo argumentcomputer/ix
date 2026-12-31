@@ -16,7 +16,7 @@ set_option linter.unusedTactic false
 /-! # Non-Vacuous Byte-Tied End-to-End Semantic Soundness of `IxCCAiur.IxVM.verify` (`IxCCAiur.IxVM.VerifySemantics`)
 
 Proves non-vacuous, byte-tied semantic theorems directly about the pure verifier
-`IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1` (with zero IO placeholders and zero
+`IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1` (with zero IO placeholders and zero
 vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty`).
 
 ## Structure
@@ -45,9 +45,9 @@ vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty
 4. **Non-vacuous stored-seed & claim-bytes frontier semantics (`SeedStoredInEnv`)**:
    - `SeedStoredInEnv`, `not_seedStoredInEnv_empty`, `seedStoredInEnv_env_nonempty`.
    - `ClaimBytesSelfContained` & `claimStoreFrontier_eq_none_of_claimBytes`: discharges
-     `claimStoreFrontier p.index d0..d7 = none` purely from `p.claim` bytes without inspecting
+     `claimStoreFrontier p.index d0..d15 = none` purely from `p.claim` bytes without inspecting
      `p.index`.
-5. **Per-variant semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`**:
+5. **Per-variant semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d15 = 1`**:
    - `verify_check_selfContained_semantic`, `verify_checkEnv_selfContained_semantic`,
      `verify_eval_selfContained_semantic`, `verify_binding_semantic` (now delivering
      **unconditional** `BindingRoleShapes`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`,
@@ -3733,13 +3733,13 @@ def ClaimBytesSelfContained (claim : ByteList) : Prop :=
 /-- **Claim-bytes discharge of `claimStoreFrontier = none`:**
 any verifier consumer holding ONLY the claim bytes with `ClaimBytesSelfContained p.claim`
 (i.e. `optAsm = none`, or a `Binding`/`Reveal`/`Contains` claim) unconditionally gets
-`claimStoreFrontier p.index d0..d7 = none` without inspecting `p.index`. -/
+`claimStoreFrontier p.index d0..d15 = none` without inspecting `p.index`. -/
 theorem claimStoreFrontier_eq_none_of_claimBytes {p : VerifyParams}
-    {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
     (hSC : ClaimBytesSelfContained p.claim) :
-    claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none := by
+    claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none := by
   unfold claimStoreFrontier
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rfl
   | some _ =>
     obtain ⟨hcb, _⟩ := readClaim_sound hrc
@@ -3797,18 +3797,18 @@ theorem claimStoreFrontier_eq_none_of_claimBytes {p : VerifyParams}
         repeat (split at hx <;> try (cases hx; rfl))
 
 theorem claimStoreFrontier_eq_none_of_binding {p : VerifyParams}
-    {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
     (hKind : (parseClaimHeader p.claim).kind = .binding) :
-    claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none :=
+    claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none :=
   claimStoreFrontier_eq_none_of_claimBytes (by unfold ClaimBytesSelfContained; dsimp only; rw [hKind]; trivial)
 
 /-! ## Section 4: Direct Per-Variant Semantic Soundness of `IxCCAiur.IxVM.verify` -/
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `Check` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
+under `IxCCAiur.IxVM.verify p d0..d15 = 1`. -/
 def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddr64)
     (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
     parseClaimHeader p.claim = hdr ∧
@@ -3846,10 +3846,10 @@ def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `CheckEnv` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
+under `IxCCAiur.IxVM.verify p d0..d15 = 1`. -/
 def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddr64)
     (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv)
     (seeds : List Addr64) (env : Env .anon),
@@ -3889,10 +3889,10 @@ def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `Eval` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
+under `IxCCAiur.IxVM.verify p d0..d15 = 1`. -/
 def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pIn pOut : ParseAddr64)
     (pAsm : ParseOptAddr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
     (hsem : EvalSound.EvalPairSemantic env (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
@@ -3948,13 +3948,13 @@ def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted `Binding` claim under
-`IxCCAiur.IxVM.verify p d0..d7 = 1` (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`): unconditionally
+`IxCCAiur.IxVM.verify p d0..d15 = 1` (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`): unconditionally
 delivers `BindingRoleShapes env`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`,
 `∀ pe, PrimEnableValid pe env`, and `∀ pe, PrimEnableValidND pe env` alongside full
 `LoadedEnvInv` and `ConstOriginInLoaded` provenance. -/
 def BindingSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pSpec pBind : ParseAddr64) (rt : WRoleTable) (st : LoadedEnv)
     (ctx : FinalEnv .anon) (env : Env .anon) (ev : Evidences .anon),
     parseClaimHeader p.claim = hdr ∧
@@ -4000,9 +4000,9 @@ def BindingSemantic (V : Type w) [SetTheory V]
     BlobTrieAuthIn p st.blobs ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
-/-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
-def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+/-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d15 = 1`. -/
+def ContainsSemantic (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pTree pTarget : ParseAddr64) (leaves : List Addr64),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
@@ -4019,13 +4019,13 @@ def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
     AuthATreeIn p pTree.addr leaves ∧
     pTarget.addr ∈ leaves
 
-/-- Semantic conclusion for an accepted `Reveal` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`
+/-- Semantic conclusion for an accepted `Reveal` claim under `IxCCAiur.IxVM.verify p d0..d15 = 1`
 (`S8-08` part 2): authenticates the claim header (`.reveal`, validator `0`), commitment address
 `pComm.addr`, reveal-info payload `pInfo.val`, optional binding address `pBind`, and exhibits a
 genuine BLAKE3 commitment preimage `cBytes` present in `p.consts` (`p.index.readConst pComm.addr =
 some cBytes` and `b2m16PureAddr64 cBytes = pComm.addr`) satisfying `verifyRevealStreamWith`. -/
-def RevealSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+def RevealSemantic (p : VerifyParams) (d : Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   ∃ (hdr : ClaimHeader) (pComm : ParseAddr64) (pInfo : ParseRevealInfo)
     (pBind : ParseOptAddr64) (cBytes : ByteList),
     parseClaimHeader p.claim = hdr ∧
@@ -4045,15 +4045,15 @@ def RevealSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
     verifyRevealStreamWith b2m16PureAddr64 cBytes pInfo.val pBind.hasAddr pBind.addr = true
 
 /-- **Headline Theorem 1: Self-contained `Check` semantic soundness directly on
-`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+`IxCCAiur.IxVM.verify p d0..d15 = 1`.** -/
 theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .check)
-    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
-    CheckSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
+    CheckSelfContainedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4181,15 +4181,15 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                                           exact axiomsTreeOkStore_sound hax
 
 /-- **Headline Theorem 2: Self-contained `CheckEnv` semantic soundness directly on
-`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+`IxCCAiur.IxVM.verify p d0..d15 = 1`.** -/
 theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
-    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
-    CheckEnvSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
+    CheckEnvSelfContainedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4340,15 +4340,15 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               exact axiomsTreeOkStore_sound hax
 
 /-- **Headline Theorem 3: Self-contained `Eval` semantic soundness
-directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+directly on `IxCCAiur.IxVM.verify p d0..d15 = 1`.** -/
 theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .eval)
-    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
-    EvalSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
+    EvalSelfContainedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4491,16 +4491,16 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
                                         exact axiomsTreeOkStore_sound hax
 
 /-- **Headline Theorem 4 (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`): `Binding` semantic soundness
-directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** Unconditionally delivers `BindingRoleShapes env`,
+directly on `IxCCAiur.IxVM.verify p d0..d15 = 1`.** Unconditionally delivers `BindingRoleShapes env`,
 `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`, `∀ pe, PrimEnableValid pe env`, and
 `∀ pe, PrimEnableValidND pe env` alongside full `LoadedEnvInv` and `ConstOriginInLoaded`. -/
 theorem verify_binding_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .binding) :
-    BindingSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    BindingSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4574,14 +4574,14 @@ theorem verify_binding_primEnableValid_thmBlind_weaken {envB envT : Env .anon}
   PrimEqnsBridge.primEnableValid_of_primEqnEnv_erase_weaken hpeE hext pe
 
 /-- **Headline Theorem 5: `Contains` semantic soundness directly on
-`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+`IxCCAiur.IxVM.verify p d0..d15 = 1`.** -/
 theorem verify_contains_semantic
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .contains) :
-    ContainsSemantic p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    ContainsSemantic p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4633,14 +4633,14 @@ theorem verify_contains_semantic
                     hpTree.symm htok hpTarget.symm htgok hrest
 
 /-- **Headline Theorem 6 (`S8-08` part 2): `Reveal` commitment-preimage semantic soundness directly
-on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+on `IxCCAiur.IxVM.verify p d0..d15 = 1`.** -/
 theorem verify_reveal_semantic
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .reveal) :
-    RevealSemantic p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    RevealSemantic p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
-  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  cases hrc : p.index.readClaim ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ with
   | none => rw [hrc] at h; exact nomatch h
   | some claimBytes =>
     rw [hrc] at h; dsimp only at h
@@ -4699,25 +4699,25 @@ claim variants (`Check`, `CheckEnv`, `Eval`, `Binding`) directly about `IxCCAiur
 Drop-in non-vacuous replacement for `Soundness.verify_selfContained_kernel_sound`'s existential
 `∃ env, KernelModelBundle V env`. -/
 inductive VerifySelfContainedSemantic (V : Type w) [SetTheory V]
-    (p : VerifyParams) (d : DigestWords) : Prop where
+    (p : VerifyParams) (d : Addr64) : Prop where
   | check : CheckSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
   | checkEnv : CheckEnvSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
   | eval : EvalSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
   | binding : BindingSemantic V p d → VerifySelfContainedSemantic V p d
 
 /-- **Unified Non-Vacuous Headline Theorem:**
-whenever `IxCCAiur.IxVM.verify p d0..d7 = 1` on a self-contained kernel-checked claim
+whenever `IxCCAiur.IxVM.verify p d0..d15 = 1` on a self-contained kernel-checked claim
 (`Eval`, `Check`, `CheckEnv`, or `Binding`) with `claimStoreFrontier = none`, the full
-claim-tied semantic conclusion `VerifySelfContainedSemantic V p ⟨d0..d7⟩` holds in every
+claim-tied semantic conclusion `VerifySelfContainedSemantic V p ⟨d0..d15⟩` holds in every
 set theory `V`. -/
 theorem verify_selfContained_semantic (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind :
       let hdr := parseClaimHeader p.claim
       hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
-    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
-    VerifySelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = none) :
+    VerifySelfContainedSemantic V p ⟨⟨d0, d1, d2, d3, d4, d5, d6, d7⟩, ⟨d8, d9, d10, d11, d12, d13, d14, d15⟩⟩ := by
   rcases hKind with hk | hk | hk | hk
   · exact .eval (verify_eval_selfContained_semantic V h hk hNoAsm)
   · exact .check (verify_check_selfContained_semantic V h hk hNoAsm)
@@ -4729,7 +4729,7 @@ every case of `VerifySelfContainedSemantic V p d` yields a certified environment
 strictly non-empty (`env.consts ≠ []`), proving `Env.empty` can never witness any accepted
 self-contained `Check`, `CheckEnv`, `Eval`, or `Binding` claim. -/
 theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d : DigestWords}
+    {p : VerifyParams} {d : Addr64}
     (h : VerifySelfContainedSemantic V p d) :
     ∃ env : Env .anon,
       env.consts ≠ [] ∧
@@ -4942,8 +4942,8 @@ state `st`, and verified environment `env` with `Nonempty (Ix.Kernel.Model V env
 covered constant with `ConstOriginInLoaded rt st ci` and set-theoretic type inhabitation in EVERY
 `Model V env`). -/
 theorem verify_check_seeds_inhabited (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .check)
     (hSC : ClaimBytesSelfContained p.claim) :
     ∃ (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
@@ -4955,7 +4955,8 @@ theorem verify_check_seeds_inhabited (V : Type w) [SetTheory V]
       SeedAllInhabited V rt p st env
         (parseAddr64 (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
+    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7)
+      (d8 := d8) (d9 := d9) (d10 := d10) (d11 := d11) (d12 := d12) (d13 := d13) (d14 := d14) (d15 := d15) hSC
   obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
     _, _, _, _, _, hRT, _, _, _, _, hMod, hCons, hSeed, hInv, hBlobs, hOrig⟩ :=
     verify_check_selfContained_semantic V h hKind hNoAsm
@@ -4969,8 +4970,8 @@ state `st`, non-empty authenticated seed list `seeds`, and verified environment 
 `Nonempty (Ix.Kernel.Model V env)`, `Ix.Kernel.Consistent env`, and `SeedAllInhabited V rt p st env a`
 for EVERY `a ∈ seeds`. -/
 theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 = 1)
     (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained p.claim) :
     ∃ (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64) (env : Env .anon),
@@ -4983,7 +4984,8 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
       Ix.Kernel.Consistent env ∧
       (∀ a ∈ seeds, SeedAllInhabited V rt p st env a) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
+    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7)
+      (d8 := d8) (d9 := d9) (d10 := d10) (d11 := d11) (d12 := d12) (d13 := d13) (d14 := d14) (d15 := d15) hSC
   obtain ⟨_, hdr, pCtx, pRoot, _, rt, st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
     _, _, _, _, _, hRT, _, hAuthTree, hNe, _, _, hMod, hCons, hAll, hInv, hBlobs, hOrig⟩ :=
     verify_checkEnv_selfContained_semantic V h hKind hNoAsm
@@ -5012,11 +5014,11 @@ sharing `bindAddr`, EITHER `RoleTableCollisionAt pB pT bindAddr` OR both runs sh
 `envT`, and byte-tied `ConstOriginInLoaded` + `SeedStoredInEnv` for `Check`'s target. -/
 theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
-    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
-    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
-    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 : Nat}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 : Nat}
+    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hKindB : (parseClaimHeader pB.claim).kind = .binding)
-    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
+    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hKindT : (parseClaimHeader pT.claim).kind = .check)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
@@ -5024,8 +5026,8 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
-    BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
-    CheckSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
+    BindingSemantic V pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+    CheckSelfContainedSemantic V pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
@@ -5049,7 +5051,8 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
         (∀ ci ∈ envT.consts, ConstOriginInLoaded rt stT ci) ∧
         SeedStoredInEnv rt pT envT targetAddr) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := dT0) (d1 := dT1) (d2 := dT2) (d3 := dT3)
-    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7) hSC
+    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7)
+      (d8 := dT8) (d9 := dT9) (d10 := dT10) (d11 := dT11) (d12 := dT12) (d13 := dT13) (d14 := dT14) (d15 := dT15) hSC
   have hSemB := verify_binding_semantic V hB hKindB
   have hSemT := verify_check_selfContained_semantic V hT hKindT hNoAsm
   refine ⟨hSemB, hSemT, ?_⟩
@@ -5075,11 +5078,11 @@ shared-`bindAddr` composition of an accepted `Binding` run and an accepted self-
 byte-tied provenance for every seed in `seeds`. -/
 theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
-    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
-    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
-    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 : Nat}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 : Nat}
+    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hKindB : (parseClaimHeader pB.claim).kind = .binding)
-    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
+    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hKindT : (parseClaimHeader pT.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
@@ -5087,8 +5090,8 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
-    BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
-    CheckEnvSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
+    BindingSemantic V pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+    CheckEnvSelfContainedSemantic V pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
@@ -5114,7 +5117,8 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
         (∀ ci ∈ envT.consts, ConstOriginInLoaded rt stT ci) ∧
         (∀ a ∈ seeds, SeedStoredInEnv rt pT envT a)) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := dT0) (d1 := dT1) (d2 := dT2) (d3 := dT3)
-    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7) hSC
+    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7)
+      (d8 := dT8) (d9 := dT9) (d10 := dT10) (d11 := dT11) (d12 := dT12) (d13 := dT13) (d14 := dT14) (d15 := dT15) hSC
   have hSemB := verify_binding_semantic V hB hKindB
   have hSemT := verify_checkEnv_selfContained_semantic V hT hKindT hNoAsm
   refine ⟨hSemB, hSemT, ?_⟩
@@ -5141,11 +5145,11 @@ run with unconditional native-op transport across `EnvExt` and `EnvExtThmBlind`,
 equality, and monomorphic `GroundedEval`. -/
 theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
-    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
-    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
-    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 : Nat}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 : Nat}
+    (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 = 1)
     (hKindB : (parseClaimHeader pB.claim).kind = .binding)
-    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 = 1)
+    (hT : IxCCAiur.IxVM.verify pT dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 = 1)
     (hKindT : (parseClaimHeader pT.claim).kind = .eval)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
@@ -5154,8 +5158,8 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
     let pIn := parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest
     let pOut := parseAddr64 pIn.rest
-    BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
-    EvalSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
+    BindingSemantic V pB ⟨⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩, ⟨dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15⟩⟩ ∧
+    EvalSelfContainedSemantic V pT ⟨⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩, ⟨dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15⟩⟩ ∧
     (RoleTableCollisionAt pB pT bindAddr ∨
       ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (envB envT : Env .anon)
         (hsem : EvalSound.EvalPairSemantic envT (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
@@ -5180,7 +5184,8 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
         (∀ ci ∈ envB.consts, ConstOriginInLoaded rt stB ci) ∧
         (∀ ci ∈ envT.consts, ConstOriginInLoaded rt stT ci)) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := dT0) (d1 := dT1) (d2 := dT2) (d3 := dT3)
-    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7) hSC
+    (d4 := dT4) (d5 := dT5) (d6 := dT6) (d7 := dT7)
+      (d8 := dT8) (d9 := dT9) (d10 := dT10) (d11 := dT11) (d12 := dT12) (d13 := dT13) (d14 := dT14) (d15 := dT15) hSC
   have hSemB := verify_binding_semantic V hB hKindB
   have hSemT := verify_eval_selfContained_semantic V hT hKindT hNoAsm
   refine ⟨hSemB, hSemT, ?_⟩

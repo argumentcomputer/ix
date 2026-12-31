@@ -80,6 +80,7 @@ open Refine.Pcs (pinStage1 pinPrep pcsObs PcsWf RepU8List)
 open Refine.StarkVerifier
 open Refine.Aggr
 open RefineG.AggrSlice (ChildObservedGF obsFnG_of_sharedCalls)
+open Refine.Aggr.B2M16 (AllowedParams64 RepAddr64)
 open RefineG.FixedDispatch (FixedCalleesG ChildG fixedPolicyFns fixedKeyMirrorCompat
   verify_shards_fixed_refinesGF verify_batch_fixed_refinesGF
   verify_child_fixed_observedGF_of_callees dispatch_leafG fixed_parent_observedGF)
@@ -1049,22 +1050,22 @@ via `WireBridgeG.FixedChild.{RunG, acceptsG, verifyBatchBytesPinnedWeakOf}` and
 `Oracle.CallsLog.runGTrace`. -/
 theorem dispatch_leafG_closed {s : Source F} {G : ByteOracleFn} {fuel : Nat}
     {kb : ByteArray} {tbl : FlatIxvmTables}
-    {ap : Refine.Aggr.B2M16.AllowedParams64} {ad : Digest32Words}
+    {ap : AllowedParams64} {ad : Digest32Words}
     {dv da key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (checks : FixedVerifier.programChecks s kb tbl = true)
     (policyFree : fnsFreeOfV6 s fixedPolicyFns = true)
     (chFree : fnsFreeOfV6 s fixedChallengeFns = true)
     (shardFree : fnsFreeOfV6 s fixedShardFns = true)
     (valid : checkKey kb = true) (table : tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (hdv : Refine.Aggr.B2M16.RepAddr64 h ap.ixvmVkAddr dv) (vi : Canon ap.verifyIdx)
-    (hfuel : fuel ≤ 64)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (vi : Canon ap.verifyIdx) (hfuel : fuel ≤ 64)
     (ob : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
+      [.field 0, key, dv, da,
+        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs log)
     (bound : FieldArgsBounded cs callBound) (hsamp : SampleBoundG G fuel cs) :
     ∃ od, out = wordsV od ∧ WordsCanon od ∧ ChildG G kb ap ad false od log := by
   have callees := fixedCalleesG_of_programChecks (G := G) (fuel := fuel) checks chFree shardFree
   simp only [FixedVerifier.programChecks, Bool.and_eq_true] at checks
-  exact dispatch_leafG checks.1.1 policyFree valid table klen hdv vi callees
+  exact dispatch_leafG (ap := ap) checks.1.1 policyFree valid table klen hdv vi callees
     (sampleBoundG_tracePredMono G fuel) hfuel ob bound hsamp
 
 /-- Callback-free oracle-parametric observation of `Aggregation::aggr_child_check_env_digest`
@@ -1072,25 +1073,24 @@ covering both fixed-key IxVM leaf slots (`recursive = false`) and recursive aggr
 (`recursive = true`, using `RefineG.Combine.verifyBatchAtLeafG G fuel`). -/
 theorem fixed_parent_observedGF_closed {s : Source F} {G : ByteOracleFn} {fuel : Nat}
     {kb : ByteArray} {tbl : FlatIxvmTables}
-    {ap : Refine.Aggr.B2M16.AllowedParams64} {ad : Digest32Words}
+    {ap : AllowedParams64} {ad : Digest32Words}
     {dv da key out : SourceValue F} {h t : Heap F} {cs : List (Call F)} {log : List V6Entry}
     (checks : FixedVerifier.programChecks s kb tbl = true)
     (policyFree : fnsFreeOfV6 s fixedPolicyFns = true)
     (chFree : fnsFreeOfV6 s fixedChallengeFns = true)
     (shardFree : fnsFreeOfV6 s fixedShardFns = true)
     (valid : checkKey kb = true) (table : tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (hdv : Refine.Aggr.B2M16.RepAddr64 h ap.ixvmVkAddr dv)
-    (hda : Refine.Aggr.B2M16.RepAddr64 h ap.selfVkAddr da)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (hda : RepAddr64 h ap.selfVkAddr da)
     (vi : Canon ap.verifyIdx) (ai : Canon ap.aggrIdx) (auth : WordsCanon ad)
     (hfuel : fuel ≤ 64) (recursive : Bool)
     (ob : ObsFnV6 s.world G "Aggregation::aggr_child_check_env_digest"
-      [Refine.Aggr.FixedParent.tag recursive, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx,
-        wordsV ad] h out t cs log)
+      [Refine.Aggr.FixedParent.tag recursive, key, dv, da,
+        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out t cs log)
     (bound : FieldArgsBounded cs callBound) (hsamp : SampleBoundG G fuel cs) :
     ∃ od, out = wordsV od ∧ WordsCanon od ∧ ChildG G kb ap ad recursive od log := by
   have callees := fixedCalleesG_of_programChecks (G := G) (fuel := fuel) checks chFree shardFree
   simp only [FixedVerifier.programChecks, Bool.and_eq_true] at checks
-  exact fixed_parent_observedGF checks.1.1 policyFree valid table klen hdv hda vi ai auth callees
+  exact fixed_parent_observedGF (ap := ap) checks.1.1 policyFree valid table klen hdv hda vi ai auth callees
     (sampleBoundG_tracePredMono G fuel) hfuel recursive ob bound hsamp
 
 /-! ## Section 5: Fixed-Key Shard Interval (`FixedInterval` Lift) -/

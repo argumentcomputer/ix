@@ -127,22 +127,22 @@ theorem digestWordsOfDigest32Words_b2m16KeyDigest (ba : ByteArray) :
 /-- **Concrete cryptographic, `ByteNode`, and seed binding for `FixedTraversalRel` leaves:**
 ties a `VerifiedLeafEntry` `e` directly to `lf = (lf.1, lf.2) : Digest32Words × ByteNode`, the
 pinned IxVM leaf verifying key `kb`, entry index `idxV`, and aggregation preimage table `preimages`:
-1. `e.d = digestWordsOfDigest32Words lf.1` (together with `e.claim_hash_eq`, forces
+1. `e.d.lo = digestWordsOfDigest32Words lf.1` (together with `e.claim_hash_eq`, forces
    `(b2m16PureAddr64 e.p.claim).lo = digestWordsOfDigest32Words lf.1`),
 2. `byteArrayOfByteList e.p.claim ∈ preimages` (under `B2M16BindingOn preimages`, uniquely
    identifies `e.p.claim` with the claim preimage decoded by `canonicalAggrDecodersOn64 preimages`),
-3. `lf.2.1 = kb` and `∃ d : Digest8, ClaimsFor idxV d lf.2.2.1 ∧ digestWordsOfDigest32Words (digest32OfDigest8 d) = e.d`
-   (ties `e.d` directly to the leaf `ByteNode` `lf.2`'s pinned verifying key and serialized claims stream),
+3. `lf.2.1 = kb` and `∃ d : Digest8, ClaimsFor8 idxV d lf.2.2.1 ∧ digestWordsOfDigest32Words (digest32OfDigest8 d) = e.d.lo`
+   (ties `e.d.lo` directly to the leaf `ByteNode` `lf.2`'s pinned verifying key and serialized claims stream),
 4. every subject address decoded by `canonicalAggrDecodersOn64 preimages` for `lf.1` is one of
    `e.r.seeds` (discharging concrete `X.find?`-backed `AddrStoredInEnv` automatically). -/
 structure FixedLeafEntryBound (kb : ByteArray) (idxV : Nat) (preimages : List ByteArray)
     (lf : StarkWire.Digest32Words × ByteNode) (e : VerifiedLeafEntry) : Prop where
-  digest_eq : e.d = digestWordsOfDigest32Words lf.1
+  digest_eq : e.d.lo = digestWordsOfDigest32Words lf.1
   claim_in_preimages : byteArrayOfByteList e.p.claim ∈ preimages
   node_vk_eq : lf.2.1 = kb
   node_claims_eq : ∃ d : Ix.Cert.IxVMBridge.Digest8,
-    Ix.Cert.IxVMBridge.ClaimsFor idxV d lf.2.2.1 ∧
-    digestWordsOfDigest32Words (IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 d) = e.d
+    Ix.Cert.IxVMBridge.ClaimsFor8 idxV d lf.2.2.1 ∧
+    digestWordsOfDigest32Words (IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 d) = e.d.lo
   subj_in_seeds : ∀ subjAddr,
     stmtSubjects (canonicalAggrDecodersOn64 preimages) lf.1 subjAddr →
     WireLift.addr64OfAddress subjAddr ∈ e.r.seeds
@@ -226,7 +226,7 @@ theorem aggregate_fidelity (V : Type w) [SetTheory V]
       intro lf hlf
       obtain ⟨hx, hpub, heval, hbind⟩ := hLvs lf hlf
       have hb := hBound hcol hnz lf hlf
-      refine ⟨hx, hpub, (entryOf lf).claim_hash_eq.trans hb.digest_eq, hb.claim_in_preimages,
+      refine ⟨hx, hpub, (congrArg Addr64.lo (entryOf lf).claim_hash_eq).trans hb.digest_eq, hb.claim_in_preimages,
         (fun ba hba hpack =>
           claimBytes_unique_in_table hNoColWords hb.digest_eq hb.claim_in_preimages ba hba
             (by rw [← digestWordsOfDigest32Words_b2m16KeyDigest ba, hpack])),
@@ -316,7 +316,7 @@ theorem aggregate_fidelity_VSet
       intro lf hlf
       obtain ⟨hx, hpub⟩ := hLvs lf hlf
       have hb := hBound hcol hnz lf hlf
-      exact ⟨hx, hpub, (entryOf lf).claim_hash_eq.trans hb.digest_eq, hb.claim_in_preimages,
+      exact ⟨hx, hpub, (congrArg Addr64.lo (entryOf lf).claim_hash_eq).trans hb.digest_eq, hb.claim_in_preimages,
         fun ba hba hpack =>
           claimBytes_unique_in_table hNoColWords hb.digest_eq hb.claim_in_preimages ba hba
             (by rw [← digestWordsOfDigest32Words_b2m16KeyDigest ba, hpack])⟩
@@ -397,7 +397,7 @@ theorem aggregate_fidelity_verifyAggregateRoot (V : Type w) [SetTheory V]
           ba = byteArrayOfByteList (entryOf lf).p.claim) ∧
         (∀ w, lf.2 = some w →
           AggregateSpec.TreeUsesChild t w ∧
-          digestWordsOfDigest32Words (extractLeafChildDigest w.claimsBytes) = (entryOf lf).d)) ∧
+          digestWordsOfDigest32Words (extractLeafChildDigest w.claimsBytes) = (entryOf lf).d.lo)) ∧
       (∀ s, aggrStmtSubjects (AggregateSpec.canonicalAggrDecodersOn tbl) outClaimDigest s →
         AddrStoredInEnv rs X s))) := by
   rcases AggregateSpec.blake3BindingOn_or_collision tbl with hB | hCol

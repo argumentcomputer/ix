@@ -343,7 +343,9 @@ private def checks : IO Nat := do
     ensure (allowedReplay.stdout.contains released && allowedReplay.stdout.contains truePinned &&
         allowedReplay.stdout.contains "replayed")
       s!"verify-host under the flag did not describe RolePins.trustAnchors\n{allowedReplay.stdout}"
-    let _ ← callIxck #["verify-host", "bad-address", logical.toString] 2 "128 hexadecimal characters"
+    for invalid in ["bad-address", String.ofList (List.replicate 64 'a')] do
+      let _ ← callIxck #["verify-host", invalid, logical.toString] 2
+        s!"{Address.hexLen} hexadecimal characters"
     let _ ← callIxck #["verify-host", toString falseAddress, logical.toString,
       "--statement-file", (dir / "missing").toString] 1 ""
     let ixckHelp ← callIxck #["--help"] 0 "verify-host"
@@ -392,6 +394,13 @@ private def checks : IO Nat := do
       let _ ← callIxck #["check", twinPath.toString, "--host-out", unused.toString] 3 reason
       ensure (!(← unused.pathExists)) s!"default v2 issued a receipt despite {reason}"
     -- Default `ixck check --host-out` issues IXHC v2, and default `ixck verify-host` replays IXHC v2.
+    -- Whole admission and the per-record fallback must both emit a single JSON value.
+    for mode in [#[], #["--per-const", (dir / "ixck-records.csv").toString]] do
+      let checked ← callIxck (#["check", logical.toString, "--json", "--workers", "2"] ++ mode) 0 ""
+      let verdict ← IO.ofExcept (Lean.Json.parse checked.stdout)
+      let failed ← IO.ofExcept (verdict.getObjValAs? Nat "failed")
+      ensure (failed == 0 && checked.stderr.contains "role binding:")
+        s!"unexpected JSON verdict or missing diagnostics {checked.stdout} {checked.stderr}"
     let ixckStmt := dir / "ixck-statement.ixhc"
     let ixckCheckedV1 ← callIxck #["check", logical.toString, "--host-out", ixckStmt.toString, "--host-v1"] 0
       "host admission statement:"

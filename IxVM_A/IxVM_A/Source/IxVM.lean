@@ -85,7 +85,7 @@ def check_primitives := aiur_fn⟦
 ⟧
 
 def verify_claim := aiur_fn⟦
-  fn verify_claim(digest: [Field; 8]) -> () { KernelClaim::run_claim(digest) }
+  fn verify_claim(digest: [Field; 16]) -> () { KernelClaim::run_claim(digest) }
 ⟧
 
 def verify_check_env := aiur_fn⟦

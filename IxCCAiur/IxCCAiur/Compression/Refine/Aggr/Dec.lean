@@ -28,7 +28,7 @@ batch as the argument of `verify_batch`; it never holds the proof bytes as a str
 (`read_batch` reads them through hints), so the bytes it verified are only determined up to
 the parse. The canonical encoding is the representative: it decodes to the verified batch.
 
-The statements about positions (`CheckOk`, `Good`) only ever look at the calls between the check
+The statements about positions (`CheckOk`, `Good` in `KeyScope`) only ever look at the calls between the check
 and the calls it reads, so they are preserved by appending calls on either side
 (`Good.append`): this is how they are assembled along a derivation.
 
@@ -168,37 +168,6 @@ def ChildFacts (R : RepIface) (kb cb : List UInt8) (B : BatchProof) (cB : Call F
       ObsFn MultiStarkSource.Aggregate.W verifyBatchName cB.args cB.heap r h' cs' ∧
       FieldArgsBounded cs' callBound
 
-/-- **The check at position `j` accepts its child**: the key, claims and batch calls exist and
-decode; the decode/verify core of the mirror accepts `(key, claims, canonical proof)`; and the
-key digest is one of the two digests `dV`, `dA` the aggregator pins (as deployed values), or the
-check is the external one of `aggr_dynamic_link` (the last of `aggr_load_sys` and
-`aggr_dynamic_link` before it is the latter). -/
-def CheckOk (R : RepIface) (dV dA : SourceValue F) (cs : List (Call F)) (j : Nat) : Prop :=
-  ∃ (cK cC cB : Call F) (kb cb : List UInt8) (B : BatchProof),
-    lastCall (·.name == readSystemName) cs j = some cK ∧ streamArg cK = some kb ∧
-    nextCall readClaimsName cs j = some cC ∧ streamArg cC = some cb ∧
-    nextCall verifyBatchName cs j = some cB ∧ batchArg R cB = some B ∧
-    ChildFacts R kb cb B cB ∧
-    (Proj8 (keyDigest kb) dV ∨ Proj8 (keyDigest kb) dA ∨
-      ∃ cE, lastCall (fun c => c.name == loadSysName || c.name == dynLinkName) cs j = some cE ∧
-        cE.name = dynLinkName)
-
-/-- **Every child check in `cs` accepts its child.** -/
-def Good (R : RepIface) (dV dA : SourceValue F) (cs : List (Call F)) : Prop :=
-  ∀ j c, cs[j]? = some c → c.name = avcName → CheckOk R dV dA cs j
-
-theorem CheckOk.childAt {R : RepIface} {dV dA : SourceValue F} {cs : List (Call F)} {j : Nat}
-    (h : CheckOk R dV dA cs j) :
-    ∃ (kb cb : List UInt8) (B : BatchProof),
-      childAt R cs j = (kb, cb, R.encodeProof (pinOf kb) B) ∧
-      verifyBatchBytesCore 1 (WireBridge.ofBytes kb) (WireBridge.ofBytes cb)
-        (WireBridge.ofBytes (R.encodeProof (pinOf kb) B)) = 1 ∧
-      (Proj8 (keyDigest kb) dV ∨ Proj8 (keyDigest kb) dA ∨
-        ∃ cE, lastCall (fun c => c.name == loadSysName || c.name == dynLinkName) cs j = some cE ∧
-          cE.name = dynLinkName) := by
-  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-  exact ⟨kb, cb, B, by simp [Refine.Aggr.childAt, h1, h2, h3, h4, h5, h6], h7.1, h8⟩
-
 /-! ## Locality -/
 
 theorem nextCall_append_left {n : String} {l r : List (Call F)} {j : Nat} {c : Call F}
@@ -224,51 +193,5 @@ theorem lastCall_append_right {p : Call F → Bool} {l r : List (Call F)} {j : N
   rw [List.take_append, List.take_of_length_le (by omega), show l.length + j - l.length = j by omega,
     List.reverse_append, List.find?_append, h]
   rfl
-
-theorem CheckOk.append_left {R : RepIface} {dV dA : SourceValue F} {l r : List (Call F)}
-    {j : Nat} (hj : j < l.length) (h : CheckOk R dV dA l j) : CheckOk R dV dA (l ++ r) j := by
-  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-  refine ⟨cK, cC, cB, kb, cb, B, ?_, h2, nextCall_append_left hj h3, h4,
-    nextCall_append_left hj h5, h6, h7, ?_⟩
-  · rw [lastCall_append_left hj.le]; exact h1
-  · rcases h8 with h8 | h8 | ⟨cE, hE, hn⟩
-    · exact Or.inl h8
-    · exact Or.inr (Or.inl h8)
-    · exact Or.inr (Or.inr ⟨cE, by rw [lastCall_append_left hj.le]; exact hE, hn⟩)
-
-theorem CheckOk.append_right {R : RepIface} {dV dA : SourceValue F} {l r : List (Call F)}
-    {j : Nat} (h : CheckOk R dV dA r j) : CheckOk R dV dA (l ++ r) (l.length + j) := by
-  obtain ⟨cK, cC, cB, kb, cb, B, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-  refine ⟨cK, cC, cB, kb, cb, B, lastCall_append_right h1, h2,
-    by rw [nextCall_append_right]; exact h3, h4, by rw [nextCall_append_right]; exact h5, h6, h7, ?_⟩
-  rcases h8 with h8 | h8 | ⟨cE, hE, hn⟩
-  · exact Or.inl h8
-  · exact Or.inr (Or.inl h8)
-  · exact Or.inr (Or.inr ⟨cE, lastCall_append_right hE, hn⟩)
-
-theorem Good.append {R : RepIface} {dV dA : SourceValue F} {l r : List (Call F)}
-    (hl : Good R dV dA l) (hr : Good R dV dA r) : Good R dV dA (l ++ r) := by
-  intro j c hc hn
-  by_cases hj : j < l.length
-  · rw [List.getElem?_append_left hj] at hc
-    exact (hl j c hc hn).append_left hj
-  · obtain ⟨k, rfl⟩ : ∃ k, j = l.length + k := ⟨j - l.length, by omega⟩
-    rw [List.getElem?_append_right (by omega), show l.length + k - l.length = k by omega] at hc
-    exact (hr k c hc hn).append_right
-
-theorem Good.nil (R : RepIface) (dV dA : SourceValue F) : Good R dV dA [] :=
-  fun _ _ hc _ => by simp at hc
-
-/-- Calls without a child check are good. -/
-theorem Good.of_forall {R : RepIface} {dV dA : SourceValue F} {cs : List (Call F)}
-    (h : ∀ c ∈ cs, c.name ≠ avcName) : Good R dV dA cs :=
-  fun _ c hc hn => absurd hn (h c (List.mem_of_getElem? hc))
-
-/-- A record that is not a child check, followed by good calls. -/
-theorem Good.cons {R : RepIface} {dV dA : SourceValue F} {c : Call F} {cs : List (Call F)}
-    (hc : c.name ≠ avcName) (h : Good R dV dA cs) : Good R dV dA (c :: cs) := by
-  have : c :: cs = [c] ++ cs := rfl
-  rw [this]
-  exact Good.append (Good.of_forall (by simpa using hc)) h
 
 end Refine.Aggr

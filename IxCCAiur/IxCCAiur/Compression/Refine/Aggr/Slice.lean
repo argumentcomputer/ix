@@ -11,14 +11,9 @@ import Ix.Cert.MultiStarkSource.Source
   `sys_pinning`, `read_batch`, `verify_batch`, `assert_same_claims`), and the facts about the
   compound representations `R` (monotonicity, the batch decoder, the round trip of the canonical
   proof encoding).
-* `IxAggrGood R`: every accepting `ix_aggr` execution reads an 80-byte allowed blob whose packed
-  BLAKE3 digest is its first public input, and every child check in its calls accepts its child
-  for the two key digests the blob pins (`Good`).
-* `ix_aggr_children_accepted`: under `IxAggrGood`, the `i`-th child `childDec R cs i` of an
-  execution is accepted by the aggregation circuit's child check `ChildAcceptedInCircuit` with
-  the IxVM and aggregator key digests `allowedV blob`, `allowedA blob`, or is the external
-  child of `aggr_dynamic_link` (shape `17`), whose key is not pinned by the blob and which the
-  decode/verify core accepts.
+* The eight-word BLAKE3 helpers describe the legacy verification mirror.
+  `KeyScope` states the public entry result on the actual 144-byte blob
+  and the full B2M16 addresses used by the system loader.
 * `childArgsDecode_childDec`: the decoded children satisfy `ChildArgsDecode` by definition. -/
 
 set_option autoImplicit false
@@ -104,16 +99,6 @@ def allowedV (blob : List UInt8) : Digest32Words := addrWords (blob.take 32)
 
 /-- The aggregator key digest the allowed blob pins: its bytes `40 … 71`. -/
 def allowedA (blob : List UInt8) : Digest32Words := addrWords ((blob.drop 40).take 32)
-
-/-- **Every accepting `ix_aggr` execution checks its children against the blob's digests**: it
-reads an 80-byte allowed blob whose packed BLAKE3 digest is its first public input, and every
-child check in its calls accepts its child with the key digests `allowedV`, `allowedA` of the
-blob (or is the external check of `aggr_dynamic_link`). -/
-def IxAggrGood (R : RepIface) : Prop :=
-  ∀ {ad od r : SourceValue F} {h : Heap F} {cs : List (Call F)},
-    ObsFn W "MultiStark::ix_aggr" [ad, od] [] r h cs → FieldArgsBounded cs callBound →
-    ∃ blob : List UInt8, blob.length = 80 ∧ ad = wordsV (keyDigest blob) ∧
-      Good R (wordsV (allowedV blob)) (wordsV (allowedA blob)) cs
 
 /-! ## The headline -/
 

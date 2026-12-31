@@ -28,7 +28,7 @@ open IxCC.AiurBackend.World (worldHasFn_of_check)
 open IxCC.AiurBackend.WitnessIO
   (ByteStreamRel DataByteListDesc DataByteListRel IxVMIOWorld
    streamToDataByteListName streamToDataByteListBody)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 
 /-! ## Section 1: Pure `VerifyParams` & `DigestWords` Data Model -/
 
@@ -36,14 +36,23 @@ open IxCCAiur.IxVM.Wire (DigestWords)
 def digestToNats (d : DigestWords) : List Nat :=
   [d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7]
 
-/-- The eight 32-bit little-endian words of a `DigestWords` cast into field `F`. -/
-def digestToFields {F : Type} [NatCast F] (d : DigestWords) : List F :=
-  (digestToNats d).map (Nat.cast : Nat → F)
+/-- All sixteen little-endian public B2M16 words, low half first.
+The witness-channel keys above retain their separate eight-word encoding. -/
+def claimDigestToNats (d : Addr64) : List Nat :=
+  digestToNats d.lo ++ digestToNats d.hi
+
+/-- Encode the full public digest as field elements. -/
+def digestToFields {F : Type} [NatCast F] (d : Addr64) : List F :=
+  (claimDigestToNats d).map (Nat.cast : Nat → F)
 
 /-- Every word of `d : DigestWords` is strictly below `2^32`. -/
 def digestAllLt32 (d : DigestWords) : Prop :=
   d.w0 < 2 ^ 32 ∧ d.w1 < 2 ^ 32 ∧ d.w2 < 2 ^ 32 ∧ d.w3 < 2 ^ 32 ∧
   d.w4 < 2 ^ 32 ∧ d.w5 < 2 ^ 32 ∧ d.w6 < 2 ^ 32 ∧ d.w7 < 2 ^ 32
+
+/-- Every public claim word must fit strictly below `2^32`. -/
+def claimDigestAllLt32 (d : Addr64) : Prop :=
+  digestAllLt32 d.lo ∧ digestAllLt32 d.hi
 
 /-- Pure structured prover parameters supplied across the 7 witness channels:
 claim bytes (channel 0), trees (channel 1), constant records (channel 2),
@@ -275,8 +284,8 @@ def checkParamsStructDesc (P : Program) (cert : ShapeCert) (feat : Features)
     | _ => false
 
 /-- **Decidable full descriptor check (`ParamsDesc.matches`)**: verifies all seven
-inductive layouts in `desc` AND verifies that `root` in `P` takes 9 parameters
-`(p : D<params>, d0..d7 : u32-compat Nat)` whose parameter shapes align with
+inductive layouts in `desc` AND verifies that `root` in `P` takes 17 parameters
+`(p : D<params>, d0..d15 : u32-compat Nat)` whose parameter shapes align with
 `(fd.params.map Prod.fst).map (cert.fn root).var` and returns a single-field `Nat`. -/
 def ParamsDesc.matches (desc : ParamsDesc) (P : Program) (cert : ShapeCert)
     (root : FunId) : Bool :=
@@ -297,12 +306,16 @@ def ParamsDesc.matches (desc : ParamsDesc) (P : Program) (cert : ShapeCert)
     ((fd.params.map Prod.fst).map fsh.var == fsh.params) &&
     (repOf P cert feat fsh.ret).isFieldNat &&
     match fsh.params with
-    | [shP, s0, s1, s2, s3, s4, s5, s6, s7] =>
+    | [shP, s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15] =>
       dataShapeOk P cert feat desc.params.dataId shP &&
       u32ShapeOk P cert feat s0 && u32ShapeOk P cert feat s1 &&
       u32ShapeOk P cert feat s2 && u32ShapeOk P cert feat s3 &&
       u32ShapeOk P cert feat s4 && u32ShapeOk P cert feat s5 &&
-      u32ShapeOk P cert feat s6 && u32ShapeOk P cert feat s7
+      u32ShapeOk P cert feat s6 && u32ShapeOk P cert feat s7 &&
+      u32ShapeOk P cert feat s8 && u32ShapeOk P cert feat s9 &&
+      u32ShapeOk P cert feat s10 && u32ShapeOk P cert feat s11 &&
+      u32ShapeOk P cert feat s12 && u32ShapeOk P cert feat s13 &&
+      u32ShapeOk P cert feat s14 && u32ShapeOk P cert feat s15
     | _ => false
 
 /-- Extract a `.data d` ID from a `Shape`. -/
@@ -333,7 +346,7 @@ def ParamsDesc.inferRaw? (P : Program) (cert : ShapeCert) (root : FunId) : Optio
   let feat := scanFeatures P
   let fsh := cert.fn root
   let shP ← match fsh.params with
-    | [shP, _, _, _, _, _, _, _, _] => some shP
+    | [shP, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _] => some shP
     | _ => none
   let paramsId ← shapeDataId? shP
   let dParams ← cert.data? paramsId
@@ -418,8 +431,8 @@ def ParamsDesc.inferRaw? (P : Program) (cert : ShapeCert) (root : FunId) : Optio
       tagsPair := tagsPairDesc, tagsList := tagsListDesc,
       params := paramsDesc }
 
-/-- Automatically infer and validate a `ParamsDesc` from `(P, cert, root)` for a 9-argument
-`VerifyParams`-taking verifier `root(p, d0..d7) -> Nat`. -/
+/-- Automatically infer and validate a `ParamsDesc` from `(P, cert, root)` for a 17-argument
+`VerifyParams`-taking verifier `root(p, d0..d15) -> Nat`. -/
 def ParamsDesc.ofProgram? (P : Program) (cert : ShapeCert) (root : FunId) : Option ParamsDesc :=
   match ParamsDesc.inferRaw? P cert root with
   | some desc => if desc.matches P cert root then some desc else none
@@ -461,9 +474,9 @@ def firEncBytes (P : Program) (desc : ParamsDesc) : List UInt8 → Fir.Val
 def firEncDigestVal (P : Program) (desc : ParamsDesc) (d : DigestWords) : Fir.Val :=
   .ctor (ctorInfoAt P desc.digest.idxMk) ((digestToNats d).map fun n => .lit (.nat n))
 
-/-- Encode `DigestWords` as 8 flat `Fir.Val` `.lit (.nat _)` arguments. -/
-def firEncDigestArgs (d : DigestWords) : List Fir.Val :=
-  (digestToNats d).map fun n => .lit (.nat n)
+/-- Encode the public `Addr64` as 16 flat `Fir.Val` `.lit (.nat _)` arguments. -/
+def firEncDigestArgs (d : Addr64) : List Fir.Val :=
+  (claimDigestToNats d).map fun n => .lit (.nat n)
 
 /-- Encode a keyed byte-list entry `(k, bs)` into `Fir.Val` at `desc.bytesPair`. -/
 def firEncBytesPair (P : Program) (desc : ParamsDesc) (kb : DigestWords × List UInt8) : Fir.Val :=
@@ -537,12 +550,13 @@ def readParamsName (desc : ParamsDesc) : String :=
 def readParamsStreamName (desc : ParamsDesc) : String :=
   "_ixvm_read_params_stream_" ++ dataName desc.params.dataId
 
-/-- Public parameter names for `IxVM::verify_claim(d0..d7 : Field) -> ()`. -/
+/-- Public parameter names for `IxVM::verify_claim(d0..d15 : Field) -> ()`. -/
 def paramsEntryParamNames : List String :=
-  ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"]
+  ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
+   "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15"]
 
-/-- Elaborated body of an 8-word passthrough alias wrapper (`assertOk = false`),
-such as `IxVM::verify_claim(d0..d7 : Field) -> () { Prog::main0(d0..d7) }`. -/
+/-- Elaborated body of a 16-word passthrough alias wrapper (`assertOk = false`),
+such as `IxVM::verify_claim(d0..d15 : Field) -> () { Prog::main0(d0..d15) }`. -/
 def paramsAliasBodyF (F : Type) (targetQName : String) : Aiur.Generic.Expr F :=
   .call targetQName (some []) (paramsEntryParamNames.map fun p => .var p)
 
@@ -735,8 +749,8 @@ def readParamsFn (desc : ParamsDesc) : Lower.Fn :=
     isInline := false
     body := readParamsBody desc }
 
-/-- Body of `IxVM::verify_claim(d0..d7 : Field) -> ()`:
-reads `p := readParams()`, range-checks `d0..d7 < 2^32`, invokes `rootFnName(p, u0..u7)`,
+/-- Body of `IxVM::verify_claim(d0..d15 : Field) -> ()`:
+reads `p := readParams()`, range-checks `d0..d15 < 2^32`, invokes `rootFnName(p, u0..u15)`,
 asserts the result equals `1`, and returns `()`. -/
 def paramsEntryBody (desc : ParamsDesc) (rootFnName : String) : Lower.Expr :=
   letE "p" (callE (readParamsName desc) []) <|
@@ -748,8 +762,17 @@ def paramsEntryBody (desc : ParamsDesc) (rootFnName : String) : Lower.Expr :=
   letE "u5" (callE checkU32Name [vE "d5"]) <|
   letE "u6" (callE checkU32Name [vE "d6"]) <|
   letE "u7" (callE checkU32Name [vE "d7"]) <|
+  letE "u8" (callE checkU32Name [vE "d8"]) <|
+  letE "u9" (callE checkU32Name [vE "d9"]) <|
+  letE "u10" (callE checkU32Name [vE "d10"]) <|
+  letE "u11" (callE checkU32Name [vE "d11"]) <|
+  letE "u12" (callE checkU32Name [vE "d12"]) <|
+  letE "u13" (callE checkU32Name [vE "d13"]) <|
+  letE "u14" (callE checkU32Name [vE "d14"]) <|
+  letE "u15" (callE checkU32Name [vE "d15"]) <|
   letE "r" (callE rootFnName
-    [vE "p", vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7"]) <|
+    [vE "p", vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7",
+     vE "u8", vE "u9", vE "u10", vE "u11", vE "u12", vE "u13", vE "u14", vE "u15"]) <|
   seqE (.builtin (.assertEq (assertion "IxVM::verify_claim rejected")) [vE "r", litE 1]) <|
   .tuple []
 
@@ -807,8 +830,17 @@ def paramsEntryStreamBody (desc : ParamsDesc) (rootFnName : String) : Lower.Expr
   letE "u5" (callE checkU32Name [vE "d5"]) <|
   letE "u6" (callE checkU32Name [vE "d6"]) <|
   letE "u7" (callE checkU32Name [vE "d7"]) <|
+  letE "u8" (callE checkU32Name [vE "d8"]) <|
+  letE "u9" (callE checkU32Name [vE "d9"]) <|
+  letE "u10" (callE checkU32Name [vE "d10"]) <|
+  letE "u11" (callE checkU32Name [vE "d11"]) <|
+  letE "u12" (callE checkU32Name [vE "d12"]) <|
+  letE "u13" (callE checkU32Name [vE "d13"]) <|
+  letE "u14" (callE checkU32Name [vE "d14"]) <|
+  letE "u15" (callE checkU32Name [vE "d15"]) <|
   letE "r" (callE rootFnName
-    [vE "p", vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7"]) <|
+    [vE "p", vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7",
+     vE "u8", vE "u9", vE "u10", vE "u11", vE "u12", vE "u13", vE "u14", vE "u15"]) <|
   seqE (.builtin (.assertEq (assertion "IxVM::verify_claim rejected")) [vE "r", litE 1]) <|
   .tuple []
 
@@ -1127,7 +1159,7 @@ theorem paramsReadersWorld_of_check {s : Generic.Source F} {desc : ParamsDesc}
     readKeyedTags := worldHasFn_of_check s (qualified_head_ne_dollar _) h5
     readParams := worldHasFn_of_check s (qualified_head_ne_dollar _) h6 }
 
-/-- Executable check that an 8-word passthrough alias wrapper `aliasName`
+/-- Executable check that a 16-word passthrough alias wrapper `aliasName`
 (e.g. `"IxVM::verify_claim"`) delegates directly to `targetQName` (e.g. `"Prog::main0"`). -/
 def checkParamsAliasEntry (s : Generic.Source F) (aliasName targetQName : String) : Bool :=
   checkFnBodyPE s aliasName paramsEntryParamNames (paramsAliasBodyF F targetQName)

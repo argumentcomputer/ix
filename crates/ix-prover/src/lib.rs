@@ -317,45 +317,45 @@ mod tests {
   fn synthetic_ixvm() -> (RawProgram, TraceArtifact) {
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
     let code = vec![
-      Instruction::Literal { dest: 8, value: 0 },
-      Instruction::Literal { dest: 9, value: 2 },
-      Instruction::Literal { dest: 10, value: 3 },
+      Instruction::Literal { dest: 16, value: 0 },
+      Instruction::Literal { dest: 17, value: 2 },
+      Instruction::Literal { dest: 18, value: 3 },
       Instruction::Hint {
         channel: ixvm::PARAMS_CLAIM_LEN_CHANNEL.into(),
         key_type: Type::Field,
         r#type: Type::Field,
-        key: vec![8],
-        dest: vec![11],
+        key: vec![16],
+        dest: vec![19],
       },
       Instruction::Hint {
         channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
         key_type: Type::Field,
         r#type: Type::Field,
-        key: vec![9],
-        dest: vec![12],
+        key: vec![17],
+        dest: vec![20],
       },
       Instruction::Hint {
         channel: ixvm::PARAMS_KEY_CHANNEL.into(),
         key_type: pair.clone(),
         r#type: words8,
-        key: vec![9, 8],
-        dest: (13..21).collect(),
+        key: vec![17, 16],
+        dest: (21..29).collect(),
       },
       Instruction::Hint {
         channel: ixvm::PARAMS_SPAN_CHANNEL.into(),
         key_type: pair.clone(),
         r#type: pair.clone(),
-        key: vec![9, 8],
-        dest: vec![21, 22],
+        key: vec![17, 16],
+        dest: vec![29, 30],
       },
       Instruction::Hint {
         channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
         key_type: pair,
-        r#type: bytes32,
-        key: vec![10, 8],
-        dest: (23..55).collect(),
+        r#type: bytes64,
+        key: vec![18, 16],
+        dest: (31..95).collect(),
       },
       Instruction::Ret { value: vec![] },
     ];
@@ -364,9 +364,9 @@ mod tests {
       modulus: Val::ORDER_U64,
       functions: vec![Function {
         name: ixvm::IXVM_ENTRY.into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: Type::Tuple { items: vec![] },
-        registers: 55,
+        registers: 95,
         code,
       }],
       enums: vec![],
@@ -375,7 +375,7 @@ mod tests {
       entries: vec![Entry {
         name: ixvm::IXVM_ENTRY.into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
@@ -385,9 +385,9 @@ mod tests {
       limbs: vec![],
       chips: vec![Chip {
         name: ixvm::IXVM_ENTRY.into(),
-        width: 9,
-        activation: 8,
-        inputs: (0..8).collect(),
+        width: 17,
+        activation: 16,
+        inputs: (0..16).collect(),
         output: vec![],
         constraints: vec![],
         sends: vec![],
@@ -397,11 +397,11 @@ mod tests {
       functions: vec![FunctionPlan {
         name: ixvm::IXVM_ENTRY.into(),
         chip: ixvm::IXVM_ENTRY.into(),
-        witnesses: 8,
-        inputs: (0..8).collect(),
+        witnesses: 16,
+        inputs: (0..16).collect(),
         output: vec![],
         steps: vec![],
-        writes: (0..8)
+        writes: (0..16)
           .map(|col| ColumnWrite {
             column: col,
             source: col,
@@ -420,7 +420,7 @@ mod tests {
     use multi_stark::p3_field::PrimeCharacteristicRing;
     let (mut raw, trace) = synthetic_ixvm();
     let f = &mut raw.functions[0];
-    f.registers = 8;
+    f.registers = 16;
     f.code = vec![
       Instruction::AssertEq {
         left: vec![0],
@@ -441,7 +441,7 @@ mod tests {
     assert_eq!(normal.deferred_checks(), None);
     assert_eq!(checked.deferred_checks(), Some(1));
     assert_eq!(checked.executor_name(), "interpreter");
-    let mut args = vec![Val::ZERO; 8];
+    let mut args = vec![Val::ZERO; 16];
     checked.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
     args[1] = Val::ONE;
     normal.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();

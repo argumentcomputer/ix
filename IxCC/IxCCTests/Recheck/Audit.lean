@@ -422,6 +422,7 @@ def collectAxioms (env : Environment) (root : Name) : Array Name := Id.run do
 structure RuntimeRulings where
   computedFieldTypes : Array Name := #[]
   csimpModules : Array Name := #[]
+  csimpEntries : Array (Name × Name × Name) := #[]
   csimpAxioms : Array Name := standardAxioms
   primitives : Array Name := #[]
   implementations : Array (Name × Name) := #[]
@@ -472,8 +473,9 @@ def RuntimeRulings.admits (env : Environment) (rulings : RuntimeRulings) (findin
   if rulings.primitives.contains name then some "primitive"
   else match finding with
   | .extern _ => none
-  | .csimp _ _ thm =>
-    if (moduleOf env thm).any (underAny rulings.csimpModules) &&
+  | .csimp src dst thm =>
+    if ((moduleOf env thm).any (underAny rulings.csimpModules) ||
+        rulings.csimpEntries.contains (src, dst, thm)) &&
         (collectAxioms env thm).all rulings.csimpAxioms.contains then
       some "csimp"
     else none
@@ -546,12 +548,60 @@ def checkRuntimeWith (roots : Array Name) (prefixes : Array Name) (rulings : Run
   unless flagged.isEmpty do
     throwError m!"project-level execution replacements reached from {roots}:\n{flagged.qsort Name.lt}"
 
-/-- Exact `IxCC` recheck rulings: the 17 modules carrying the 25 proved `@[csimp]`
+/-- Additional compiler substitutions from the 0.6 ledger. Match the
+source, implementation and proof as a triple. The usual axiom check still
+applies to each reached proof. -/
+def verifiedFastPaths : Array (Name × Name × Name) := #[
+  (`IxCC.Anf.backWork,
+   `IxCC.Anf.backWorkFast,
+   `IxCC.Anf.backWork_eq_fast),
+  (`IxCC.Anf.mapMWithin,
+   `IxCC.Anf.mapMWithinFast,
+   `IxCC.Anf.mapMWithin_eq_fast),
+  (`IxCC.Crypto.B2M16.compress,
+   `IxCC.Crypto.B2M16.compressUnboxed,
+   `IxCC.Crypto.B2M16.compress_eq_unboxed),
+  (`IxCC.Crypto.B2M16.root,
+   `IxCC.Crypto.B2M16.rootFast,
+   `IxCC.Crypto.B2M16.root_eq_fast),
+  (`IxCC.Crypto.B2M16.Digest64.toBytes,
+   `IxCC.Crypto.B2M16.digestToBytesFast,
+   `IxCC.Crypto.B2M16.Digest64.toBytes_eq_fast),
+  (`IxCC.Crypto.B2M16.AddressV1.b2m16Pure,
+   `IxCC.Crypto.B2M16.b2m16PureFast,
+   `IxCC.Crypto.B2M16.AddressV1.b2m16Pure_eq_fast),
+  (`IxCC.Fir.Shape.check,
+   `IxCC.Fir.Shape.checkFast,
+   `IxCC.Fir.Shape.check_eq_fast),
+  (`IxCC.Fir.ShapeInfer.flowsOkArr,
+   `IxCC.Fir.ShapeInfer.flowsOkArrFast,
+   `IxCC.Fir.ShapeInfer.flowsOkArr_eq_fast),
+  (`IxCC.Lam.Erase.Input.hasArray,
+   `IxCC.Lam.Erase.Input.hasArrayFast,
+   `IxCC.Lam.Erase.Input.hasArray_eq_fast),
+  (`IxCC.Lam.Erase.Input.isArrayInd,
+   `IxCC.Lam.Erase.Input.isArrayIndFast,
+   `IxCC.Lam.Erase.Input.isArrayInd_eq_fast),
+  (`IxCC.Src.Shared.consts,
+   `IxCC.Src.Table.sharedConstsFast,
+   `IxCC.Src.Table.sharedConsts_eq_fast),
+  (`IxCC.Src.Term.constsBudget,
+   `IxCC.Src.Table.termConstsBudgetFast,
+   `IxCC.Src.Table.termConstsBudget_eq_fast),
+  (`IxCC.Src.Table.declRefs,
+   `IxCC.Src.Table.declRefsFast,
+   `IxCC.Src.Table.declRefs_eq_fast),
+  (`IxCC.Recheck.NatLib.check,
+   `IxCC.Recheck.NatLib.checkFast,
+   `IxCC.Recheck.NatLib.check_eq_fast)]
+
+/-- Exact `IxCC` recheck rulings for the original 25 and 14 additional proved `@[csimp]`
 tail-recursion/fast-path replacements (each verified to depend ONLY on
 `[propext, Classical.choice, Quot.sound]`), plus `IxCC.Key`'s compiler-generated
 `deriving Repr` helper (diagnostic formatting only). Zero `extern`, zero `unsafe`,
 zero `implemented_by`, zero non-`Key` `partial`. -/
 def recheckRulings : RuntimeRulings where
+  csimpEntries := verifiedFastPaths
   csimpModules := #[`IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,
     `IxCC.X86.BlockSharing, `IxCC.X86.Layout.Order, `IxCC.Xv.Stacking.Run, `IxCC.Backend,
     `IxCC.Lir.SplitEdges, `IxCC.Lir.WellFormed, `IxCC.Lir.Opt.Check,
@@ -563,6 +613,7 @@ def recheckRulings : RuntimeRulings where
 /-- Exact `IxCK` + `IxCC` rulings (matching `IxCK/Kernel/Audit/Roots.lean` +
 `recheckRulings`, zero `Blake3` overrides, zero assumed FFI, zero Rust BLAKE3). -/
 def kernelRulings : RuntimeRulings where
+  csimpEntries := verifiedFastPaths
   computedFieldTypes := #[`Ix.Kernel.Level, `Ix.Kernel.Expr, `Ix.Kernel.Name, `Ix.Kernel.Key]
   csimpModules := #[`IxCK.Kernel, `IxCK.Ixon.Codec,
     `IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,

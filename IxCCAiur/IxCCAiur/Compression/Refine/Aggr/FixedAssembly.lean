@@ -21,7 +21,7 @@ open Refine.Aggr.B2M16 (Addr64 AllowedParams64 parseRange64 b2m16Addr b2m16Bytes
 open Refine.ProofDes (headersL proofsL countBound)
 open Refine.EndToEnd.CompiledIxVMFixedLeaf (public_claim preamble)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 open FixedRangePolicy (batch)
@@ -160,8 +160,8 @@ theorem assemble (valid : FixedChild.checkKey kb = true)
     (ProofDes.szBatch 1 B < 2 ^ 40 →
       let p := FixedBatch.encoded B
       verifyBatchBytesPinnedWeak kb c p = true ∧
-      ∃ d : Digest8, ClaimsFor ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
-        batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp ap.verifyIdx d]) := by
+      ∃ d : Digest8, ClaimsFor8 ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
+        batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp8 ap.verifyIdx d]) := by
   obtain ⟨len, steps⟩ := calculations valid hk key read addr root link ok nc
   obtain ⟨hh, hm, hp⟩ := readPreambleLax_wf read
   have short : (proofsL T.proofs).length < countBound := by

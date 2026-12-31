@@ -28,8 +28,8 @@ def allowedBlob (ixvmVkBytes : ByteArray) (verifyClaimIdx : Nat)
   allowedOfDigests (Address.b2m16 ixvmVkBytes).hash verifyClaimIdx
     (Address.b2m16 selfVkBytes).hash aggrIdx
 
-/-- Public input of `ix_aggr`: the packed `B2M16[..32]` digest of the 144-byte identity blob
-followed by the packed `B2M16[..32]` digest of the output claim bytes. -/
+/-- Public input of `ix_aggr_v7`: the packed `B2M16` digest of the 144-byte identity blob
+followed by the packed `B2M16` digest of the output claim bytes. -/
 def pubInput (allowed outClaimBytes : ByteArray) : Array Aiur.G :=
   MultiStark.digestGs allowed ++ MultiStark.digestGs outClaimBytes
 
@@ -97,7 +97,7 @@ def rangeStatementTag : UInt8 := 0x52
 
 /-- A range node's output statement:
 
-`0x52 ‖ B2M16(preamble)(64) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual(24)`. -/
+`0x52 ‖ B2M16(preamble)(64) ‖ lo(u64 LE) ‖ hi(u64 LE) ‖ residual (40 bytes in v7, 24 in v6)`. -/
 def rangeStatement (preamble : ByteArray) (lo hi : Nat)
     (residual : ByteArray) : ByteArray :=
   ⟨#[rangeStatementTag] ++ (Address.b2m16 preamble).hash.data ++
@@ -291,11 +291,11 @@ def evalAssumedOuterClaim (allowed : ByteArray) (aggrIdx : Nat)
   Aiur.buildClaim aggrIdx (Aggr.pubInput allowed (Ix.DynamicLink.serEvalAssumedClaim claim)) #[]
 
 /-- Bump when aggregate cache identity changes beyond the recursion verifying
-key. Version 2 uses uniform `ix_aggr` outer claims. -/
-def aggregateCacheVersion : Nat := 2
+key. Version 3 binds both complete B2M16 digests. -/
+def aggregateCacheVersion : Nat := 3
 
 /--
-`blake3(version ‖ recursion_vk_digest ‖ fri_params_ser ‖ outer_claim_bytes)`.
+`B2M16(version ‖ recursion_vk_digest ‖ fri_params_ser ‖ outer_claim_bytes)`.
 -/
 def aggregateCacheKey (recursionVk : ByteArray)
     (recursionParameters : Aggr.RecursionParameters)

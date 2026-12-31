@@ -6,7 +6,7 @@ set_option autoImplicit false
 
 /-! # The links of the aggregation program and of the recursive verifier
 
-Both entries, `MultiStark::ix_aggr(allowed_digest: [Field; 8], out_claim_digest: [Field; 8]) -> ()`
+Both legacy v6 entries, `MultiStark::ix_aggr(allowed_digest: [Field; 8], out_claim_digest: [Field; 8]) -> ()`
 and `MultiStark::verify_multi_stark_proof(system_digest: [Field; 8], claims_digest: [Field; 8]) ->
 ()`, take two digests and return unit, so their public input is `TuplePub [8, 8]`, made of two
 digests by `digestPair`. Their claim (`claimFpOf idx (tupleWords (digestPair a b))`) is 18
@@ -32,11 +32,34 @@ open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.MultiStark.FormalKey
-open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 batchClaimsFp callableIndexFast)
 open Aiur
 open Aiur.Generic.SourceSemantics (Call ObsFn CallsInROM)
 
-/-! ## Two digests -/
+/-! ## Full-width v7 aggregation public inputs -/
+
+/-- The two full-width arguments of `MultiStark::ix_aggr_v7`. -/
+def aggrDigestPairV7 (allowed out : Digest16) : TuplePub [16, 16] :=
+  ⟨[List.ofFn allowed, List.ofFn out], by simp⟩
+
+/-- The live host statement has exactly the two arguments of the v7 entry, in order.
+This is a statement-encoding theorem independent of the v6 verification links below. -/
+theorem aggrDigestPairV7_pubInput (idx : ℕ) (allowed out : ByteArray) :
+    let a := IxVM.Refinement.packDigest (Address.b2m16 allowed)
+    let b := IxVM.Refinement.packDigest (Address.b2m16 out)
+    let p := aggrDigestPairV7 a b
+    tupleArgs p = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] ∧
+      (claimFpOf idx (tupleWords p)).length = 34 ∧
+      ClaimsForOf idx (tupleWords p) (MultiStark.serializeClaims
+        #[Aiur.buildClaim idx (Aggr.pubInput allowed out) #[]]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [tupleArgs, aggrDigestPairV7, IxVM.Refinement.digestValue]
+  · simp [claimFpOf, tupleWords, aggrDigestPairV7]
+  · simpa only [ClaimsForOf, claimFpOf, tupleWords, aggrDigestPairV7,
+      List.flatMap_cons, List.flatMap_nil, id_eq, List.append_nil, Ix.Cert.IxVMBridge.aggrClaimFp]
+      using Ix.Cert.IxVMBridge.aggrClaimsFor_pubInput idx allowed out
+
+/-! ## Legacy pairs of 32-byte digests -/
 
 /-- Two digests as the public input of an entry with two `[Field; 8]` parameters. -/
 def digestPair (a b : Digest8) : TuplePub [8, 8] :=
