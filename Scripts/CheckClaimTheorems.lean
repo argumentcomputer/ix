@@ -1,3 +1,6 @@
+import Ix.Cert.Whir.V7ClaimLink
+import IxCCAiur.Compression.Refine.EndToEnd.V7DirectCompiled
+import IxCCAiur.Compression.Refine.EndToEnd.V7ExtractedTree
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMV7Tree
 import IxCCAiur.IxVM.V7VerifiedChain
 import Ix.Cert.Aggr.V7QuadEntry
@@ -382,6 +385,21 @@ run_cmd do
     `Refine.EndToEnd.CompiledIxVMV7Tree.at_leaf,
     `Refine.EndToEnd.CompiledIxVMV7Tree.compiled_at_leaf,
     `Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree,
+    `Ix.Cert.Aggr.V7DirectReceipt.accepted,
+    `Ix.Cert.Aggr.V7DirectReceipt.canonical,
+    `Ix.Cert.Aggr.V7DirectReceipt.qrom_bound,
+    `Refine.EndToEnd.V7DirectCompiled.of_opening,
+    `Refine.EndToEnd.V7DirectCompiled.compiled_direct,
+    `Ix.Cert.Aggr.V7Child.ReceiptTree.evidence_iff,
+    `Ix.Cert.Aggr.V7Child.ReceiptTree.fromExtraction,
+    `Refine.EndToEnd.V7ExtractedTree.covered_accepted,
+    `Refine.EndToEnd.V7ExtractedTree.of_receipts,
+    `Refine.EndToEnd.V7ExtractedTree.compiled_aggregate,
+    `Ix.Cert.Whir.V7ClaimLink.wire_eq_or_mismatch,
+    `Ix.Cert.Whir.V7ClaimLink.direct_batch,
+    `Ix.Cert.Whir.V7ClaimLink.fixed_batch,
+    `Ix.Cert.Whir.V7ClaimLink.accepted_hop3_pin,
+    `Ix.Cert.Whir.V7ClaimLink.hop3_qrom_wire,
     `Refine.Aggr.FixedLoader.authenticated_read,
     `Refine.Aggr.children_accepted,
     `Refine.Aggr.children_weakAccepted,
