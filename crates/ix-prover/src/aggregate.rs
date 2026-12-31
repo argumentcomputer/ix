@@ -5165,6 +5165,27 @@ impl V7FormalProof {
     }
   }
 
+  /// Return the canonical bytes and the batch from the same bounded decode.
+  /// Root builders consume the batch immediately. Cached proofs retain only bytes.
+  fn decode_with_batch(
+    bytes: &[u8],
+  ) -> Result<(Self, aiur::trace::stark::V7BatchProof), String> {
+    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_V7_MAGIC) {
+      (ChildKind::Ixvm, raw)
+    } else if let Some(raw) = bytes.strip_prefix(AGGR_V7_MAGIC) {
+      (ChildKind::Aggr, raw)
+    } else {
+      return Err("not a formal Protocol v7 Aiur proof".into());
+    };
+    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
+      .map_err(|e| format!("v7 proof decode: {e}"))?;
+    if batch.to_bytes().map_err(|e| e.to_string())? != raw {
+      return Err("noncanonical or trailing v7 proof bytes".into());
+    }
+    let proof = Self::from_raw(kind, raw.into(), batch.proofs.len());
+    Ok((proof, batch))
+  }
+
   fn parsed_batch(&self) -> Option<Arc<aiur::trace::stark::V7BatchProof>> {
     self.parsed.lock().unwrap_or_else(PoisonError::into_inner).clone()
   }
@@ -7167,19 +7188,8 @@ impl Backend for FormalV7 {
   }
 
   fn decode_proof(&self, bytes: &[u8]) -> Result<V7FormalProof, String> {
-    let (kind, raw) = if let Some(raw) = bytes.strip_prefix(IXVM_V7_MAGIC) {
-      (ChildKind::Ixvm, raw)
-    } else if let Some(raw) = bytes.strip_prefix(AGGR_V7_MAGIC) {
-      (ChildKind::Aggr, raw)
-    } else {
-      return Err("not a formal Protocol v7 Aiur proof".into());
-    };
-    let batch = aiur::trace::stark::decode_v7_batch_proof(raw)
-      .map_err(|e| format!("v7 proof decode: {e}"))?;
-    if batch.to_bytes().map_err(|e| e.to_string())? != raw {
-      return Err("noncanonical or trailing v7 proof bytes".into());
-    }
-    Ok(V7FormalProof::from_raw(kind, raw.into(), batch.proofs.len()))
+    let (proof, _) = V7FormalProof::decode_with_batch(bytes)?;
+    Ok(proof)
   }
 }
 
@@ -7225,15 +7235,14 @@ pub fn prove_lanes_v7(
   let wrapper_raw =
     aggregate_controller::store::read_store(&store_dir, &root_address)?;
   let wrapper = aggregate_controller::store::decode_wrapper(&wrapper_raw)?;
-  let decoded = backend.decode_proof(&wrapper.proof)?;
+  drop(wrapper_raw);
+  let (decoded, batch) = V7FormalProof::decode_with_batch(&wrapper.proof)?;
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
-  let decoded_raw = decoded.raw_bytes()?.to_vec();
-  let (outer, batch, claim_vals, root_vk_digest) = match decoded.kind {
+  drop(wrapper);
+  let (outer, claim_vals, root_vk_digest) = match decoded.kind {
     ChildKind::Aggr => {
       let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-        .map_err(|e| format!("v7 root decode: {e}"))?;
       let args = backend
         .aggr
         .program()
@@ -7242,12 +7251,10 @@ pub fn prove_lanes_v7(
         .decode(&backend.public_input(&root_claim_bytes))?;
       let claim_vals =
         backend.aggr.backend().claim(backend.aggr_entry, &args, &[])?;
-      (outer, batch, claim_vals, backend.aggr.vk_digest_64())
+      (outer, claim_vals, backend.aggr.vk_digest_64())
     },
     ChildKind::Ixvm => {
       let outer = backend.outer_claim(ChildKind::Ixvm, &root_claim_bytes);
-      let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-        .map_err(|e| format!("v7 leaf root decode: {e}"))?;
       let args = backend
         .ixvm
         .program()
@@ -7256,7 +7263,7 @@ pub fn prove_lanes_v7(
         .decode(&outer[2..])?;
       let claim_vals =
         backend.ixvm.backend().claim(backend.ixvm_entry, &args, &[])?;
-      (outer, batch, claim_vals, backend.ixvm.vk_digest_64())
+      (outer, claim_vals, backend.ixvm.vk_digest_64())
     },
   };
   let claims_bytes = backend.claims_bytes(&outer);
@@ -7273,6 +7280,7 @@ pub fn prove_lanes_v7(
     stark_shrinker::v7::check_cdhz25_params(&backend.config.params)
       .ok()
       .and_then(|()| stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok());
+  drop(batch);
 
   let mut stats = backend.run_stats();
   let (root_v7_zk_envelope, terminal_whir_proof) =
@@ -7318,7 +7326,7 @@ pub fn prove_lanes_v7(
     ixvm_vk: backend.ixvm_vk().to_vec(),
     aggr_vk: backend.aggr_vk().to_vec(),
     aggr_zk_vk,
-    root_v7_proof_bytes: decoded_raw,
+    root_v7_proof_bytes: decoded.raw_bytes()?.to_vec(),
     root_v7_envelope,
     root_v7_zk_envelope,
     terminal_whir_proof,
@@ -7601,8 +7609,8 @@ pub fn aggregate_v7_bundle(
   else {
     return Ok(None);
   };
-  let wrapper_raw = match &output.wrapper {
-    Some(bytes) => bytes.clone(),
+  let wrapper_raw = match output.wrapper {
+    Some(bytes) => bytes,
     None => {
       let store_dir = aggregate_controller::store::resolve_store_dir(
         config.store_dir.as_deref(),
@@ -7611,13 +7619,12 @@ pub fn aggregate_v7_bundle(
     },
   };
   let wrapper = aggregate_controller::store::decode_wrapper(&wrapper_raw)?;
-  let decoded = backend.decode_proof(&wrapper.proof)?;
-  let decoded_raw = decoded.raw_bytes()?.to_vec();
+  drop(wrapper_raw);
+  let (decoded, batch) = V7FormalProof::decode_with_batch(&wrapper.proof)?;
   let mut root_claim_bytes = Vec::new();
   wrapper.claim.put(&mut root_claim_bytes);
+  drop(wrapper);
   let outer = backend.outer_claim(ChildKind::Aggr, &root_claim_bytes);
-  let batch = aiur::trace::stark::decode_v7_batch_proof(&decoded_raw)
-    .map_err(|e| format!("v7 subtree root decode: {e}"))?;
   let args = backend
     .aggr
     .program()
@@ -7640,6 +7647,7 @@ pub fn aggregate_v7_bundle(
     stark_shrinker::v7::check_cdhz25_params(&backend.config.params)
       .ok()
       .and_then(|()| stark_shrinker::v7::encode_v7_envelope(&header, &batch).ok());
+  drop(batch);
   let mut stats = backend.run_stats();
   let (root_v7_zk_envelope, terminal_whir_proof) =
     if backend.config.mode == ProtocolMode::V7Zk
@@ -7683,7 +7691,7 @@ pub fn aggregate_v7_bundle(
     ixvm_vk: backend.ixvm_vk().to_vec(),
     aggr_vk: backend.aggr_vk().to_vec(),
     aggr_zk_vk,
-    root_v7_proof_bytes: decoded_raw,
+    root_v7_proof_bytes: decoded.raw_bytes()?.to_vec(),
     root_v7_envelope,
     root_v7_zk_envelope,
     terminal_whir_proof,
@@ -9945,6 +9953,39 @@ mod tests {
   }
 
   #[test]
+  fn v7_root_decode_preserves_kind_bytes_and_suffix_checks() {
+    // Codec-only fixture. The controller test below also verifies a real proof.
+    let mut batch = aiur::trace::stark::V7BatchProof {
+      preamble: multi_stark::batch::BatchPreamble {
+        headers: vec![],
+        messages: vec![],
+      },
+      proofs: vec![],
+      pinned: vec![],
+    };
+    let unpinned = batch.to_bytes().unwrap();
+    batch.pinned.push(vec![]);
+    let raw = batch.to_bytes().unwrap();
+    for kind in [ChildKind::Ixvm, ChildKind::Aggr] {
+      let magic = v7_magic(kind);
+      let missing = [magic, unpinned.as_slice()].concat();
+      assert!(V7FormalProof::decode_with_batch(&missing).is_err());
+
+      let mut bytes = [magic, raw.as_slice()].concat();
+      let (proof, parsed) = V7FormalProof::decode_with_batch(&bytes).unwrap();
+      assert_eq!(proof.kind, kind);
+      assert_eq!(proof.shards, parsed.proofs.len());
+      assert_eq!(proof.raw_bytes().unwrap(), raw.as_slice());
+      assert_eq!(parsed.to_bytes().unwrap(), raw);
+      assert!(proof.parsed_batch().is_none());
+
+      bytes.push(0);
+      assert!(V7FormalProof::decode_with_batch(&bytes).is_err());
+    }
+    assert!(V7FormalProof::decode_with_batch(&raw).is_err());
+  }
+
+  #[test]
   fn formal_v7_config_env_parsers_and_controller_terminal_whir_wrap() {
     use aiur::{
       artifact::{Digest, Package},
@@ -10149,6 +10190,17 @@ mod tests {
     assert!(root_proof.parsed_batch().is_none());
     assert!(root_proof.raw.get().is_some());
     assert!(enc.starts_with(AGGR_V7_MAGIC));
+    {
+      let (root, batch) =
+        V7FormalProof::decode_with_batch(&enc).expect("decode root");
+      assert_eq!(root.shards, 1);
+      assert_eq!(root.kind, ChildKind::Aggr);
+      assert_eq!(batch.to_bytes().unwrap(), root.raw_bytes().unwrap());
+      backend
+        .aggr
+        .verify_proof("ix_aggr_v7_stub", &args, &[], &batch)
+        .expect("verify root batch reused for the envelope");
+    }
     let dec = backend.decode_proof(&enc).expect("decode");
     assert_eq!(dec.shards, 1);
     backend
