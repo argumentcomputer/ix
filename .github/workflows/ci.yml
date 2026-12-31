@@ -1964,7 +1964,7 @@ jobs:
         env:
           IX_CARGO_PROFILE: release-fast
         run: |
-          lake build Ix.Cert.Whir.V7FirstDraw CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
+          lake build Ix.Cert.Whir.V7Circuit CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
           cargo run --locked --manifest-path ../Cryptix/whir-prover/Cargo.toml \
             --example export_prod_rom -- "$RUNNER_TEMP/ix-hop3-production.bin"
           lake env lean -DwarningAsError=true --run Scripts/CheckProductionHop3.lean \
@@ -1994,7 +1994,7 @@ jobs:
             Ix.Cert.Aggr.V7QuadChildrenAudit Ix.Cert.Aggr.V7ReceiptAudit \
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect Ix.Cert.Whir.FixedHopV7Claims \
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage Ix.Cert.Whir.V7BatchFraming \
-            Ix.Cert.Whir.V7FirstDraw CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical \
+            Ix.Cert.Whir.V7Circuit CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical \
             CryptixProofs.CertiWHIR.Exec.BridgedTrace \
             Ix.Cert.Aggr.V7CatalogDerivation Ix.Cert.Aggr.V7RemainingAudit \
             IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E \

@@ -454,13 +454,15 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
        "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.Whir.V7Circuit.accepted_scan",
+       "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit with checked nodes, zero constraints and lookup tables. The first challenge additionally requires the final degree checks, remaining circuits and preprocessing commitment. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -472,6 +474,8 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
        "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.Whir.V7Circuit.accepted_scan",
+       "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
        "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkBytes_outerKeyCheckPinnedVk",
@@ -486,7 +490,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit with checked nodes, zero constraints and lookup tables. The first challenge additionally requires the final degree checks, remaining circuits and preprocessing commitment. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -505,6 +509,8 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
        "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.Whir.V7Circuit.accepted_scan",
+       "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk",
@@ -514,7 +520,7 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit with checked nodes, zero constraints and lookup tables. The first challenge additionally requires the final degree checks, remaining circuits and preprocessing commitment. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk

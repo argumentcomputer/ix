@@ -1,4 +1,4 @@
-import Ix.Cert.Whir.V7FirstDraw
+import Ix.Cert.Whir.V7Circuit
 
 /-! Check the canonical Rust production export against the Hop 3 program
 used by the v7 execution theorem, including the two opcode guards. -/
@@ -24,7 +24,7 @@ def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "provide the exported production ROM")
   let bs ← IO.FS.readBinFile path
   let prog ← IO.ofExcept (decode bs)
-  unless Ix.Cert.Whir.V7FirstDraw.check prog do
+  unless Ix.Cert.Whir.V7Circuit.check prog do
     for (ins,i) in startup.zipIdx do
       if prog[i]? != some ins then
         throw (IO.userError s!"startup difference at PC {i}, expected {repr ins}, got {repr prog[i]?}")
@@ -33,8 +33,14 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "unverified program or subroutine")
   for pc in [1160,1226,1227,1234,1235,1781,1782,1790] do
     let changed := prog.set! pc { prog[pc]! with a0 := prog[pc]!.a0 ^^^ 1 }
-    if ProductionRom.checkAt changed 1160 Entry.main || Ix.Cert.Whir.V7FirstDraw.check changed then
+    if ProductionRom.checkAt changed 1160 Entry.main || Ix.Cert.Whir.V7Circuit.check changed then
       throw (IO.userError s!"changed circuit entry instruction accepted at PC {pc}")
+  for (base, block) in [(1791, Nodes.main), (2359, Zeros.main),
+      (2562, Lookups.main), (2847, Widths.main)] do
+    for pc in [base, base+block.length-1] do
+      let changed := prog.set! pc { prog[pc]! with a2 := prog[pc]!.a2 ^^^ 1 }
+      if ProductionRom.checkAt changed base block then
+        throw (IO.userError s!"changed circuit instruction accepted at PC {pc}")
   let mut comparisons := 0
   let mut branches := 0
   for ins in prog do
@@ -55,4 +61,4 @@ def main (args : List String) : IO Unit := do
   if (decode truncated).isOk || (decode (bs.set! 4 1)).isOk then
     throw (IO.userError "noncanonical ROM accepted")
   IO.println s!"OK production ROM length {prog.size}, startup {startup.length}, \
-    first circuit {Entry.main.length}, op 6 controls {comparisons}, op 25 controls {branches}, startup and encoding controls"
+    first circuit scan through PC 3022, op 6 controls {comparisons}, op 25 controls {branches}, startup and encoding controls"
