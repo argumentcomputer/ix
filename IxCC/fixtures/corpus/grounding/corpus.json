@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/grounding",
   "source_root": "fixtures/corpus/grounding/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -76,18 +77,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "decide.ixe",
-        "sha256": "0e99ad4563092e941a720fc1125c75de311114da449dbecf055ad732b3d98994",
-        "bytes": 99941
+        "sha256": "2d0f27f59e35b96e18ec1cf15741340c3026bb7fe7028c8b3d9c442633e6c9c9",
+        "bytes": 179415
       },
-      "named_env_sha256": "df013a35ca46d326eb3b7a8ae5c984ae790b7cf1e3ac81bdc0d615a23bcd7fcc",
+      "named_env_sha256": "77e6b77231a53d05c73e6971fa76cedb9f3f9baa51d725ceef44451b22386eb8",
       "census": {
         "path": "decide.census.json",
-        "sha256": "ea5389c14283bc9f96f9e5dc932d3a0713ef14fe073911d494b202ded7aa0ca2"
+        "sha256": "27dea3d84c33ad2a9862ee7bf124ccc93e5ff699200816ca33cb8203bc4bc9d1"
       },
       "roots": [
         {
           "name": "Grounding.decideFib10",
-          "address": "71636de09986dbba6b79b39c96b34a1daa44eee0878f04d9ac189e795a1c2749",
+          "address": "f1cb096777c6b31cfdc34e385ea59a3a7e43a65427a34b4bf588229656356dd335c33194a190821387e49284ee0c225e76ce8d2eae7d6d16eebd5c40ffc3c7aa",
           "params": 0,
           "result": "bool",
           "oracles": [
@@ -125,18 +126,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "words.ixe",
-        "sha256": "34f1216cbdcb43d9baf72a9aaa345ff404361faa1505d695c69d6a88c5dab2d2",
-        "bytes": 1078130
+        "sha256": "4a6fa1cb02679749cacfce994e0744edfb0d86f2bc8a0861ece9f8fb84a29850",
+        "bytes": 4325461
       },
-      "named_env_sha256": "8db18220b09ddf67e890952a7f4abf4b037b537aadf2ebe5aab1030fa06f1d11",
+      "named_env_sha256": "78a6a4a1717e3e57e618e5384efb81b8ec829015f71da1d70907202540970b9a",
       "census": {
         "path": "words.census.json",
-        "sha256": "7b3491c6abf001d0602515057cf3dadb960a3a9fd8c820cba6e78373d908552f"
+        "sha256": "ba5eafd852978f2a1b57a401026e72eb305e5dc1ab72f82647e9e343e453f63d"
       },
       "roots": [
         {
           "name": "Grounding.Words.add64",
-          "address": "bd3e61a1f603a9daced3fb4632fe14c9fd456025c34d599ee59b4024030d7d09",
+          "address": "b1ae268ff778b42fb31ac7da54207246829a394ebd1028852071ec042c998c6f7e4a4be7b8c671bcc0e4edf7dadfbc8c7672d59073bd3316b37f064c47dc0c29",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -181,7 +182,7 @@
         },
         {
           "name": "Grounding.Words.mulAdd32",
-          "address": "2142425184ae58e330f744d8a43293a277f3fbb9c1cce020e591a34c7c0bb321",
+          "address": "02502a2b0e4a8200123fd3d3a7bf921b106933d4755947bc328124191887e9fb59635f3cc297644a49aba33b0030b5d22121c2b1fc1618ca43eee06f722359c6",
           "params": 3,
           "result": "nat",
           "oracles": [
@@ -226,7 +227,7 @@
         },
         {
           "name": "Grounding.Words.mix8",
-          "address": "41186d7d908854ae3d87828db43fe2904e054e8a157d4a2dc166e80d4a0d54fd",
+          "address": "18f69848b36849416710ea868b17c53f9fe53dd8df4fffc62fc6589440cb09a3404c21b387d97e17e00f650a81838d33c667c54a6484173f1b5911c52cd06724",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -267,7 +268,7 @@
         },
         {
           "name": "Grounding.Words.neg16",
-          "address": "39cf33123bfe4eda77dc8103bd06bb51a0651a0fe50c2d7aeb8209fd705b2771",
+          "address": "fcc5b3c03db72b31c4f0578ccb3376e7de4e37143955cd92cd06b40afd919f65fa931ec0732987c6534f85325b73d08310cb1a52ad1ce07d1e72efe49f87906a",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -308,7 +309,7 @@
         },
         {
           "name": "Grounding.Words.divMod32",
-          "address": "16075f633191a6fe439a46f94108fdefd209ac943c540cc4c53c29d6d1bb7f12",
+          "address": "706a53774833ba70f496a621a0101459262d33e1091041cb8339f39870343a5351aad7a57334aec21407b670def9e4efae46c2e544b5281fd6428449889c3bbb",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -349,7 +350,7 @@
         },
         {
           "name": "Grounding.Words.convert",
-          "address": "1b49dc70c9d78bbb0f6ddc095bc50b830fd7dcdd214bdf8239252c3c6da489c0",
+          "address": "1d066cde4b8ca729c57938354148b81a0aaa7a99792991968acaac0354d473a74e259a83f200d7b3d8e1c954106926399da96f40b4646d1fd33a7f4ad3c6ba15",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -386,7 +387,7 @@
         },
         {
           "name": "Grounding.Words.shift64",
-          "address": "f61112a738f6e0d2ef125d6ce62334e074265691eca8d4438bdfec7a8d2ddaf4",
+          "address": "bd93dac799ecd98086e08ad275996728e08730499ef30add78ea33535302f5f143f79fba690afbdd365ab59cb89096565c35db5d9e46cf59bf51b8bdd7ffaa18",
           "params": 2,
           "result": "nat",
           "oracles": [

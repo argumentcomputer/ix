@@ -155,9 +155,9 @@ values keep their 64 hex digits. Rebuild older closures and their root tables
 from source together. Padding a short address cannot recover the current root.
 
 The builder refuses an undecodable closure unless the manifest expects every
-root of the fixture to decline at `ingress: decode`. (A root that reaches a record over IxCC's
-consumer budget, `phase1-boundary`'s `fields255` and `tags126`, is declined at
-`ingress: decode` by ingress; its envelope decodes.) It draws the generated cases, runs every case through
+root of the fixture to decline at `ingress: decode`. (The compiler checks the depth of reached records separately from
+the envelope. At the current depth limit of 1024 the 126-constructor case
+compiles and the 255-field case reaches the runtime layout refusal.) It draws the generated cases, runs every case through
 `lean -Dlinter.all=false --run`, checks the constants, and rewrites the
 derived fields, the producer record among them. Files that do not change are
 not rewritten; the log says which did. ix asks `lake env` for `LEAN_PATH`, so

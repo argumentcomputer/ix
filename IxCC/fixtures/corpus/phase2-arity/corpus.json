@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/phase2-arity",
   "source_root": "fixtures/corpus/phase2-arity/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -100,18 +101,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "arity.ixe",
-        "sha256": "ba9c600e18c57ab0caed7c7a3b15c39b2cba064f5e74e2e9e4bed6504aadc3e5",
-        "bytes": 2623859
+        "sha256": "8398454f7b2c5d94caa360f04724c79b5b101724bfbedae4766411db527e7aa8",
+        "bytes": 4309738
       },
-      "named_env_sha256": "879baff0292fc26df9b678be2cfaa2719eeaf17805d69a7eb03af5dc0a99092d",
+      "named_env_sha256": "bc5c0d9eb3d716922ed165c4fa541d42031c3f762f4eec59c0d12b26efaf98aa",
       "census": {
         "path": "arity.census.json",
-        "sha256": "efba27d113b1cfb7fc5d1d8db23320427ccb3b41a7132af2eb5fdc2f2a78b826"
+        "sha256": "0b4e80c9c1084a6cb7fb48939f7db84b4c22beaa93bf981e06378909326f74a2"
       },
       "roots": [
         {
           "name": "Arity.main1",
-          "address": "1772ffa0072fddf5cb800847c12f7e162073abc36a72953ea781b3e1ac335844",
+          "address": "8cbb47504e2474dea9e753ec17ad6cd32ba3367a18cb39c1ffb9fc3743a1c6e7c8a27ff59b3fcd207c5c1cbea6e4a7c06667a1128c0cc5ea5e41f4edb91ec5b0",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -137,7 +138,7 @@
         },
         {
           "name": "Arity.main2",
-          "address": "1772ffa0072fddf5cb800847c12f7e162073abc36a72953ea781b3e1ac335844",
+          "address": "8cbb47504e2474dea9e753ec17ad6cd32ba3367a18cb39c1ffb9fc3743a1c6e7c8a27ff59b3fcd207c5c1cbea6e4a7c06667a1128c0cc5ea5e41f4edb91ec5b0",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -156,7 +157,7 @@
         },
         {
           "name": "Arity.main3",
-          "address": "42e6d34eca8db327a5068393858efcb8c963d6654050e3cbe44bf5960b244675",
+          "address": "5555b252b95d4a731899847faee66326bd1303e4ba695f399441fc5cfd5ccb2f6e6d7b5082901c0efec9f778d5a8330d91eadee6a2afff6a6c759fd98d666644",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -175,7 +176,7 @@
         },
         {
           "name": "Arity.main4",
-          "address": "9e160dc73ebf362983ae43fd522bfb49a4531599194a0162600ea005a6b39bc9",
+          "address": "1344f09646cdda8a5df67671aa00597cfc60e7c130c068e24c1b4ade8e09e57f6ccc228659dc47434cbde88ae9d74dd918c7be15ec454a33991e2175a240b10e",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -201,7 +202,7 @@
         },
         {
           "name": "Arity.addTo",
-          "address": "a0b25ac639c224e6ef14db6850911c44deb0cf9278865c3a5dc563ab22a7b5ea",
+          "address": "587964112cbf09d5109d97e238cae2cd2d452e06dd2f176f8e149486e1a38beacaaf5ed3e28becacf99426a68aecac28c46d56e109acdc22c29cd842df933206",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -227,7 +228,7 @@
         },
         {
           "name": "Arity.halve",
-          "address": "59b7b3dbbc912c80bd8364aff67ad17b96f227035429b2b8f4ab0cccaea0d0f9",
+          "address": "8566395eafd764e1bc88dee538a4d821895ad265d03f6956722b6a31384ece25f334c2fd4458bbb1d997e669340efe8f0379a4587baa6e51d1ef8d903a6e804d",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -253,7 +254,7 @@
         },
         {
           "name": "Arity.pm",
-          "address": "81de31905583a4a03975bc64a9e4681ed84bc96f559e2f0e7da4f69a219ec686",
+          "address": "18833e185e10f2105962a91c5d0290492ab7c6dd87a3d32e7587e23679438722b14fab8b8a3aa84ed5500713066c7d12392a96ecce09b4b8871fb74aef9688e7",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -279,7 +280,7 @@
         },
         {
           "name": "Arity.main7",
-          "address": "37fdf5f492add06b2d977611ee5405ae259dec69e037103d90ccd5b56d1b5038",
+          "address": "ece1a6e8bfc8d75c825c2d356550546f13438eb35c010a0d3b370e1d460eefddbe953b57639a76a6ecef40e05d217078fc8fdab553ad2f83ea672a36c1588de5",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -298,7 +299,7 @@
         },
         {
           "name": "Arity.main7b",
-          "address": "6d91e59e4073b4adda5d96e3c7274e3ff06a39e0546a04dfd51c4ef906cb4afa",
+          "address": "fdd8e9845cf7f24c6fb5dc619d39c4568e8202a0caf040669d5b76123b205adb77b36074eb080af91279764b8b556004973ee743bd85cbf7e7f36d496bc130bd",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -317,7 +318,7 @@
         },
         {
           "name": "Arity.main8",
-          "address": "59ff992da8c7574cbaed54ca29c65673565d6a1611dd8ed5607c8da7d1f48640",
+          "address": "2191181dc3433ac5b90c1052e93d85f9d6200c6b4e16041c588fd35a09723cf214b8001890d71cff36bf189e400ffa85f1938338c9948991c47b1b8dd9c65b87",
           "params": 3,
           "result": "nat",
           "oracles": [
@@ -337,7 +338,7 @@
         },
         {
           "name": "Arity.main8t",
-          "address": "289d67df548124d86915e442eef3e0cba837bc3762d22df57205907d559b545f",
+          "address": "8a9cf5ace9f1809daa2917e9a0bfb73f7d2aed8a7ef1e67bad48eee724795bdfbca255e3da467b19a6fec9692d2b00af17cf67b71dbd45d1d986e4465d973e1c",
           "params": 3,
           "result": "nat",
           "oracles": [
@@ -357,7 +358,7 @@
         },
         {
           "name": "Arity.main8p",
-          "address": "295f5ba441064e081722858f14b84908e2131bba0f6d97ad1f71298b5564d875",
+          "address": "8ee153390870c4f56e206158f6e707ad7f21d06d3f0798ffc1ae4dbcded87eda9ddb5490fefe0a92f94960c3902e8e7aa532e09906fed89872d2554f7acb38e5",
           "params": 3,
           "result": "nat",
           "oracles": [
@@ -377,7 +378,7 @@
         },
         {
           "name": "Arity.main9",
-          "address": "8e6991bc2c59ea266e8c4034c9361f7f8652161d73bd2e5e4c72d580e6c6e4e7",
+          "address": "110fc2620a4ae1c6f09079e32c32f4395d94447cc5bcdda355ce20c70577e4f2fc200bf1ef43a4972f126c3efc07c2894a87a8eea5952ba509acf31d04808795",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -396,7 +397,7 @@
         },
         {
           "name": "Arity.main9r",
-          "address": "f455a202b843a1c920247e6d5882b3176452f410225e3e83d4e7760befd6262f",
+          "address": "5eac9a2e6fbc89f3b03645889697d3db4a9e97e697343b0553da496317aa0fb37529601284ca02908429c7af5ff2951461fd097155d50feb023e8846a587fd38",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -415,7 +416,7 @@
         },
         {
           "name": "Arity.main10",
-          "address": "fde87fcfb39682b7bc1019c29d0d55c0647a5babd053584bea816231ca0e644d",
+          "address": "d07544d9445dfc98ec016d9c91609bd5d5b8f525a81521f454f0b2135dc948fbdce5bbf2360b50a4dbcaf7f01d8f10546d58082fbab2aa0d87d6ce1a61f0f75f",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -433,7 +434,7 @@
         },
         {
           "name": "Arity.main10c",
-          "address": "251333c60749b371b46139f7a4f71f937e773a56d254c9102947774a45291866",
+          "address": "4afc3ae971581e002d035336e8f1a5b10c1f5b7992fe2af5b0d7c3f15c1267b86d2fc6625400bf56e98723264152b7de3ad6d68e3bd68638d7dd314d28fe172e",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -451,7 +452,7 @@
         },
         {
           "name": "Arity.main11",
-          "address": "60b236548d80e0c18c179451615a1baa533d618b03d903b3928d86e692b0b60f",
+          "address": "351e568b84b5e77aaf1e1ae92e759cc491130bd25081aba53bbe641735d047756b4707680d0f6d9dcbb646c7c1729f74eeefa8eb188914c230cffb4bb0afc867",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -470,7 +471,7 @@
         },
         {
           "name": "Arity.main12",
-          "address": "848d531fee19137d0b0208fdb80959b237a6cd0d05a1e14d09c99000c2eac021",
+          "address": "e355ce7298bf6db5fbb13dc0c23cc698730a807f8bb95bd6c3cf42f092a72b0b9181248e421a86d29105680e2383e7c3a99fa76e345fa3431a23407cc4cf6a01",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -496,7 +497,7 @@
         },
         {
           "name": "Arity.mainB3",
-          "address": "a07e0b5bc0f005b4b6382eb55053417b0ba9e40a01cf3bffdb9866cf509b55be",
+          "address": "03610727d85d167d886b1de9054c480903f204eb30de7b51d79ccf8eb2290964f6cdae069fd078aaadae5f76314455f7f7a05a26edd298e996cbca8ffe6252e2",
           "params": 2,
           "result": "bool",
           "oracles": [
@@ -522,7 +523,7 @@
         },
         {
           "name": "Arity.mainB4",
-          "address": "8aa7caae55de41771cb294127c52ebecf122e0ec17ad020d5d6b6b18dfd6a3dc",
+          "address": "0300fcc1e9ce8784dbde2940530155b94ce89d2afb04c75cb0ffa5d0e4f056e7d963b6fc8b587ddab2911333f1002ebfe7f4ec34af2b9444555ed91ca74ec359",
           "params": 2,
           "result": "bool",
           "oracles": [
@@ -548,7 +549,7 @@
         },
         {
           "name": "Arity.slowDouble",
-          "address": "385746d09caa29037d8a8520a44e2f8838093ccb7f85e1f8f54b11c646042c29",
+          "address": "6cbccf6fe7f79ba4277aaefd6227884170b308a85ae1eda326c1660e6274e5c6f3e83cf101ff7f6ffac38e7f1acd78280612aba2d40407f435febb7d1d64273c",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -566,7 +567,7 @@
         },
         {
           "name": "Arity.spin",
-          "address": "409ede9bca1a69f224308432dcbef269f7e0abe2507925f60bf21f67860b6701",
+          "address": "2c0b48124744b91b727abe49a75df6a6d289e2b1ffa54408df0ea97d0f72aa36b8a549fabcfa550d015745978681232f1a89a3e6a9ab597070f2f856cee6b3c8",
           "params": 2,
           "result": "nat",
           "oracles": [

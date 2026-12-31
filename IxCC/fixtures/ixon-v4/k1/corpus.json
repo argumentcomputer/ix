@@ -7,7 +7,7 @@
   "directory": "fixtures/ixon-v4/k1",
   "source_root": "IxCCTests/Fixtures",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -65,7 +66,7 @@
       "name": "k1",
       "source": {
         "path": "K1.lean",
-        "sha256": "a69712c62e7ae65ccd0d874ffa793b7eb366fdb386c065dff56775abe9d1f3a5",
+        "sha256": "cc47991de6a2435f97c1e67bbf388022e9ab3fb73619fb5e03ffcbecfca7bdb6",
         "license": "Apache-2.0 OR MIT",
         "variant": "original",
         "origins": []
@@ -80,18 +81,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "k1.ixe",
-        "sha256": "50c87850347a5a5a26c6de11b3461a324a928ea156e01cc379651684edc95e42",
-        "bytes": 2664649
+        "sha256": "15a5311d8ffc3f9b5adb4ae4bd9e4f80e162bb5f4f9cd73552ab260f4d064532",
+        "bytes": 4390741
       },
-      "named_env_sha256": "ffd08f1bce41897975ab991d2896102a05e713d4fb9eea32293c33b1f76313f2",
+      "named_env_sha256": "7666ce4e662793b34fc104fbcce4df3838cda6da01dbaa5a0bb29b3cf740d575",
       "census": {
         "path": "census.json",
-        "sha256": "4b3655c6dc6f46e94fe218722c5f80b577a45c84bfa4db638edb2987da297d84"
+        "sha256": "c7ebd12c12cdb787d474964fd85a0a0a5b7d8dc5c8b07d7e0e028c68e44c341e"
       },
       "roots": [
         {
           "name": "K1.fib",
-          "address": "cd029c138e7efc17ea41b293c78246928dc889b9685dcc7ffa156cb426d18a76",
+          "address": "5be10f0d6b3f43a88700fdf8bc020a933e69a8f167089ef891926687bf2f8c2c8c91e96362fefddbaa197aacb095fa5397c1e460ecc54f9eacb9cd64769d148d",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -102,7 +103,7 @@
         },
         {
           "name": "K1.sumLoop",
-          "address": "212b1c6c5b74e34611a6ab18e3d1e72a15fff7149c046afb7b4f2d3850c41459",
+          "address": "4973ecfc82a88d915c36cf12c9eab02c95ab427f4b72cc2b143a9050d0bbcb2933b3942b19420905281a7a19d2edeeabe2f8f7ec76186aaa3f22de14ac710bb8",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -113,7 +114,7 @@
         },
         {
           "name": "K1.ack",
-          "address": "b694a3e1d9fece15f74ea1caa8941588c53c865ebd7813e5e5b9a660ed4ca1e5",
+          "address": "57376b967e51b826c802f83a73192cf59cb073c1f062d0a23ccd78c7dc929a495bd4ecc622673e8aafd7a22c6ffda1a06e3cf144f327e9abe1462dabfe108e1f",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -124,7 +125,7 @@
         },
         {
           "name": "K1.tak",
-          "address": "0f12cd0f7b16ec91bfc0033592222cb09967fd88180e93e0bc006a78f0d8ec22",
+          "address": "304d1cdd4dd5bc8a38f9331f4b953ded6962fdc039e80b790763025cfc9177e3db7daf77cebf6e69323cd42252e1c1e3af5d8a85eff886c97eab08f7345a47ef",
           "params": 4,
           "result": "nat",
           "oracles": [
@@ -135,7 +136,7 @@
         },
         {
           "name": "K1.gcd",
-          "address": "3f19b240d06245bd50a447cb788aa8b054749940ee003118a20920b6daee31cc",
+          "address": "b9f6425b770122602ee2353414602dc6ebace460b005173e7ab9ff5c3c08649357f5bcb11527835cc7b45824c29c2d9584c190f419cd713d0cb7bdeabc4d8077",
           "params": 2,
           "result": "nat",
           "oracles": [
