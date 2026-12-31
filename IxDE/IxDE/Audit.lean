@@ -47,6 +47,15 @@ namespace IxDE.Audit
 #guard_kernel_axioms IxDE.Server.Fronts.createFront_rejects_nonOwner [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Server.Fronts.updateAgent_rejects_unauthorized [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Server.DevBuild.parseIxccDevStats_sample [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.submitInteraction_closed_rejects_teammate [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.submitInteraction_pending_no_agent_delivery [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.decideInteraction_rejects_unauthorized [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.decideInteraction_rejects_already_decided [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.decideInteraction_reject_leaves_inbox_unchanged [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.Approval.setPolicy_rejects_unauthorized [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_custom [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Console.Web.classifyRoute_root [propext, Classical.choice, Quot.sound]
 
 /- Unified compile-time Zero-JSON & Zero-Mathlib import fence across 100% of `IxDE/**`! -/
 open Lean Elab Command in
@@ -68,12 +77,15 @@ run_cmd do
     `IxDE.Elab,
     `IxDE.Server,
     `IxDE.Server.Fronts,
+    `IxDE.Server.Approval,
+    `IxDE.Server.SpecAudit,
     `IxDE.Server.DevBuild,
     `IxDE.Server.Cli,
     `IxDE.Wiki,
     `IxDE.Issues,
     `IxDE.TraceCert,
     `IxDE.Console,
+    `IxDE.Console.Web,
     `IxDE.Console.Cli,
     `IxDE.Git,
     `IxDE.Git.Cli,

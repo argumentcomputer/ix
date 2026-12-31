@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -1006,4 +1008,113 @@ LEAN_EXPORT lean_obj_res ixde_unix_pipe_pair(lean_obj_arg world) {
     lean_ctor_set(pair, 0, lean_box_uint32((uint32_t)fds[0]));
     lean_ctor_set(pair, 1, lean_box_uint32((uint32_t)fds[1]));
     return lean_io_result_mk_ok(pair);
+}
+
+/*
+ * Bind and listen on TCP strictly on IPv4 loopback `127.0.0.1` (`INADDR_LOOPBACK`).
+ * Physically refuses external interfaces by hardcoding `htonl(INADDR_LOOPBACK)`.
+ * If `port == 0`, the kernel assigns an ephemeral port, returned in `(fd, actualPort)`.
+ */
+LEAN_EXPORT lean_obj_res ixde_unix_tcp_listen_loopback(uint16_t port, lean_obj_arg world) {
+    (void)world;
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return mk_errno_err("socket(AF_INET)", errno);
+    }
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(port);
+
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        int b_err = errno;
+        close(fd);
+        return mk_errno_err("bind(127.0.0.1)", b_err);
+    }
+    if (listen(fd, 64) < 0) {
+        int l_err = errno;
+        close(fd);
+        return mk_errno_err("listen(127.0.0.1)", l_err);
+    }
+    struct sockaddr_in bound;
+    socklen_t blen = sizeof(bound);
+    if (getsockname(fd, (struct sockaddr *)&bound, &blen) < 0) {
+        int g_err = errno;
+        close(fd);
+        return mk_errno_err("getsockname(127.0.0.1)", g_err);
+    }
+    uint16_t actual_port = ntohs(bound.sin_port);
+    lean_obj_res pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box_uint32((uint32_t)fd));
+    lean_ctor_set(pair, 1, lean_box_uint32((uint32_t)actual_port));
+    return lean_io_result_mk_ok(pair);
+}
+
+/*
+ * Read a bounded HTTP request header block (up to `\r\n\r\n` or `max_bytes`, capped at 64 KiB)
+ * under monotonic per-request deadline (`read_some_deadline`, defeating slow-drip DoS).
+ */
+LEAN_EXPORT lean_obj_res ixde_unix_read_http_request(uint32_t fd_u32, uint32_t max_bytes, lean_obj_arg world) {
+    (void)world;
+    int fd = -1;
+    if (validate_fd(fd_u32, &fd) < 0) {
+        return mk_msg_err("ixde-unix: invalid fd in readHttpRequest");
+    }
+    size_t cap = (size_t)(max_bytes == 0u ? 16384u : max_bytes);
+    if (cap > 65536u) cap = 65536u;
+    uint8_t *tmp = (uint8_t *)malloc(cap);
+    if (tmp == NULL) {
+        return mk_errno_err("malloc(readHttpRequest)", ENOMEM);
+    }
+    uint32_t timeout_ms = effective_recv_timeout_ms(fd);
+    uint64_t now_ns = monotonic_now_ns();
+    uint64_t deadline_ns = now_ns > 0 ? now_ns + (uint64_t)timeout_ms * 1000000ULL : 0ULL;
+    size_t len = 0;
+    while (len < cap) {
+        ssize_t n = read_some_deadline(fd, tmp + len, cap - len, deadline_ns);
+        if (n < 0) {
+            int r_err = errno;
+            free(tmp);
+            return mk_errno_err("read(readHttpRequest)", r_err);
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+        if (len >= 4) {
+            int found = 0;
+            for (size_t i = 0; i + 3 < len; i++) {
+                if (tmp[i] == '\r' && tmp[i + 1] == '\n' && tmp[i + 2] == '\r' && tmp[i + 3] == '\n') {
+                    found = 1;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+    }
+    lean_obj_res arr = lean_alloc_sarray(1, len, len);
+    if (len > 0) {
+        memcpy(lean_sarray_cptr(arr), tmp, len);
+    }
+    free(tmp);
+    return lean_io_result_mk_ok(arr);
+}
+
+/* Write all raw bytes to `fd` (used for read-only loopback HTTP/1.1 responses). */
+LEAN_EXPORT lean_obj_res ixde_unix_write_all(uint32_t fd_u32, b_lean_obj_arg payload_obj, lean_obj_arg world) {
+    (void)world;
+    int fd = -1;
+    if (validate_fd(fd_u32, &fd) < 0) {
+        return mk_msg_err("ixde-unix: invalid fd in writeAll");
+    }
+    size_t len = lean_sarray_size(payload_obj);
+    if (len > 0) {
+        const uint8_t *ptr = lean_sarray_cptr(payload_obj);
+        if (write_all_fd(fd, ptr, len) < 0) {
+            return mk_errno_err("writeAll", errno);
+        }
+    }
+    return lean_io_result_mk_ok(lean_box(0));
 }

@@ -98,6 +98,13 @@ inductive ClosedCommandId where
   | frontAgentRegister
   | frontAgentUpdate
   | frontMerge
+  | frontPolicy
+  | frontAsk
+  | frontApprovals
+  | frontApprove
+  | frontReject
+  | frontDashboard
+  | specAudit
   | storePut
   | storeDecls
   | storeDiff
@@ -154,6 +161,13 @@ def consoleRegistry : List ConsoleCommandSpec := [
   { id := .frontAgentRegister, name := "front.agent.register", subsystem := .front,  readOnly := false, summary := "Register a disjoint agent session on a Front and mint its scoped token." },
   { id := .frontAgentUpdate,   name := "front.agent.update",   subsystem := .front,  readOnly := false, summary := "Report live status & activity for an agent session." },
   { id := .frontMerge,         name := "front.merge",          subsystem := .front,  readOnly := false, summary := "3-way semantic merge of an agent's JJ workspace back into its Front." },
+  { id := .frontPolicy,        name := "front.policy",         subsystem := .front,  readOnly := false, summary := "Set Front teammate approval policy (require-owner|auto-questions|closed)." },
+  { id := .frontAsk,           name := "front.ask",            subsystem := .front,  readOnly := false, summary := "Send teammate interaction (question|info|suggestion|request) to a Front's agent." },
+  { id := .frontApprovals,     name := "front.approvals",      subsystem := .front,  summary := "List teammate↔agent interactions and pending owner approvals." },
+  { id := .frontApprove,       name := "front.approve",        subsystem := .front,  readOnly := false, summary := "Approve a pending teammate interaction and deliver it to the agent's inbox." },
+  { id := .frontReject,        name := "front.reject",         subsystem := .front,  readOnly := false, summary := "Reject a pending teammate interaction (leaves agent inbox untouched)." },
+  { id := .frontDashboard,     name := "front.dashboard",      subsystem := .front,  summary := "Show team-wide live Fronts, active agents, and pending approval counts." },
+  { id := .specAudit,          name := "spec.audit",           subsystem := .ixsy,   summary := "WYSIWYS Rule R1 Ixsy + elaborated IxON v6 spec, axioms, and dependency audit." },
   { id := .storePut,           name := "store.put",            subsystem := .store,  readOnly := false, summary := "Put an α-invariant PreDecl S-expr into a disjoint JJ workspace." },
   { id := .storeDecls,         name := "store.decls",          subsystem := .store,  summary := "List declarations and conflicts in a JJ workspace." },
   { id := .storeDiff,          name := "store.diff",           subsystem := .store,  summary := "Compute semantic declaration diff between two JJ workspaces." },
@@ -314,6 +328,7 @@ structure ConsoleContext where
 def ClosedCommandId.isServerRpc : ClosedCommandId → Bool
   | .serverPing | .serverStatus | .serverLanes | .serverHelp | .serverWarm
   | .frontCreate | .frontList | .frontStatus | .frontAgentRegister | .frontAgentUpdate | .frontMerge
+  | .frontPolicy | .frontAsk | .frontApprovals | .frontApprove | .frontReject | .frontDashboard | .specAudit
   | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
   | .devCompile | .devTest
   | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit
@@ -367,6 +382,37 @@ def parseServerConsoleOp (id : ClosedCommandId) (args : List String) : Except St
     match args with
     | [fid, ag] => .ok (.frontMergeAgent fid ag)
     | _ => .error "usage: front.merge <front-id> <agent>"
+  | .frontPolicy =>
+    match args with
+    | [fid, pol] => .ok (.frontSetPolicy fid pol)
+    | _ => .error "usage: front.policy <front-id> <require-owner|auto-questions|closed>"
+  | .frontAsk =>
+    match args with
+    | [fid, ag, kind, body] => .ok (.frontAskAgent fid ag kind body)
+    | _ => .error "usage: front.ask <front-id> <agent> <question|info|suggestion|request> <body>"
+  | .frontApprovals =>
+    let pendOnly := args.contains "--pending-only"
+    let pos := args.filter (· != "--pending-only")
+    .ok (.frontApprovals pos.head? pendOnly)
+  | .frontApprove =>
+    match args with
+    | idStr :: rest =>
+      match idStr.toNat? with
+      | some id => .ok (.frontDecideApproval id true ((parseOptFlag "--note" rest).getD ""))
+      | none => .error s!"front.approve: invalid interaction id '{idStr}'"
+    | _ => .error "usage: front.approve <id> [--note <note>]"
+  | .frontReject =>
+    match args with
+    | idStr :: rest =>
+      match idStr.toNat? with
+      | some id => .ok (.frontDecideApproval id false ((parseOptFlag "--note" rest).getD ""))
+      | none => .error s!"front.reject: invalid interaction id '{idStr}'"
+    | _ => .error "usage: front.reject <id> [--note <note>]"
+  | .frontDashboard => .ok .frontDashboard
+  | .specAudit =>
+    match args with
+    | [ws, decl] => .ok (.specAudit ws decl)
+    | _ => .error "usage: spec.audit <workspace> <declaration>"
   | .storePut =>
     match args with
     | ws :: sx :: rest => .ok (.storePutDecl ws sx ((parseOptFlag "--desc" rest).getD ""))
@@ -467,6 +513,7 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
     match spec.id with
     | .serverPing | .serverStatus | .serverLanes | .serverHelp | .serverWarm
     | .frontCreate | .frontList | .frontStatus | .frontAgentRegister | .frontAgentUpdate | .frontMerge
+    | .frontPolicy | .frontAsk | .frontApprovals | .frontApprove | .frontReject | .frontDashboard | .specAudit
     | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
     | .devCompile | .devTest
     | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit

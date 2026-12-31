@@ -122,6 +122,20 @@ def csprngHex (numBytes : UInt32 := 32) : IO String := do
 @[extern "ixde_unix_pipe_pair"]
 opaque pipePair : IO (UInt32 × UInt32)
 
+/-- Bind & listen on TCP strictly on `127.0.0.1` (`INADDR_LOOPBACK` hardcoded in C).
+    When `port = 0`, assigns an ephemeral port and returns `(listenFd, actualPort)`. -/
+@[extern "ixde_unix_tcp_listen_loopback"]
+opaque tcpListenLoopback (port : UInt16) : IO (UInt32 × UInt32)
+
+/-- Read a bounded HTTP/1.1 request header block (up to `\r\n\r\n`, capped at `maxBytes ≤ 64 KiB`)
+    under a monotonic per-request deadline. -/
+@[extern "ixde_unix_read_http_request"]
+opaque readHttpRequest (fd : UInt32) (maxBytes : UInt32 := 16384) : IO ByteArray
+
+/-- Write all raw bytes to an open socket FD (`MSG_NOSIGNAL`). -/
+@[extern "ixde_unix_write_all"]
+opaque writeAll (fd : UInt32) (payload : @& ByteArray) : IO Unit
+
 /-- Run `action` with stdout redirected to stderr via `dup2(2, 1)`, passing the saved
     clean protocol FD to `action` and always restoring stdout on exit. -/
 def withIsolatedProtocolStdout {α : Type} (action : UInt32 → IO α) : IO α := do

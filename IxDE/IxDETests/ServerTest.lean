@@ -1,5 +1,6 @@
 import IxDE.Elab
 import IxDE.Server
+import IxDE.Console.Html
 import IxDE.IxonData
 import IxCK.Kernel.Audit.Axioms
 
@@ -58,6 +59,16 @@ set_option autoImplicit false
 /-- info: 'IxDE.Server.DevBuild.parseIxccDevStats_sample' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxDE.Server.DevBuild.parseIxccDevStats_sample
 
+/--
+info: 'IxDE.Server.Approval.submitInteraction_pending_no_agent_delivery' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.Approval.submitInteraction_pending_no_agent_delivery
+
+/-- info: 'IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx
+
 -- Compile-time Zero-JSON Import Fence across ALL `IxDE.Elab*` and `IxDE.Server*` modules!
 open Lean Elab Command in
 run_cmd do
@@ -100,8 +111,11 @@ open IxDE.Server.Journal
 open IxDE.Server.Proto
 open IxDE.Server.Goals
 open IxDE.Server.Fronts
+open IxDE.Server.Approval
+open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
 open IxDE.Server.Dispatcher
+open IxDE.Console.Html
 
 private def check (label : String) (ok : Bool) : IO Unit := do
   if !ok then
@@ -1249,8 +1263,165 @@ private def testPhase1FrontsStoreAndIsolation : IO Unit := do
   finally
     rmDirQuiet tmpRepo
 
+/-! ### Test 11: Phase 2 Owner-Approved Teammate<->Agent Gate, WYSIWYS SpecAudit & XSS-Safe HTML -/
+
+private def testPhase2ApprovalsSpecAuditAndHtml : IO Unit := do
+  IO.println "11. Phase 2 owner-approved teammate<->agent gate, WYSIWYS Ixsy SpecAudit & XSS-safe HTML..."
+  let p2Ops : List RpcOp := [
+    .frontSetPolicy "arith" "auto-questions",
+    .frontAskAgent "arith" "agent1" "suggestion" "try tail recursion",
+    .frontApprovals (some "arith") true,
+    .frontDecideApproval 1 true "go ahead",
+    .specAudit "arith" "add_zero_thm",
+    .frontDashboard
+  ]
+  for op in p2Ops do
+    let req : RpcRequest := { requestId := 88, authToken? := none, op }
+    let dec ← expectOk "Phase2 RpcOp roundtrip" (RpcRequest.decode req.encode)
+    check "EA 13 roundtrip preserves Phase 2 op" (dec == req)
+
+  let tmpRepo ← mkTempDir "phase2-approval-audit"
+  try
+    let srv ← expectOk "ServerHandle.init" (← ServerHandle.init tmpRepo)
+    let adminTok ← srv.adminToken
+
+    let _ ← srv.dispatch { requestId := 1, authToken? := some adminTok,
+                           op := .frontCreate "arith" "alice" "Spec <script>alert(1)</script> audit" none }
+    let _ ← srv.dispatch { requestId := 2, authToken? := some adminTok,
+                           op := .frontCreate "utils" "bob" "Helper utils" none }
+    let r1 ← srv.dispatch { requestId := 3, authToken? := some adminTok,
+                            op := .frontAgentRegister "arith" "agent1" "alice" "prove spec" }
+    let rBob ← srv.dispatch { requestId := 4, authToken? := some adminTok,
+                              op := .frontAgentRegister "utils" "agent3" "bob" "teammate helper" }
+    let some tokAlice1 := findFieldVal r1 "token" | throw (IO.userError "missing alice/agent1 token")
+    let some tokBob := findFieldVal rBob "token" | throw (IO.userError "missing bob/agent3 token")
+
+    -- 1. Under default `require-owner`, Bob's suggestion is PENDING and NEVER enters alice/agent1's inbox!
+    let ask1 ← srv.dispatch { requestId := 5, authToken? := some tokBob,
+                              op := .frontAskAgent "arith" "agent1" "suggestion" "use tail loop" }
+    check "teammate suggestion enters pending status with empty inbox_seq"
+      (ask1.ok && findFieldVal ask1 "status" == some "pending" && findFieldVal ask1 "inbox_seq" == some "")
+    let ibBefore ← srv.dispatch { requestId := 6, authToken? := some tokAlice1,
+                                  op := .inboxRead none none 50 }
+    check "agent1 inbox has ZERO messages before owner approval"
+      (ibBefore.ok && ibBefore.payload.items.isEmpty)
+
+    -- 2. Negative controls: teammate Bob and child agent1 CANNOT self-approve or change policy!
+    let badSelfApp ← srv.dispatch { requestId := 7, authToken? := some tokBob,
+                                    op := .frontDecideApproval 1 true "self-approve" }
+    check "negative control: submitting teammate Bob REFUSED self-approval"
+      (!badSelfApp.ok && badSelfApp.error?.map (·.code) == some .unauthorized)
+    let badAgentApp ← srv.dispatch { requestId := 8, authToken? := some tokAlice1,
+                                     op := .frontDecideApproval 1 true "agent self-approve" }
+    check "negative control: child agent1 REFUSED self-approval"
+      (!badAgentApp.ok && badAgentApp.error?.map (·.code) == some .unauthorized)
+    let badPolicy ← srv.dispatch { requestId := 9, authToken? := some tokBob,
+                                   op := .frontSetPolicy "arith" "auto-questions" }
+    check "negative control: teammate Bob REFUSED changing Front approval policy"
+      (!badPolicy.ok && badPolicy.error?.map (·.code) == some .unauthorized)
+
+    -- 3. Owner approves #1 -> delivered into alice/agent1's inbox! Re-approving #1 fails closed!
+    let app1 ← srv.dispatch { requestId := 10, authToken? := some adminTok,
+                              op := .frontDecideApproval 1 true "good idea" }
+    check "owner approves #1 -> status=approved with inbox_seq"
+      (app1.ok && findFieldVal app1 "status" == some "approved" && findFieldVal app1 "inbox_seq" != some "")
+    let ibAfter ← srv.dispatch { requestId := 11, authToken? := some tokAlice1,
+                                 op := .inboxRead none none 50 }
+    check "agent1 inbox receives approved suggestion from bob/agent3"
+      (ibAfter.ok && ibAfter.payload.items.any (fun s => s.contains "use tail loop" && s.contains "approved by owner"))
+    let dupApp ← srv.dispatch { requestId := 12, authToken? := some adminTok,
+                                op := .frontDecideApproval 1 true "replay" }
+    check "re-approving already-approved interaction fails closed" (!dupApp.ok)
+
+    -- 4. Owner rejects #2 -> agent1 inbox stays unchanged!
+    let ask2 ← srv.dispatch { requestId := 13, authToken? := some tokBob,
+                              op := .frontAskAgent "arith" "agent1" "request" "rewrite everything" }
+    check "request #2 enters pending" (ask2.ok && findFieldVal ask2 "status" == some "pending")
+    let rej2 ← srv.dispatch { requestId := 14, authToken? := some adminTok,
+                              op := .frontDecideApproval 2 false "out of scope" }
+    check "owner rejects #2 -> status=rejected" (rej2.ok && findFieldVal rej2 "status" == some "rejected")
+    let ibAfterRej ← srv.dispatch { requestId := 15, authToken? := some tokAlice1,
+                                    op := .inboxRead none none 50 }
+    check "rejected request #2 NEVER appears in agent1 inbox"
+      (ibAfterRej.ok && !ibAfterRej.payload.items.any (·.contains "rewrite everything"))
+
+    -- 5. Under `auto-questions`: read-only `question` auto-delivers, steering `request` STILL queues pending!
+    let polAuto ← srv.dispatch { requestId := 16, authToken? := some adminTok,
+                                 op := .frontSetPolicy "arith" "auto-questions" }
+    check "owner switches policy to auto-questions" polAuto.ok
+    let qAuto ← srv.dispatch { requestId := 17, authToken? := some tokBob,
+                               op := .frontAskAgent "arith" "agent1" "question" "what theorem are you proving?" }
+    check "auto-questions auto-approves read-only question"
+      (qAuto.ok && findFieldVal qAuto "status" == some "approved")
+    let reqPend ← srv.dispatch { requestId := 18, authToken? := some tokBob,
+                                 op := .frontAskAgent "arith" "agent1" "request" "change signature" }
+    check "auto-questions still gates steering request as pending"
+      (reqPend.ok && findFieldVal reqPend "status" == some "pending")
+
+    -- 6. Under `closed`: teammate question fails closed!
+    let polClosed ← srv.dispatch { requestId := 19, authToken? := some adminTok,
+                                   op := .frontSetPolicy "arith" "closed" }
+    check "owner switches policy to closed" polClosed.ok
+    let qDenied ← srv.dispatch { requestId := 20, authToken? := some tokBob,
+                                 op := .frontAskAgent "arith" "agent1" "question" "blocked question" }
+    check "closed policy rejects teammate question with unauthorized"
+      (!qDenied.ok && qDenied.error?.map (·.code) == some .unauthorized)
+
+    -- 7. WYSIWYS SpecAudit: clean `by rfl` theorem vs. adversarial `sorry` theorem!
+    let defBase := "(def baseVal () : Nat 42)"
+    let thmClean := "(theorem base_eq_42 () : (Eq baseVal 42) (form Core.by (seq (form Tactic.rfl))))"
+    let thmSorry := "(theorem bogus_thm () : (Eq baseVal 99) (form Core.by (seq (form Tactic.sorry))))"
+    let _ ← srv.dispatch { requestId := 21, authToken? := some tokAlice1,
+                           op := .storePutDecl "arith--agent1" defBase "add baseVal" }
+    let _ ← srv.dispatch { requestId := 22, authToken? := some tokAlice1,
+                           op := .storePutDecl "arith--agent1" thmClean "prove base_eq_42" }
+    let _ ← srv.dispatch { requestId := 23, authToken? := some tokAlice1,
+                           op := .storePutDecl "arith--agent1" thmSorry "wip sorry" }
+
+    let audClean ← srv.dispatch { requestId := 24, authToken? := some tokBob,
+                                  op := .specAudit "arith--agent1" "base_eq_42" }
+    check "specAudit(base_eq_42) elaborates & verifies standard_axioms_only=true, sorry=none"
+      (audClean.ok && findFieldVal audClean "elab_ok" == some "true" &&
+       findFieldVal audClean "standard_axioms_only" == some "true" &&
+       findFieldVal audClean "sorry_status" == some "none" &&
+       (findFieldVal audClean "ixon_const_addr").getD "" != "" &&
+       ((findFieldVal audClean "dependencies").getD "").contains "baseVal")
+
+    let audBase ← srv.dispatch { requestId := 25, authToken? := some tokBob,
+                                 op := .specAudit "arith--agent1" "baseVal" }
+    check "specAudit(baseVal) shows reverse dependent base_eq_42"
+      (audBase.ok && ((findFieldVal audBase "dependents").getD "").contains "base_eq_42")
+
+    let audSorry ← srv.dispatch { requestId := 26, authToken? := some tokBob,
+                                  op := .specAudit "arith--agent1" "bogus_thm" }
+    check "specAudit(bogus_thm) catches direct sorry and flags standard_axioms_only=false"
+      (audSorry.ok && findFieldVal audSorry "standard_axioms_only" == some "false" &&
+       findFieldVal audSorry "sorry_status" == some "direct")
+
+    -- 8. XSS-safe Phase 2 HTML dashboard & spec audit views!
+    let dashHtml := renderFrontsDashboardHtml
+      [{ frontId := "arith", owner := "alice", goal := "Spec <script>alert(1)</script>",
+         state := "active", approvalPolicy := "require-owner", pendingApprovals := 1,
+         declCount := 3, conflictCount := 0, agentsSummary := "agent1:working" }]
+      [{ summaryLine := "#1 [pending] <img src=x onerror=alert(1)>" }] 3 4
+    check "renderFrontsDashboardHtml escapes all raw <script> and <img tags"
+      (!dashHtml.contains "<script>" && !dashHtml.contains "<img " && dashHtml.contains "&lt;script&gt;")
+    let specHtml := renderSpecAuditHtml {
+      workspace := "arith--agent1", declName := "base_eq_42", declKind := "theorem",
+      declHash := "abc", commitId := "def", renderContextDig := "ghi",
+      elabOk := true, elaboratedKind := "theorem", elaboratedType := "baseVal = 42",
+      ixonConstAddr := "123", elabClaimDigest := "456", sorryStatus := "none",
+      standardAxiomsOnly := true, axioms := [], dependencies := ["baseVal"], dependents := [],
+      ixsyPreDeclText := "-- <script>xss</script>", surfaceLeanText := "theorem base_eq_42"
+    }
+    check "renderSpecAuditHtml escapes untrusted <script> and renders clickable dep link"
+      (!specHtml.contains "<script>" && specHtml.contains "/spec/arith--agent1/baseVal" &&
+       specHtml.contains "STANDARD AXIOMS ONLY")
+  finally
+    rmDirQuiet tmpRepo
+
 def runAll : IO Unit := do
-  IO.println "=== IxDE 0.7 Gate G2 + Phase 1 (`ixde-server` + Fronts + Shared Store + Warm VerifyElabV2) Test Suite ==="
+  IO.println "=== IxDE 0.7 Gate G2 + Phase 1/2 (`ixde-server` + Fronts + Approvals + SpecAudit) Test Suite ==="
   testProtoAndIxonRendering
   testWarmEnvCacheAndOverlay
   testDualFrontendVerifyElabV2
@@ -1261,7 +1432,8 @@ def runAll : IO Unit := do
   testPathAndSymlinkConfinement
   testUnixSocketAndFdHygiene
   testPhase1FrontsStoreAndIsolation
-  IO.println "=== ALL GATE G2 + PHASE 1 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
+  testPhase2ApprovalsSpecAuditAndHtml
+  IO.println "=== ALL GATE G2 + PHASE 1/2 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
 
 end IxDETests.ServerTest
 

@@ -1,4 +1,5 @@
 import IxDE.Console.Repl
+import IxDE.Console.Web
 import IxDE.Server.Unix
 import IxDE.Server.Dispatcher
 
@@ -19,16 +20,18 @@ set_option autoImplicit false
 namespace IxDE.Console.Cli
 
 open IxDE.Console.Repl
+open IxDE.Console.Web
 open IxDE.Server.Proto
 open IxDE.Server.Dispatcher
 open IxDE.Server.Unix
 
 private def usageText : String :=
-  "ixde-console (IxDE 0.7 — Closed-Registry REPL/CLI, ZERO JSON)\n" ++
+  "ixde-console (IxDE 0.7 — Closed-Registry REPL/CLI & Strict-CSP Web UI, ZERO JSON)\n" ++
   "Usage:\n" ++
   "  ixde-console help\n" ++
   "  ixde-console list [--format ixon|wire|text]\n" ++
-  "  ixde-console run [--format ixon|wire|text] [--socket <path>] [--token <tok> | --token-file <path>] <cmd> [args...]\n"
+  "  ixde-console run [--format ixon|wire|text] [--socket <path>] [--token <tok> | --token-file <path>] <cmd> [args...]\n" ++
+  "  ixde-console serve-web --socket <path> [--token <tok> | --token-file <path>] [--port <n>] [--max-requests <n>] [--port-file <path>]\n"
 
 private def renderPlainText (r : ConsoleResponse) : String :=
   let header := s!"[{if r.ok then "OK" else "ERR"}] {r.command}: {r.summary}"
@@ -213,6 +216,25 @@ def runCli (args : List String) : IO UInt32 := do
           else
             let (_, r) := dispatchPure {} cmdName cmdTail
             emitConsoleResponse opts.fmt r
+  | "serve-web" :: rest =>
+    let rec parseFlag (flag : String) : List String → Option String
+      | [] => none
+      | k :: v :: xs => if k == flag then some v else parseFlag flag (v :: xs)
+      | [_] => none
+    let some sockStr := parseFlag "--socket" rest
+      | do IO.eprintln "ixde-console serve-web: requires --socket <path>"; return 2
+    let portNum : UInt16 := match (parseFlag "--port" rest).bind String.toNat? with
+      | some p => p.toUInt16
+      | none => 8070
+    let maxReq? := (parseFlag "--max-requests" rest).bind String.toNat?
+    let portFile? := (parseFlag "--port-file" rest).map System.FilePath.mk
+    let opts : RunOpts := {
+      socket? := some sockStr
+      token? := parseFlag "--token" rest
+      tokenFile? := parseFlag "--token-file" rest
+    }
+    let tok? ← loadAuthToken opts
+    serveLoopbackWeb (System.FilePath.mk sockStr) tok? portNum maxReq? portFile?
   | other :: _ =>
     IO.eprintln s!"ixde-console: unknown subcommand '{other}'"
     IO.eprintln usageText

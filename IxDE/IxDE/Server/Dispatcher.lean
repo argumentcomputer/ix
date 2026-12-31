@@ -8,6 +8,8 @@ import IxDE.Server.Journal
 import IxDE.Server.Proto
 import IxDE.Server.Goals
 import IxDE.Server.Fronts
+import IxDE.Server.Approval
+import IxDE.Server.SpecAudit
 import IxDE.Server.DevBuild
 
 /-!
@@ -39,6 +41,8 @@ open IxDE.Server.Journal
 open IxDE.Server.Proto
 open IxDE.Server.Goals
 open IxDE.Server.Fronts
+open IxDE.Server.Approval
+open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
 open IxDE.PreIxon
 open IxDE.Store
@@ -53,6 +57,7 @@ structure ServerInner where
   inbox           : InboxStore := InboxStore.empty
   store           : IxStoreRepo := initRepo
   fronts          : FrontStore := FrontStore.empty
+  approvals       : ApprovalQueue := ApprovalQueue.empty
   defaultEnv?     : Option FrozenImportBase := none
 
 structure ServerHandle where
@@ -108,6 +113,7 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
     inbox := InboxStore.empty
     store := initRepo
     fronts := FrontStore.empty
+    approvals := ApprovalQueue.empty
     defaultEnv? := none
   }
   let warmCache ← WarmEnvCache.new 64
@@ -325,6 +331,9 @@ private def isStatusOnlyOp : RpcOp → Bool
   | .help _ _ => true
   | .frontList => true
   | .frontStatus _ => true
+  | .frontApprovals _ _ => true
+  | .specAudit _ _ => true
+  | .frontDashboard => true
   | _ => false
 
 private def storeErrorMsg : StoreError → String
@@ -1100,13 +1109,17 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         | none => ""
       let agentItems := fr.agents.map fun a =>
         s!"agent {a.agentName} ({a.participant}) ws={a.workspaceName} [{a.status.render}] activity={a.activity} build=[{a.lastBuildSummary}] test=[{a.lastTestSummary}]"
+      let pol := st.approvals.policyOf frontId
+      let pendCnt := st.approvals.pendingCount (some frontId)
       return RpcResponse.success reqId {
-        summary := s!"front '{fr.frontId}' [{fr.state.render}] decls={entries.length} conflicts={confCnt} agents={fr.agents.length}"
+        summary := s!"front '{fr.frontId}' [{fr.state.render}] policy={pol.render} pending_approvals={pendCnt} decls={entries.length} conflicts={confCnt} agents={fr.agents.length}"
         fields := [
           { key := "front", val := fr.frontId },
           { key := "owner", val := fr.owner },
           { key := "goal", val := fr.goal },
           { key := "state", val := fr.state.render },
+          { key := "approval_policy", val := pol.render },
+          { key := "pending_approvals", val := toString pendCnt },
           { key := "workspace", val := fr.workspaceName },
           { key := "decls", val := toString entries.length },
           { key := "conflicts", val := toString confCnt },
@@ -1505,6 +1518,160 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
           return RpcResponse.failure reqId .policyFailed
             s!"FAIL [{tr.sandboxMode}] {tr.compile.rootConst}: exit={tr.exitCode} stdout='{tr.stdout}' stderr='{tr.stderr}'"
             { fields, digest? := some tr.compile.artifactDigest }
+
+  | .frontSetPolicy frontId policyStr =>
+    let some pol := FrontApprovalPolicy.ofString? policyStr
+      | return RpcResponse.failure reqId .usageError
+          s!"unknown approval policy '{policyStr}' (expected require-owner|auto-questions|closed)"
+    srv.state.atomically do
+      let st ← get
+      let some fr := st.fronts.find? frontId
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown front '{frontId}'"
+      match st.approvals.setPolicy actor st.lanes fr pol with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok app' =>
+        set { st with approvals := app' }
+        return RpcResponse.success reqId {
+          summary := s!"set front '{frontId}' approval policy to '{pol.render}'"
+          fields := [
+            { key := "front", val := frontId },
+            { key := "approval_policy", val := pol.render }
+          ]
+        } (persisted := true)
+
+  | .frontAskAgent frontId agentName kindStr body =>
+    let some kind := InteractionKind.ofString? kindStr
+      | return RpcResponse.failure reqId .usageError
+          s!"unknown interaction kind '{kindStr}' (expected question|info|suggestion|request)"
+    srv.state.atomically do
+      let st ← get
+      let some fr := st.fronts.find? frontId
+        | return RpcResponse.failure reqId .laneNotFound s!"unknown front '{frontId}'"
+      match st.approvals.submitInteraction st.inbox actor st.lanes fr agentName kind body with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (app', ib', rec) =>
+        set { st with approvals := app', inbox := ib' }
+        return RpcResponse.success reqId {
+          summary := s!"interaction #{rec.id} [{rec.status.render}] {rec.sender} -> {rec.frontId}/{rec.targetAgent} ({rec.kind.render})"
+          fields := [
+            { key := "id", val := toString rec.id },
+            { key := "front", val := rec.frontId },
+            { key := "target_agent", val := rec.targetAgent },
+            { key := "target_addr", val := rec.targetAddr },
+            { key := "sender", val := rec.sender },
+            { key := "kind", val := rec.kind.render },
+            { key := "status", val := rec.status.render },
+            { key := "inbox_seq", val := match rec.inboxSeq? with | some n => toString n | none => "" }
+          ]
+        } (persisted := true)
+
+  | .frontApprovals frontId? pendingOnly =>
+    srv.state.atomically do
+      let st ← get
+      let recs := st.approvals.listAll frontId? pendingOnly
+      let items := recs.map fun r =>
+        let decPart := match r.decidedBy? with | some d => s!" by={d}" | none => ""
+        let seqPart := match r.inboxSeq? with | some n => s!" inbox_seq={n}" | none => ""
+        s!"#{r.id} [{r.status.render}] {r.frontId}/{r.targetAgent} ({r.kind.render}) from={r.sender}{decPart}{seqPart}: {r.body}"
+      return RpcResponse.success reqId {
+        summary := s!"{recs.length} interaction(s) (pending_only={pendingOnly})"
+        fields := [
+          { key := "count", val := toString recs.length },
+          { key := "pending_total", val := toString (st.approvals.pendingCount frontId?) }
+        ]
+        items
+      }
+
+  | .frontDecideApproval interactionId approve note =>
+    srv.state.atomically do
+      let st ← get
+      match st.approvals.decideInteraction st.inbox actor st.lanes st.fronts interactionId approve note with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (app', ib', rec) =>
+        set { st with approvals := app', inbox := ib' }
+        return RpcResponse.success reqId {
+          summary := s!"interaction #{rec.id} {rec.status.render} (target={rec.frontId}/{rec.targetAgent})"
+          fields := [
+            { key := "id", val := toString rec.id },
+            { key := "front", val := rec.frontId },
+            { key := "target_agent", val := rec.targetAgent },
+            { key := "target_addr", val := rec.targetAddr },
+            { key := "status", val := rec.status.render },
+            { key := "decided_by", val := rec.decidedBy?.getD "" },
+            { key := "note", val := rec.decisionNote },
+            { key := "inbox_seq", val := match rec.inboxSeq? with | some n => toString n | none => "" }
+          ]
+        } (persisted := true)
+
+  | .specAudit workspace declName =>
+    let repoSnap ← srv.state.atomically do pure (← get).store
+    match auditWorkspaceDecl repoSnap workspace declName loaded? with
+    | .error e => return RpcResponse.failure reqId .declarationNotFound e
+    | .ok rep =>
+      let statusTag :=
+        if rep.inConflict then "CONFLICT"
+        else if !rep.elabOk then "ELAB_ERROR"
+        else if rep.standardAxiomsOnly then "STANDARD_AXIOMS_ONLY"
+        else s!"NON_STANDARD_OR_SORRY({rep.sorryStatus})"
+      let fields : List RpcField := [
+        { key := "workspace", val := rep.workspace },
+        { key := "declaration", val := rep.declName },
+        { key := "decl_kind", val := rep.declKind },
+        { key := "decl_hash", val := hexOfBytes rep.declHash.hash },
+        { key := "commit_id", val := hexOfBytes rep.commitId.hash },
+        { key := "tree_hash", val := hexOfBytes rep.treeHash.hash },
+        { key := "render_context_digest", val := hexOfBytes rep.renderContextDig.hash },
+        { key := "in_conflict", val := toString rep.inConflict },
+        { key := "elab_ok", val := toString rep.elabOk },
+        { key := "elab_error", val := rep.elabError },
+        { key := "elaborated_kind", val := rep.elaboratedKind },
+        { key := "elaborated_type", val := rep.elaboratedType },
+        { key := "ixon_const_addr", val := match rep.ixonConstAddr? with | some a => hexOfBytes a.hash | none => "" },
+        { key := "elab_claim_digest", val := match rep.elabClaimDigest? with | some a => hexOfBytes a.hash | none => "" },
+        { key := "sorry_status", val := rep.sorryStatus },
+        { key := "standard_axioms_only", val := toString rep.standardAxiomsOnly },
+        { key := "axioms", val := ",".intercalate rep.axioms },
+        { key := "dependencies", val := ",".intercalate rep.dependencies },
+        { key := "dependents", val := ",".intercalate rep.dependents },
+        { key := "policy_failures", val := ",".intercalate rep.policyFailures },
+        { key := "ixsy_text", val := rep.ixsyPreDeclText },
+        { key := "surface_lean", val := rep.surfaceLeanText }
+      ]
+      let items :=
+        (rep.dependencies.map ("dep:" ++ ·)) ++
+        (rep.dependents.map ("rdep:" ++ ·)) ++
+        (rep.axioms.map ("axiom:" ++ ·))
+      return RpcResponse.success reqId {
+        summary := s!"[{statusTag}] {rep.declKind} {rep.declName} : {if rep.elaboratedType.isEmpty then "(unelaborated)" else rep.elaboratedType}"
+        fields
+        items
+        digest? := rep.ixonConstAddr?.orElse (fun _ => some rep.declHash)
+      }
+
+  | .frontDashboard =>
+    srv.state.atomically do
+      let st ← get
+      let allFronts := st.fronts.listAll
+      let totalPending := st.approvals.pendingCount none
+      let items := allFronts.map fun fr =>
+        let wsCid := (findWorkspace st.store fr.workspaceName).getD rootCommit.commitId
+        let declCnt := (treeOfCommitId st.store wsCid).length
+        let confCnt := (treeConflicts (treeOfCommitId st.store wsCid)).length
+        let pol := st.approvals.policyOf fr.frontId
+        let pCnt := st.approvals.pendingCount (some fr.frontId)
+        let agList := ",".intercalate (fr.agents.map fun a => s!"{a.agentName}:{a.status.render}")
+        s!"{fr.frontId} [{fr.state.render}] owner={fr.owner} policy={pol.render} pending={pCnt} decls={declCnt} conflicts={confCnt} agents=[{agList}] goal={fr.goal}"
+      return RpcResponse.success reqId {
+        summary := s!"{allFronts.length} front(s), {totalPending} pending approval(s)"
+        fields := [
+          { key := "fronts", val := toString allFronts.length },
+          { key := "pending_approvals", val := toString totalPending },
+          { key := "store_decls", val := toString st.store.decls.size },
+          { key := "store_commits", val := toString st.store.commits.size },
+          { key := "store_oplog", val := toString st.store.oplog.length }
+        ]
+        items
+      }
 
 /-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`).
     **P0-1 Security Invariant:** ALWAYS dispatches with `trustedInProcessOwner := false` so

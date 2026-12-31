@@ -186,6 +186,13 @@ inductive RpcOp where
   | devCompile (targetKind target rootConst mode frontend : String)
   | devTest (targetKind target rootConst mode frontend : String)
             (runArgs : List String) (expected? : Option String)
+  -- Phase 2 Owner-Approved Teammate<->Agent Interaction & WYSIWYS Ixsy Spec Audit
+  | frontSetPolicy (frontId policy : String)
+  | frontAskAgent (frontId agentName kind body : String)
+  | frontApprovals (frontId? : Option String) (pendingOnly : Bool)
+  | frontDecideApproval (interactionId : Nat) (approve : Bool) (note : String)
+  | specAudit (workspace declName : String)
+  | frontDashboard
   deriving BEq, Repr, Inhabited
 
 /-- Canonical binary `IxON v6` RPC request envelope (`EA 13 00 06 01`). -/
@@ -324,6 +331,12 @@ private def encRpcOp : RpcOp → List UInt8
   | .devTest tk tgt root mode fe args exp? =>
     48 :: (encString tk ++ encString tgt ++ encString root ++ encString mode ++ encString fe ++
            encList encString args ++ encOpt encString exp?)
+  | .frontSetPolicy fid pol => 49 :: (encString fid ++ encString pol)
+  | .frontAskAgent fid ag k body => 50 :: (encString fid ++ encString ag ++ encString k ++ encString body)
+  | .frontApprovals fid? po => 51 :: (encOpt encString fid? ++ encBoolP po)
+  | .frontDecideApproval iid app note => 52 :: (encNat iid ++ encBoolP app ++ encString note)
+  | .specAudit ws decl => 53 :: (encString ws ++ encString decl)
+  | .frontDashboard => [54]
 
 private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
   | 0 :: r => some (.ping, r)
@@ -451,6 +464,17 @@ private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
     let (mode, r4) ← decString r3; let (fe, r5) ← decString r4
     let (args, r6) ← decList decString r5; let (exp?, r7) ← decOpt decString r6
     pure (.devTest tk tgt root mode fe args exp?, r7)
+  | 49 :: r => do let (fid, r1) ← decString r; let (pol, r2) ← decString r1; pure (.frontSetPolicy fid pol, r2)
+  | 50 :: r => do
+    let (fid, r1) ← decString r; let (ag, r2) ← decString r1
+    let (k, r3) ← decString r2; let (b, r4) ← decString r3
+    pure (.frontAskAgent fid ag k b, r4)
+  | 51 :: r => do let (fid?, r1) ← decOpt decString r; let (po, r2) ← decBoolP r1; pure (.frontApprovals fid? po, r2)
+  | 52 :: r => do
+    let (iid, r1) ← decNat r; let (app, r2) ← decBoolP r1; let (note, r3) ← decString r2
+    pure (.frontDecideApproval iid app note, r3)
+  | 53 :: r => do let (ws, r1) ← decString r; let (d, r2) ← decString r1; pure (.specAudit ws d, r2)
+  | 54 :: r => some (.frontDashboard, r)
   | _ => none
 
 private def encRpcField (f : RpcField) : List UInt8 :=
@@ -729,7 +753,16 @@ def commands : List CommandSpec := [
     summary := "Compile through the server-wide shared ixcc-dev content cache (L1 addr + L2 templateHash)." },
   { name := "dev-test", group := "Dev Build & Sandbox", takesLane := false
     args := "<workspace|lane-file|ixe> <target> <root> [--mode exe|ixsip] [--expect <val>] [args...]"
-    summary := "Compile via ixcc-dev and run in a confined seccomp --exe or 4-core ixosd-native SIP sandbox." }
+    summary := "Compile via ixcc-dev and run in a confined seccomp --exe or 4-core ixosd-native SIP sandbox." },
+  { name := "front-ask", group := "Teammate Interaction & Audit", takesLane := false
+    args := "<front-id> <agent> <question|info|suggestion|request> <body>"
+    summary := "Send a teammate message to a Front's agent (routed through owner approval policy)." },
+  { name := "front-approvals", group := "Teammate Interaction & Audit", takesLane := false
+    args := "[<front-id>] [--pending-only] | approve/reject <id>"
+    summary := "Inspect or decide owner-gated teammate interactions." },
+  { name := "spec-audit", group := "Teammate Interaction & Audit", takesLane := false
+    args := "<workspace> <declaration>"
+    summary := "WYSIWYS Rule R1 Ixsy + elaborated IxON v6 spec, axiom fence, and dependency navigator." }
 ]
 
 def find? (name : String) : Option CommandSpec :=
