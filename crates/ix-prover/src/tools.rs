@@ -101,18 +101,22 @@ pub fn verify(
     );
   }
   let (resolved_entry, bytes) = if ixvm::is_ixvm_entry(entry) {
-    if args.len() != 8 {
-      return Err("expected eight digest words".into());
+    if args.len() != 16 {
+      return Err("expected sixteen digest words".into());
     }
     let resolved =
       ixvm::resolve_invocation_entry(system.program().checked(), entry)?;
     (resolved, proof)
   } else if RECURSIVE_ENTRIES.contains(&entry) {
-    if args.len() != 16 {
-      return Err(
-        "expected a recursive entrypoint with sixteen public digest words"
-          .into(),
-      );
+    let expected = if entry == "MultiStark::verify_multi_stark_proof" {
+      16
+    } else {
+      32
+    };
+    if args.len() != expected {
+      return Err(format!(
+        "expected a recursive entrypoint with {expected} public digest words"
+      ));
     }
     (entry, proof)
   } else {
@@ -129,9 +133,14 @@ pub fn identity(system: &System, kind: Kind) -> Result<Identity, String> {
   match kind {
     Kind::Ixvm => {
       let entry = ixvm::resolve_entry(system.program().checked())?;
-      system.identity(entry, 8)
+      system.identity(entry, 16)
     },
-    Kind::Recursion => system.identity(system.program().first_entry()?, 16),
+    Kind::Recursion => {
+      let entry = system.program().first_entry()?;
+      let arity =
+        if entry == "MultiStark::verify_multi_stark_proof" { 16 } else { 32 };
+      system.identity(entry, arity)
+    },
   }
 }
 

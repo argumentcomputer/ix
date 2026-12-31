@@ -168,7 +168,7 @@ theorem Circuit.outerRec_bound (c : Circuit G) (A : Machine G Q)
 /-- Concrete `64.0b` (`BatchLogDegLE 23`) leaf soundness for `IxVm2p23_4096ShShape`. -/
 theorem leaf_sound_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -176,7 +176,7 @@ theorem leaf_sound_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
-    (fit : c.Fits budget) (d : Digest8) :
+    (fit : c.Fits budget) (d : Digest16) :
     Sound (leaf c key idx rowCap d) (IxVMCompiledConclusion V d) budget (c.loss budget) := by
   classical
   intro B
@@ -224,7 +224,7 @@ theorem one_hop_concrete_sub_one
 `Machine.minimum_cover` (`δ + ambiguityFactor * ε`) at zero extra extractor queries. -/
 theorem single_outer_compiledTrace_qrom_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {keyL : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
@@ -234,7 +234,7 @@ theorem single_outer_compiledTrace_qrom_concrete (V : Type*) [Ix.Kernel.SetTheor
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
     (cO : Circuit G) (hop : CompiledTraceHop cO)
     (cap : n ≤ 2 ^ 64) (costL : cL.total Q ≤ n) (costO : cO.total Q ≤ n)
-    (d : Digest8)
+    (d : Digest16)
     (blocked : ∀ A : Machine G Q,
       A.prob (NoChild (wrap cO hop.key (compiledTraceRows (leaf cL keyL idx rowCap d)))
         (leaf cL keyL idx rowCap d)) ≤ δ)
@@ -277,7 +277,7 @@ theorem single_outer_compiledTrace_qrom_concrete (V : Type*) [Ix.Kernel.SetTheor
 when `n^2 ≤ 2^127` (`~63.5b`) and `δ + ambiguityFactor * ε < 1/8`. -/
 theorem single_outer_compiledTrace_qrom_concrete_sub_one (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {keyL : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
@@ -287,7 +287,7 @@ theorem single_outer_compiledTrace_qrom_concrete_sub_one (V : Type*) [Ix.Kernel.
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
     (cO : Circuit G) (hop : CompiledTraceHop cO)
     (queries : n ^ 2 ≤ 2 ^ 127) (costL : cL.total Q ≤ n) (costO : cO.total Q ≤ n)
-    (d : Digest8)
+    (d : Digest16)
     (blocked : ∀ A : Machine G Q,
       A.prob (NoChild (wrap cO hop.key (compiledTraceRows (leaf cL keyL idx rowCap d)))
         (leaf cL keyL idx rowCap d)) ≤ δ)
@@ -317,7 +317,7 @@ theorem single_outer_compiledTrace_qrom_concrete_sub_one (V : Type*) [Ix.Kernel.
 `UniformChain.step_of_minimum_cover` at `k = 1`. -/
 theorem single_outer_tiling2_one_hop_qrom_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {keyL : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
@@ -326,7 +326,7 @@ theorem single_outer_tiling2_one_hop_qrom_concrete (V : Type*) [Ix.Kernel.SetThe
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
     (cO : Circuit G) (hop : Hop cO) (rows : G.D → Rows)
-    (d : Digest8)
+    (d : Digest16)
     (edge : ∀ ds, Edge hop.link.base ((leaf cL keyL idx rowCap d).vk ds)
       ((leaf cL keyL idx rowCap d).rows ds) (rows ds))
     (cap : n ≤ 2 ^ 64) (costL : cL.total Q ≤ n) (costO : cO.total Q ≤ n)
@@ -367,7 +367,7 @@ soundness with explicit `Machine.minimum_cover` step loss and strict `< 1` guara
 composes `single_outer_ixvm_qrom_eight` directly with `eight_hop_sub_one`. -/
 theorem single_outer_ixvm_qrom_eight_concrete_sub_one (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -376,7 +376,7 @@ theorem single_outer_ixvm_qrom_eight_concrete_sub_one (V : Type*) [Ix.Kernel.Set
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
     (queries : n ^ 2 ≤ 2 ^ 125) (cost : c.total budget ≤ n)
-    (err : κ < 1 / 512) (d : Digest8) {last : Statement G}
+    (err : κ < 1 / 512) (d : Digest16) {last : Statement G}
     (chain : UniformChain n κ (leaf c key idx rowCap d) budget last Q 8)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) < 1 := by
@@ -425,7 +425,7 @@ soundness with exact per-hop heterogeneous `Machine.minimum_cover` sum `tot`:**
 shows the exact 9-verifier union bound `(63/64) * (n^2 / 2^125) + tot`. -/
 theorem single_outer_ixvm_qrom_eight_cover (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -434,7 +434,7 @@ theorem single_outer_ixvm_qrom_eight_cover (V : Type*) [Ix.Kernel.SetTheory V]
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
     (cap : n ≤ 2 ^ 64) (cost : c.total Q ≤ n)
-    (d : Digest8) {last : Statement G} {tot : ℝ}
+    (d : Digest16) {last : Statement G} {tot : ℝ}
     (chain : CoverChain n (leaf c key idx rowCap d) last Q 8 tot)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) ≤
@@ -483,7 +483,7 @@ def Circuit.failFullCap (c : Circuit G) (outer : Bool) (H : G.H) (p : Attempt) :
   ¬ c.field p
 
 /-- Full-cap `IxVM` leaf statement (NO `BatchLogDegLE 23` restriction). -/
-def leafFullCap (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest8) : Statement G where
+def leafFullCap (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest16) : Statement G where
   vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedBatchSharedWithCap G.steps G.chunks G.rows rowCap G.seed key
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ Pinned.pinnedBuild key = some c.sys
@@ -518,7 +518,7 @@ theorem Circuit.outer_bound_fullCap (c : Circuit G) (A : Machine G Q)
 (NO `BatchLogDegLE 23`). -/
 theorem leaf_sound_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -528,7 +528,7 @@ theorem leaf_sound_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (hbs : Pinned.pinnedBuild key = some c.sys)
     (hB : c.B = (Pinned.aiurProfile key).bounds)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
-    (fit : c.FitsFullCap budget) (d : Digest8) :
+    (fit : c.FitsFullCap budget) (d : Digest16) :
     Sound (leafFullCap c key idx rowCap d) (IxVMCompiledConclusion V d) budget
       (c.lossFullCap budget) := by
   classical
@@ -605,7 +605,7 @@ query ceiling, ZERO `BatchLogDegLE 23`):** composes `compact400KBBalanced` +
 `Pinned.keyOk` leaf with `Machine.minimum_cover` (`δ + ambiguityFactor * ε`). -/
 theorem single_outer_compiledTrace_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {keyL : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
@@ -617,7 +617,7 @@ theorem single_outer_compiledTrace_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (cO : Circuit G) (hop : FullCapCompiledTraceHop cO)
     (cap : n ^ 2 ≤ 2 ^ 123) (costL : cL.total Q ≤ n) (costO : cO.total Q ≤ n)
-    (d : Digest8)
+    (d : Digest16)
     (blocked : ∀ A : Machine G Q,
       A.prob (NoChild (wrapFullCap cO hop.key (compiledTraceRows (leafFullCap cL keyL idx rowCap d)))
         (leafFullCap cL keyL idx rowCap d)) ≤ δ)
@@ -663,7 +663,7 @@ theorem single_outer_compiledTrace_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory
 ZERO `BatchLogDegLE 23`) when `n ≤ 2^61` and `δ + ambiguityFactor * ε < 1/8`. -/
 theorem single_outer_compiledTrace_qrom_fullCap_sub_one (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {keyL : Wire.Key}
-    {idx rowCap : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
@@ -675,7 +675,7 @@ theorem single_outer_compiledTrace_qrom_fullCap_sub_one (V : Type*) [Ix.Kernel.S
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (cO : Circuit G) (hop : FullCapCompiledTraceHop cO)
     (queries : n ≤ 2 ^ 61) (costL : cL.total Q ≤ n) (costO : cO.total Q ≤ n)
-    (d : Digest8)
+    (d : Digest16)
     (blocked : ∀ A : Machine G Q,
       A.prob (NoChild (wrapFullCap cO hop.key (compiledTraceRows (leafFullCap cL keyL idx rowCap d)))
         (leafFullCap cL keyL idx rowCap d)) ≤ δ)
@@ -795,7 +795,7 @@ theorem FullCapUniformChain.bound {start last : Statement G} {budget k : ℕ}
 /-- Arbitrary `(k + 1)`-hop full-cap single-outer QROM soundness for `lean-tiling2-v1`. -/
 theorem single_outer_ixvm_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget k : ℕ} {err : ℝ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget k : ℕ} {err : ℝ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -805,7 +805,7 @@ theorem single_outer_ixvm_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (hbs : Pinned.pinnedBuild key = some c.sys)
     (hB : c.B = (Pinned.aiurProfile key).bounds)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
-    (fit : c.FitsFullCap budget) (d : Digest8) {last : Statement G}
+    (fit : c.FitsFullCap budget) (d : Digest16) {last : Statement G}
     (chain : FullCapChain (leafFullCap c key idx rowCap d) budget last Q (k + 1) err)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) ≤
@@ -818,7 +818,7 @@ theorem single_outer_ixvm_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
 recursive hops (each constructible via `FullCapUniformChain.step_of_minimum_cover`). -/
 theorem single_outer_ixvm_qrom_eight_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -829,7 +829,7 @@ theorem single_outer_ixvm_qrom_eight_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (hB : c.B = (Pinned.aiurProfile key).bounds)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (cap : n ^ 2 ≤ 2 ^ 123) (cost : c.total budget ≤ n)
-    (d : Digest8) {last : Statement G}
+    (d : Digest16) {last : Statement G}
     (chain : FullCapUniformChain n κ (leafFullCap c key idx rowCap d) budget last Q 8)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) ≤
@@ -861,7 +861,7 @@ theorem eight_hop_fullCap_sub_one
 and per-hop extraction error `κ < 1/512`. -/
 theorem single_outer_ixvm_qrom_eight_fullCap_sub_one (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -872,7 +872,7 @@ theorem single_outer_ixvm_qrom_eight_fullCap_sub_one (V : Type*) [Ix.Kernel.SetT
     (hB : c.B = (Pinned.aiurProfile key).bounds)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (queries : n ≤ 2 ^ 60) (cost : c.total budget ≤ n)
-    (err : κ < 1 / 512) (d : Digest8) {last : Statement G}
+    (err : κ < 1 / 512) (d : Digest16) {last : Statement G}
     (chain : FullCapUniformChain n κ (leafFullCap c key idx rowCap d) budget last Q 8)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) < 1 := by

@@ -101,7 +101,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (rootChecksFields16B)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
 open Refine.EndToEnd.CompiledIxVMOuterE2E
 open Refine.EndToEnd.CompiledIxVMDlcOuterE2E
@@ -617,11 +617,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -638,7 +639,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hsV : kV.toPinnedSystem = some sysV)
   (hdecV : decodeKey vkV = some kV)
   (hfixedV : Pinned.noFixedOk kV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
   (hDepthCap :
     groupedCallDepth rowCap

@@ -97,15 +97,15 @@ pub const MODEL_CHANNEL: u8 = 7;
 /// The key a stream is stored under.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StreamKey {
-  /// A claim digest, keyed as the eight packed words `verify_claim`
+  /// A claim digest, keyed as the sixteen packed words `verify_claim`
   /// receives as its public input.
   ClaimDigest(Address),
-  /// A content address, keyed as its 32 bytes.
+  /// A content address, keyed as its 64 bytes.
   Address(Address),
 }
 
 impl StreamKey {
-  /// The key as field-sized words: eight packed little-endian `u32`s for
+  /// The key as field-sized words: sixteen packed little-endian `u32`s for
   /// a claim digest, one word per byte for an address.
   pub fn words(&self) -> Vec<u64> {
     match self {
@@ -117,10 +117,10 @@ impl StreamKey {
   }
 }
 
-/// An address as eight little-endian packed `u32` words: the
-/// `verify_claim` public input and the channel 0 key. Matches the
-/// in-circuit `b3_pack`.
-pub fn packed_digest_words(addr: &Address) -> [u64; 8] {
+/// An address as sixteen little-endian packed `u32` words covering all
+/// 64 bytes: the `verify_claim` public input and the channel 0 key. Matches
+/// the in-circuit `B2M16::pack_digest`.
+pub fn packed_digest_words(addr: &Address) -> [u64; 16] {
   let words = addr.as_bytes().as_chunks::<4>().0;
   std::array::from_fn(|i| u64::from(u32::from_le_bytes(words[i])))
 }
@@ -178,8 +178,8 @@ pub struct ClaimWitness {
 }
 
 impl ClaimWitness {
-  /// The `verify_claim` public input.
-  pub fn digest_words(&self) -> [u64; 8] {
+  /// The `verify_claim` public input (16 LE `u32` words covering all 64 bytes).
+  pub fn digest_words(&self) -> [u64; 16] {
     packed_digest_words(&self.digest)
   }
 }
@@ -651,13 +651,17 @@ mod tests {
     let addr = Address::hash(b"digest");
     let words = packed_digest_words(&addr);
     let bytes = addr.as_bytes();
-    assert_eq!(
-      words[1],
-      u64::from(bytes[4])
-        | u64::from(bytes[5]) << 8
-        | u64::from(bytes[6]) << 16
-        | u64::from(bytes[7]) << 24
-    );
+    assert_eq!(words.len(), 16);
+    for (i, &w) in words.iter().enumerate() {
+      let base = i * 4;
+      assert_eq!(
+        w,
+        u64::from(bytes[base])
+          | u64::from(bytes[base + 1]) << 8
+          | u64::from(bytes[base + 2]) << 16
+          | u64::from(bytes[base + 3]) << 24
+      );
+    }
   }
 
   #[test]

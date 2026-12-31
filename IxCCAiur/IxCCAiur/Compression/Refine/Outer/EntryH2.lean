@@ -99,9 +99,9 @@ theorem verifyMultiStarkProofWithFloorF_eq_one_iff {fuel ef : Nat} {sd cd : Dige
 /-! ## Digest and nil-stream helpers -/
 
 private theorem digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
-    (h : IxVM.Refinement.digestValue a = Refine.Aggregation.digestWV w) :
+    (h : IxVM.Refinement.digest8Value a = Refine.Aggregation.digestWV w) :
     digest8OfWords w = a := by
-  simp only [IxVM.Refinement.digestValue, Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ,
+  simp only [IxVM.Refinement.digest8Value, Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ,
     List.ofFn_zero, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
@@ -403,7 +403,7 @@ length `≤ 8 * callBound + 7 < 2 ^ 64`) hashing to `a` and `b`, accepted by `re
 theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn recursionSource.world recursionEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : SampleBound fuel calls) :
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
@@ -773,7 +773,7 @@ execution of `MultiStark::verify_multi_stark_proof [a, b]` yields EITHER `Recurs
 theorem verify_multi_stark_proof_strict64 {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn recursionSource.world recursionEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
@@ -808,7 +808,7 @@ theorem outerSource_recursionEntry_strict64_knownClaims {key : Key} {sys : Syste
     (hb₀ : packDigest8V05 (AddressV05.blake3Pure cb₀) = b)
     (h64 : ∀ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
       ObsFn recursionSource.world recursionEntry
-        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls →
+        [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls →
       FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39) →
       SampleBound 64 calls) :
     RecursionEntryMirror a b ∨

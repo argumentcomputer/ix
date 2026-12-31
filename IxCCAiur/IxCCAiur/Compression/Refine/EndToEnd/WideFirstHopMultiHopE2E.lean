@@ -136,7 +136,7 @@ structure WideStatementRootMirrorProvider (source : Aiur.Generic.Source Fp) (ent
     ∀ {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp}
       {calls : List (Call Fp)},
       ObsFn source.world entry
-        [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] []
+        [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig] []
         value heap calls →
       FieldArgsBoundedOn retained calls (2 ^ 39) →
       CompressWrapMirrorLenient reserved stmtDig

@@ -130,14 +130,14 @@ def roots : Array Lean.Name := #[
   ``IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound,
   ``IxCC.AiurBackend.StreamBindings.GuardedLinked.sound,
   ``IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
-  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields8_of_checkLinked,
-  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields16_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
-  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_implementations,
   ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
@@ -300,7 +300,7 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed,
   ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target,
-  ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields16_of_checkLinked_pinned,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_leaf_vset_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked,
   ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked,
@@ -620,7 +620,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "4474331c718572b6fe2f2effc60a7aa5eb6a3bec9581b6d7d52133ff7a55258f"
+def pinnedDigest : String := "5f0b0861f1c2a8f6b286c1cf014c6e8bc2a5b5d1de0af30eaeda24cf7c3543ad"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

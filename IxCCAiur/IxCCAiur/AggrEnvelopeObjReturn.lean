@@ -23,7 +23,7 @@ open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 callableIndexFast)
-open IxVM.Refinement (digestValue)
+open IxVM.Refinement (digest8Value)
 open Lower (Fn qualified qualifyExprF funName entryName litE vE callE letE seqE assertion objQName)
 open Gadgets (WorldHasFn FieldCompatible)
 open WitnessIO (IxVMIOWorld ByteStreamRel TailObjBytes checkStarkIOFunctions
@@ -500,7 +500,7 @@ theorem CertifiedAggregationObjLinked.eval_sound {front : Driver.Front} {i : Nat
     (hsat : AggrEnvelopeRootSat c.levels.src c.sourceId c.ctors)
     {a b : Digest8} {h h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      Entry.envelope.publicName [digestValue a, digestValue b] h (.tuple []) h') :
+      Entry.envelope.publicName [digest8Value a, digest8Value b] h (.tuple []) h') :
     ∃ (bs : List UInt8),
       AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b) (WireBridge.ofBytes bs) = 1 := by
   obtain ⟨ns, nc, bs, _, _, _, _, _, pubA, pubB, hsrc⟩ :=

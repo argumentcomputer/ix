@@ -89,30 +89,37 @@ while preserving left-to-right relative order within each group. -/
 def kernelLeaves (rs : List LeafRunSpec) : List LeafRunSpec :=
   rs.filter (fun r => r.kind == .binding) ++ rs.filter (fun r => r.kind != .binding)
 
-/-- A single accepted kernel-kind leaf entry certified by `IxCCAiur.IxVM.verify` and extracted
-by computable `Fidelity.leafRun?`. -/
+/-- A single accepted kernel-kind leaf entry certified by 17-argument 512-bit
+`IxCCAiur.IxVM.verify` and extracted by computable `Fidelity.leafRun?`. -/
 structure VerifiedLeafEntry where
   p     : VerifyParams
-  d     : DigestWords
+  d     : Addr64
   r     : LeafRunSpec
-  hver  : verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
-  hrun  : leafRun? p.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = some r
+  hver  : verify p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+            d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1
+  hrun  : leafRun? p.index d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+            d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = some r
   hKind : let hdr := parseClaimHeader p.claim
     hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .eval ∨ hdr.kind = .binding
 
-/-- Every `VerifiedLeafEntry`'s claim bytes hash under 64-byte `b2m16PureAddr64` so its low
-8 words (`lo`) equal its exact public digest `e.d` (requiring no set-theoretic model). -/
-theorem VerifiedLeafEntry.claim_hash_eq (e : VerifiedLeafEntry) :
-    (b2m16PureAddr64 e.p.claim).lo = e.d := by
+/-- Every `VerifiedLeafEntry`'s claim bytes hash under 64-byte `b2m16PureAddr64` to its exact
+64-byte public digest `e.d` (requiring no set-theoretic model). -/
+theorem VerifiedLeafEntry.claim_hash_eq_addr64 (e : VerifiedLeafEntry) :
+    b2m16PureAddr64 e.p.claim = e.d := by
   rcases e with ⟨p, d, r, _, hrun, _⟩
-  cases d with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
-    unfold leafRun? at hrun
-    cases hrc : p.index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
-    | none => rw [hrc] at hrun; exact nomatch hrun
-    | some bs =>
-      obtain ⟨rfl, hhash⟩ := readClaim_sound hrc
-      exact hhash
+  unfold leafRun? at hrun
+  rw [addr64OfWords16_eta] at hrun
+  cases hrc : p.index.readClaim d with
+  | none => rw [hrc] at hrun; exact nomatch hrun
+  | some bs =>
+    obtain ⟨rfl, hhash⟩ := readClaim_sound hrc
+    exact hhash
+
+/-- Every `VerifiedLeafEntry`'s claim bytes hash under 64-byte `b2m16PureAddr64` so its low
+8 words (`lo`) equal `e.d.lo` (requiring no set-theoretic model). -/
+theorem VerifiedLeafEntry.claim_hash_eq (e : VerifiedLeafEntry) :
+    (b2m16PureAddr64 e.p.claim).lo = e.d.lo :=
+  congrArg Addr64.lo e.claim_hash_eq_addr64
 
 /-- Exact structural conversion from `StarkWire.Digest32Words` to `IxCCAiur.IxVM.Wire.DigestWords`. -/
 def digestWordsOfDigest32Words (d : StarkWire.Digest32Words) : DigestWords :=
@@ -227,7 +234,7 @@ theorem b2m16PureAddr64_lo_eq_digestWordsOfAddress_b2m16Pure (bs : ByteList) :
   (WireLift.digestWordsOfAddress_b2m16Pure bs).symm
 
 /-- **Unique claim-preimage identification in any `B2M16`-prefix-collision-free table `tbl`:**
-whenever `e.d = digestWordsOfDigest32Words dig` and `byteArrayOfByteList e.p.claim ∈ tbl`, any
+whenever `e.d.lo = digestWordsOfDigest32Words dig` and `byteArrayOfByteList e.p.claim ∈ tbl`, any
 entry `ba ∈ tbl` whose 64-byte `B2M16` low-32-byte prefix digest equals
 `digestWordsOfDigest32Words dig` is provably equal to `byteArrayOfByteList e.p.claim`. -/
 theorem claimBytes_unique_in_table {tbl : List ByteArray}
@@ -235,7 +242,7 @@ theorem claimBytes_unique_in_table {tbl : List ByteArray}
       WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure a) =
       WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure b) → a = b)
     {e : VerifiedLeafEntry} {dig : StarkWire.Digest32Words}
-    (hDig : e.d = digestWordsOfDigest32Words dig)
+    (hDig : e.d.lo = digestWordsOfDigest32Words dig)
     (hMem : byteArrayOfByteList e.p.claim ∈ tbl) :
     ∀ ba ∈ tbl,
       WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure ba) =
@@ -1354,14 +1361,14 @@ theorem aggrTreeWitness_inorderDischarged {tbl : List ByteArray}
 /-- **Concrete cryptographic & seed binding for a leaf of `AggregatePure.AggrTreeWitness`:**
 ties a `VerifiedLeafEntry` `e` directly to an extracted tree leaf `lf = (d, w?)`, the witness
 preimage table `tbl`, and decoder `dec`:
-1. `e.d = digestWordsOfDigest32Words lf.1` (forcing `(b2m16PureAddr64 e.p.claim).lo = digestWordsOfDigest32Words lf.1`),
+1. `e.d.lo = digestWordsOfDigest32Words lf.1` (forcing `(b2m16PureAddr64 e.p.claim).lo = digestWordsOfDigest32Words lf.1`),
 2. `byteArrayOfByteList e.p.claim ∈ tbl` (ties `e.p.claim` directly to `tbl`), and
 3. every subject address decoded by `dec` for `lf.1` is one of `e.r.seeds` (discharging
    concrete `AddrStoredInEnv` automatically). -/
 structure AggrTreeLeafEntryBound (tbl : List ByteArray) (dec : AggregateSpec.AggrTreeDecoders)
     (lf : StarkWire.Digest32Words × Option AggregatePure.ChildProofWitness)
     (e : VerifiedLeafEntry) : Prop where
-  digest_eq : e.d = digestWordsOfDigest32Words lf.1
+  digest_eq : e.d.lo = digestWordsOfDigest32Words lf.1
   claim_in_tbl : byteArrayOfByteList e.p.claim ∈ tbl
   subj_in_seeds : ∀ s, aggrStmtSubjects dec lf.1 s → WireLift.addr64OfAddress s ∈ e.r.seeds
 
@@ -1417,7 +1424,7 @@ theorem aggregate_fidelity_verifyAggregateRoot_pure (V : Type w) [SetTheory V]
       byteArrayOfByteList (entryOf lf).p.claim ∈ tbl ∧
       (∀ w, lf.2 = some w →
         AggregateSpec.TreeUsesChild t w ∧
-        digestWordsOfDigest32Words (extractLeafChildDigest w.claimsBytes) = (entryOf lf).d) ∧
+        digestWordsOfDigest32Words (extractLeafChildDigest w.claimsBytes) = (entryOf lf).d.lo) ∧
       ((entryOf lf).r.kind = .eval → LeafEvalMeaning V (entryOf lf).r) ∧
       ((entryOf lf).r.kind = .binding → LeafBindingMeaning V (entryOf lf).r)) ∧
     (∀ s, aggrStmtSubjects ctx.dec outClaimDigest s → AddrStoredInEnv rs X s) := by
@@ -1459,13 +1466,15 @@ private def smokeAggrParams : VerifyParams :=
     consts := [(constAddr.lo, smokeAggrPropDefBytes)]
     roles := [(roleAddr.lo, smokeAggrEmptyRoleBytes)] }
 
-private def smokeAggrDigest : DigestWords :=
-  (b2m16PureAddr64 smokeAggrParams.claim).lo
+private def smokeAggrDigest : Addr64 :=
+  b2m16PureAddr64 smokeAggrParams.claim
 
 -- 1. Positive `aggrEnv` and concrete `X.find?` (`AddrStoredInEnv`) smoke control
 #guard match leafRun? smokeAggrParams.index
-    smokeAggrDigest.w0 smokeAggrDigest.w1 smokeAggrDigest.w2 smokeAggrDigest.w3
-    smokeAggrDigest.w4 smokeAggrDigest.w5 smokeAggrDigest.w6 smokeAggrDigest.w7 with
+    smokeAggrDigest.lo.w0 smokeAggrDigest.lo.w1 smokeAggrDigest.lo.w2 smokeAggrDigest.lo.w3
+    smokeAggrDigest.lo.w4 smokeAggrDigest.lo.w5 smokeAggrDigest.lo.w6 smokeAggrDigest.lo.w7
+    smokeAggrDigest.hi.w0 smokeAggrDigest.hi.w1 smokeAggrDigest.hi.w2 smokeAggrDigest.hi.w3
+    smokeAggrDigest.hi.w4 smokeAggrDigest.hi.w5 smokeAggrDigest.hi.w6 smokeAggrDigest.hi.w7 with
   | some r =>
     let constAddr := b2m16PureAddr64 smokeAggrPropDefBytes
     (aggrEnv [r]).consts.length == r.env.consts.length &&
@@ -1479,11 +1488,11 @@ private def smokeAggrDigest : DigestWords :=
   (digestWordsOfDigest32Words
     (StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba))) ==
    blake3PureWords smokeAggrParams.claim) &&
-  (WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure ba) == smokeAggrDigest)
+  (WireLift.digestWordsOfAddress (_root_.Address.b2m16Pure ba) == smokeAggrDigest.lo)
 
 -- 3. Positive `aggrTreeCheckEnvLeaves` extraction control on a shape-0 wrap witness
 #guard
-  let dig := digest32WordsOfDigestWords smokeAggrDigest
+  let dig := digest32WordsOfDigestWords smokeAggrDigest.lo
   let t : AggregatePure.AggrTreeWitness := .step0 AggregatePure.emptyStepWitness
   (aggrTreeCheckEnvLeaves dig t).length == 1 &&
   (aggrTreeCheckEnvLeaves dig t).head?.map Prod.fst == some dig

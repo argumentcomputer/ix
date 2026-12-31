@@ -565,7 +565,7 @@ fn register_ixvm_io(
   )?;
   data.extend(advice.metadata(
     "ixvm.io.claim",
-    &Type::Tuple { items: vec![Type::Field; 8] },
+    &Type::Tuple { items: vec![Type::Field; 16] },
     Some(0),
     |channel, _| channel == 0,
     false,
@@ -4579,7 +4579,9 @@ mod tests {
   #[test]
   fn ixvm_io_channels_serve_claim_info_tag_and_reads() {
     use aiur::library::io::Stream;
-    let claim_key = vec![10u64, 20, 30, 40, 50, 60, 70, 80];
+    let claim_key = vec![
+      10u64, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160,
+    ];
     let mut addr = vec![0u64; 32];
     addr[0] = 7;
     let streams = Streams(vec![
@@ -4589,7 +4591,7 @@ mod tests {
     ]);
 
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
-    let word8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let word16 = Type::Tuple { items: vec![Type::Field; 16] };
     let addr_key = Type::Tuple {
       items: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 32] }],
     };
@@ -4597,62 +4599,62 @@ mod tests {
     let mut code = vec![
       Instruction::Hint {
         channel: "ixvm.io.claim".into(),
-        key_type: word8,
+        key_type: word16,
         r#type: pair.clone(),
-        key: (0..8).collect(),
-        dest: vec![8, 9],
+        key: (0..16).collect(),
+        dest: vec![16, 17],
       },
-      Instruction::Literal { dest: 10, value: 0 },
+      Instruction::Literal { dest: 18, value: 0 },
       Instruction::Hint {
         channel: "ixvm.io.read".into(),
         key_type: pair.clone(),
         r#type: Type::Field,
-        key: vec![10, 8],
-        dest: vec![11],
+        key: vec![18, 16],
+        dest: vec![19],
       },
-      Instruction::Literal { dest: 12, value: 2 },
-      Instruction::Literal { dest: 13, value: 7 },
+      Instruction::Literal { dest: 20, value: 2 },
+      Instruction::Literal { dest: 21, value: 7 },
     ];
     for i in 1..32 {
-      code.push(Instruction::Literal { dest: 13 + i, value: 0 });
+      code.push(Instruction::Literal { dest: 21 + i, value: 0 });
     }
-    let mut info_key = vec![12];
-    info_key.extend(13..45);
-    let mut tag_key = vec![47];
-    tag_key.extend(13..45);
+    let mut info_key = vec![20];
+    info_key.extend(21..53);
+    let mut tag_key = vec![55];
+    tag_key.extend(21..53);
     code.extend([
       Instruction::Hint {
         channel: "ixvm.io.info".into(),
         key_type: addr_key.clone(),
         r#type: pair.clone(),
         key: info_key,
-        dest: vec![45, 46],
+        dest: vec![53, 54],
       },
-      Instruction::Literal { dest: 47, value: 3 },
+      Instruction::Literal { dest: 55, value: 3 },
       Instruction::Hint {
         channel: "ixvm.io.tag".into(),
         key_type: addr_key,
         r#type: Type::Field,
         key: tag_key,
-        dest: vec![48],
+        dest: vec![56],
       },
       Instruction::Hint {
         channel: "ixvm.io.read".into(),
         key_type: pair,
         r#type: Type::Field,
-        key: vec![12, 45],
-        dest: vec![49],
+        key: vec![20, 53],
+        dest: vec![57],
       },
-      Instruction::Ret { value: vec![9, 11, 48, 49] },
+      Instruction::Ret { value: vec![17, 19, 56, 57] },
     ]);
     let prog = Program {
       version: VERSION,
       modulus: Val::ORDER_U64,
       functions: vec![Function {
         name: "IxVM::verify_claim".into(),
-        params: vec![Type::Field; 8],
+        params: vec![Type::Field; 16],
         result: out_ty,
-        registers: 50,
+        registers: 58,
         code,
       }],
       enums: vec![],
@@ -4661,7 +4663,7 @@ mod tests {
       entries: vec![Entry {
         name: "IxVM::verify_claim".into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: Some(IoType::Tuple { items: vec![IoType::Field; 4] }),
       }],
     };

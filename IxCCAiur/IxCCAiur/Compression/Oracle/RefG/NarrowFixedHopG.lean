@@ -611,7 +611,7 @@ theorem verify_root_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
     {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64) {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 (W predKey) G MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (hsamp : RefineG.Transcript.SampleBoundG G fuel calls) :
@@ -849,7 +849,7 @@ theorem verify_root_fixedHop_narrow_strict64G {G : ByteOracleFn}
     {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64) {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 (W predKey) G MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
@@ -885,7 +885,7 @@ theorem verify_root_fixedHop_narrow_prepared_strict64G {G : ByteOracleFn}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 prepared.environment.source.world G
       MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
@@ -915,7 +915,7 @@ theorem verify_pinned_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
     {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64) {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 (W predKey) G MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls log)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (hsamp : RefineG.Transcript.SampleBoundG G fuel calls) :
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
@@ -1016,7 +1016,7 @@ theorem verify_pinned_fixedHop_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat}
   obtain ⟨rfl, rfl, rfl, rfl⟩ := aVk2.nil_inv
   obtain ⟨hVkEq, rfl⟩ := Builtin.assertEq_inv apVk
   subst hlVk
-  have hVkWV : IxVM.Refinement.digestValue a =
+  have hVkWV : IxVM.Refinement.digest8Value a =
       Refine.Aggregation.digestWV (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) :=
     hVkEq.symm.trans hPkdWV
   have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
@@ -1129,7 +1129,7 @@ theorem verify_pinned_fixedHop_narrow_strict64G {G : ByteOracleFn}
     {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64) {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 (W predKey) G MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls log)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
@@ -1164,7 +1164,7 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64G {G : ByteOracleFn}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 prepared.environment.source.world G
       MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls log)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls log)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
     ∃ (cb : ByteArray) (sd cd : Digest32Words),

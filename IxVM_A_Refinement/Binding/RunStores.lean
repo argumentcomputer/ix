@@ -273,7 +273,7 @@ theorem collisionFreeRun_of_no_collision {V : View} {extra : List ByteArray}
         ClosedFacts.committedRows_hashed p hp⟩), hh, hne, hbl⟩)
   noPadding := by
     intro bytes hh hbl
-    exact hno (Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hbl⟩)))
+    exact hno (Or.inr (Or.inr ⟨bytes, Or.inr hh, hbl⟩))
 
 section Store
 

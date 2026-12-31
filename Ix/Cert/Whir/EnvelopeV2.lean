@@ -330,34 +330,34 @@ def isHop25 : PinnedAggrV7Program → Bool
 from `tools/formal-aiur.keys`. -/
 def vkDigest64Hex : PinnedAggrV7Program → String
   | .aggregationV7 =>
-    "1e4e9748467de8e08baff5fea11e3ab2a9038a409777b055202fcb1a53739217c84c332add297e4fd596121727eb5e20d47681c5202af17d585cb2fc2ef23c4e"
+    "e08a7e575d420fbda001862d34caa97b88628497bdd176d3ae1f45cd1f76a80f765de4e45997e1354d19979dde4557f60c02322acc24680a8d21ed7dc7cd2ed9"
   | .aggregationV7A =>
-    "349ee93e1db0f1b31cce495f28b463ee9f4a845a5d47dfcd07f01188ab8e65b20c9b72d3ff79aefa8a7292a010ec6b99ff72af78d318364c064724c8d72e22e9"
+    "c4f5845e60b3c1eebda74c4945409adb1ec0616f66fd4e884c45515cd9c14a29481e5b167705066f484e9ffae49d0ec5ca4a2acdbafcbb0eea2f7c79ba0307a0"
   | .aggregationV7C =>
-    "e3b8063c8e78497fd16109232192df21ba66b9aa5c36f04e207e2c3aa92dfbf521a56047d3c328ffe2d2968d290a3df0e4ba5f110d05c3f5f635011579bf4c31"
+    "9372c113e244dc5ebfbbfbfb9df4b68e67e00951530516739a4e03eab09b1344d9e13cbed546e94cfbf270bbb7d1fae5e95a3ac6b49c35dfff3ec09d77112962"
   | .hop25Tiling2V7A =>
-    "73178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c3"
+    "d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf"
   | .hop25Tiling2V7C =>
-    "aa498ac37b9ad9e36ab8cb83306b1c587dd520c0f663f24ad40116e86eda9626f53be16264fff9253ca71d1be0658e8120e0c5d0d97f88255851ea136958c32d"
+    "780ae5523ea63b43d909d7ba58a76fa360e441e1b24fa509a0dc9054c071ab7ec513f4bf5dad312f29e1c2baf1ad7c3fd4da2b4a17ca51969410b9e99a7d24a0"
 
 /-- Frozen Option 1A `Digest64` (8 little-endian `UInt64` words) for each pinned inner VK
 (`Blake2bDomain.v7VkAuth`, matching `tools/formal-aiur.keys` bit-for-bit). -/
 def vkDigest64 : PinnedAggrV7Program → Digest64
   | .aggregationV7 =>
-    ⟨0xe0e87d4648974e1e, 0xb23a1ea1fef5af8b, 0x55b07797408a03a9, 0x179273531acb2f20,
-     0x4f7e29dd2a334cc8, 0x205eeb27171296d5, 0x7df12a20c58176d4, 0x4e3cf22efcb25c58⟩
+    ⟨0xbd0f425d577e8ae0, 0x7ba9ca342d8601a0, 0xd376d1bd97846288, 0x0fa8761fcd451fae,
+     0x35e19759e4e45d76, 0xf65745de9d97194d, 0x0a6824cc2a32020c, 0xd92ecdc77ded218d⟩
   | .aggregationV7A =>
-    ⟨0xb3f1b01d3ee99e34, 0xee63b4285f49ce1c, 0xcddf475d5a844a9f, 0xb2658eab8811f007,
-     0xfaae79ffd3729b0c, 0x996bec10a092728a, 0x4c3618d378af72ff, 0xe9222ed7c8244706⟩
+    ⟨0xeec1b3605e84f5c4, 0xdb9a4045494ca7bd, 0x884efd666f61c01e, 0x294ac1d95c51454c,
+     0x6f060577165b1e48, 0xc50e9de4fa9f4e48, 0x0ebbfcbacd2a4aca, 0xa00703ba797c2fea⟩
   | .aggregationV7C =>
-    ⟨0x7f49788e3c06b8e3, 0x21df9221230961d1, 0x4ef0365caab966ba, 0xf5fb2da93a2c7e20,
-     0xff28c3d34760a521, 0xf03d0a298d96d2e2, 0xf5c3050d115fbae4, 0x314cbf79150135f6⟩
+    ⟨0x5edc44e213c17293, 0x8eb6f49dfbfbbbbf, 0x731605535109e067, 0x44139bb0ea034e9a,
+     0x4ce946d5be3ce1d9, 0xe5fad1b7bb70f2fb, 0xdf359cb4c63a5ae9, 0x622911779dc03eff⟩
   | .hop25Tiling2V7A =>
-    ⟨0x5ff27af718881773, 0xf6bf2016f23f35aa, 0x32c2f08d72cbe1c8, 0x6fda1acc46e7ddf1,
-     0x5243e051204713b3, 0x8685aa4fdf227c33, 0xbc203f83beb3cb63, 0xc33798f1a65d820f⟩
+    ⟨0x6ce1253404c962d1, 0x623cd229673df25c, 0xc4cd9f627a8e4cad, 0x48294144865056a4,
+     0x723d2c1062bd8825, 0xef335deb773a21de, 0xf86693f88d60dce4, 0xcf915bb3131cc9c6⟩
   | .hop25Tiling2V7C =>
-    ⟨0xe3d99a7bc38a49aa, 0x581c6b3083cbb86a, 0x4af263f6c020d57d, 0x2696da6ee81601d4,
-     0x25f9ff6462e13bf5, 0x818e65e01b1da73c, 0x25887fd9d0c5e020, 0x2dc3586913ea5158⟩
+    ⟨0x433ba63e52e50a78, 0xa36fa758bad709d9, 0x09a54fb2e141e460, 0x7eab71c05490dca0,
+     0x2f31ad5dbff413c5, 0x3f7cadf1bac2e129, 0x9651ca174a2bdad4, 0xa0247d9ae9b91094⟩
 
 /-- Optional Option 1A `DOM_V7_VK_AUTH` slot for `aggregation-v7-c`. -/
 def optionalAggregationV7CVk64? : Option Digest64 := some aggregationV7C.vkDigest64

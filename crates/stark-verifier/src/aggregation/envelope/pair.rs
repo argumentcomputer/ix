@@ -493,4 +493,41 @@ mod tests {
     streams.0.pop();
     assert!(project(&Ordinary::new(&streams).unwrap(), &mut w).is_err());
   }
+
+  #[test]
+  fn widened_512bit_pair_claims_select_16_word_preimages() {
+    let left = claim(1, None, None);
+    let right = claim(2, None, None);
+    let out = claim(3, None, None);
+    let outer_v7 = |kind: u8, preimage: &[u8]| -> Vec<u8> {
+      let mut words = vec![1, if kind == 0 { 18 } else { 34 }, 1, 0];
+      if kind == 1 {
+        words.extend([31; 16]);
+      }
+      words.extend(crate::v7::b2m16_digest_words(preimage));
+      words.into_iter().flat_map(u64::to_le_bytes).collect()
+    };
+    for shape in 2..=5u8 {
+      let l = (shape - 2) / 2;
+      let r = (shape - 2) % 2;
+      let streams = Streams(vec![
+        stream(1, vec![0], &[10]),
+        stream(1, vec![1], &[11]),
+        stream(0, vec![0], &[20]),
+        stream(0, vec![1], &[21]),
+        stream(2, vec![0], &outer_v7(l, &left)),
+        stream(2, vec![1], &outer_v7(r, &right)),
+        stream(2, vec![2], &out),
+        stream(4, crate::v7::b2m16_digest_words(&left).to_vec(), &left),
+        stream(4, crate::v7::b2m16_digest_words(&right).to_vec(), &right),
+        stream(5, vec![1; 64], &[1]),
+        stream(5, vec![2; 64], &[2]),
+        stream(5, vec![3; 64], &[3]),
+      ]);
+      let mut w = Witness { shape, ..Default::default() };
+      project(&Ordinary::new(&streams).unwrap(), &mut w).unwrap();
+      assert_eq!(w.output, out);
+      assert_eq!(w.child_preimages, [left.clone(), right.clone()]);
+    }
+  }
 }

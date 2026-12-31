@@ -168,11 +168,11 @@ fn parse_args(args: &[String]) -> Result<CompareConfig, String> {
   })
 }
 
-/// Generate a matched pair of real Protocol v6 (`Parameters::DEFAULT`) 10-word
+/// Generate a matched pair of real Protocol v6 (`Parameters::DEFAULT`) 18-word
 /// `IxVM`-shaped leaf fixtures in `out_dir`:
 /// - `ixvm.vk` / `leaf.proof` / `leaf.claims` (honest `kind = 0` VK)
 /// - `wrong_ixvm.vk` / `wrong_leaf.proof` / `wrong_leaf.claims` (different
-///   `kind = 0` VK proving the exact same 10-word claim, for negative control)
+///   `kind = 0` VK proving the exact same 18-word claim, for negative control)
 fn make_leaf(out_dir: &Path) -> Result<(), String> {
   std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
   let (cp, fp) = (Parameters::DEFAULT.commitment(), Parameters::DEFAULT.fri());
@@ -186,7 +186,7 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
     let one = Expr::constant(Val::ONE);
     let mut message =
       vec![one.clone(), Expr::constant(Val::ZERO), x.clone(), y.clone()];
-    message.resize(10, Expr::constant(Val::ZERO));
+    message.resize(18, Expr::constant(Val::ZERO));
     let prep_factor = if subtract_one {
       Expr::preprocessed(0) - one.clone()
     } else {
@@ -211,7 +211,7 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
     let xv = Val::from_u64(3);
     let yv = Val::from_u64(9);
     let mut claim = vec![Val::ONE, Val::ZERO, xv, yv];
-    claim.resize(10, Val::ZERO);
+    claim.resize(18, Val::ZERO);
     let claims = vec![claim];
     let witness = SystemWitness::from_stage_1(
       vec![RowMajorMatrix::new(
@@ -265,11 +265,11 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
 }
 
 /// Parse a serialized 1-claim batch (`MultiStark.serializeClaims`) of one
-/// 10-word `IxVM::verify_claim` claim, returning `(verify_idx, claim_digest[0..8])`.
-fn parse_single_ixvm_claim(bytes: &[u8]) -> Result<(u64, [u64; 8]), String> {
-  if bytes.len() != 12 * 8 {
+/// 18-word `IxVM::verify_claim` claim, returning `(verify_idx, claim_digest[0..16])`.
+fn parse_single_ixvm_claim(bytes: &[u8]) -> Result<(u64, [u64; 16]), String> {
+  if bytes.len() != 20 * 8 {
     return Err(format!(
-      "expected 96-byte serialized 10-word IxVM claims batch, got {} bytes",
+      "expected 160-byte serialized 18-word IxVM claims batch, got {} bytes",
       bytes.len()
     ));
   }
@@ -280,14 +280,14 @@ fn parse_single_ixvm_claim(bytes: &[u8]) -> Result<(u64, [u64; 8]), String> {
   if word(0) != 1 {
     return Err(format!("expected 1 claim in batch, got {}", word(0)));
   }
-  if word(1) != 10 {
-    return Err(format!("expected 10-word IxVM claim, got {}", word(1)));
+  if word(1) != 18 {
+    return Err(format!("expected 18-word IxVM claim, got {}", word(1)));
   }
   if word(2) != 1 {
     return Err(format!("expected formal call channel 1, got {}", word(2)));
   }
   let verify_idx = word(3);
-  let mut digest = [0u64; 8];
+  let mut digest = [0u64; 16];
   for (i, slot) in digest.iter_mut().enumerate() {
     *slot = word(4 + i);
   }
@@ -466,8 +466,8 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   let params = ProtocolParameters::default();
   let fixed_sys = System::prepare(&fixed_prog, params)?;
   let dyn_sys = System::prepare(&dyn_prog, params)?;
-  let fixed_aggr_id = fixed_sys.identity(AGGR_ENTRY, 16)?;
-  let dyn_aggr_id = dyn_sys.identity(AGGR_ENTRY, 16)?;
+  let fixed_aggr_id = fixed_sys.identity(AGGR_ENTRY, 32)?;
+  let dyn_aggr_id = dyn_sys.identity(AGGR_ENTRY, 32)?;
 
   let fixed_allowed = allowed_blob(
     &ixvm_vk,

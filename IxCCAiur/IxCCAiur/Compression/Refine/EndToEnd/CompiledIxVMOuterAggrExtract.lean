@@ -27,7 +27,7 @@ open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (batchClaimsFp callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
-open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B VerifiedIxVMProgramFields8BoundedWithCap)
+open IxCCAiur.IxVM.CompiledChain (rootChecksFields16B VerifiedIxVMProgramFields16BoundedWithCap)
 open Refine.Outer (OuterMirrorLenientHolds outerVerify_source_sound_closed)
 open Refine.EndToEnd.CompiledIxVMAggrE2E Refine.EndToEnd.CompiledIxVMOuterE2E
 open Refine.EndToEnd.CompiledIxVMOuterExtract Refine.EndToEnd.CompiledIxVMAggrExtract
@@ -36,7 +36,7 @@ open private Refine.EndToEnd.CompiledIxVMOuterExtract.keyWith_check_of_root
 
 universe u
 
-open Ix.Cert.IxVMBridge (Digest8)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink CheckedBatch unit_call)
 open Refine.EndToEnd.CompiledPcd (CompiledAggrEntrySound)
@@ -256,9 +256,21 @@ private theorem lift_path {ch : Log ByteAns → OuterExtractNode → List OuterE
         exact ⟨j :: q, by simp [hq], by rw [nodeAt, hj]; exact hnode⟩
     · contradiction
 
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) outer-extract leaf knowledge statement. -/
+def OuterExtractHolds8WithCap (rowCap : Nat) (kA kV : Key) (sysV : System Goldilocks Digest)
+    (TV : FixedTrace Goldilocks) (idxV : Nat) : OuterExtractNode → Prop
+  | .outer _ _ => False
+  | .inner bn => VmChildStatement8WithCap rowCap kA kV sysV TV idxV bn
+
+/-- Retired-v6 10-word (`Digest8` / `ClaimsFor8`) outer-extract leaf validity conclusion. -/
+def OuterExtractLeafValid8 (LeafConcl : Digest8 → Prop) (kA kV : Key) (idxV : Nat) :
+    OuterExtractNode → Prop
+  | .outer _ _ => False
+  | .inner bn => IsVmNode kA kV bn → ∀ dd : Digest8, ClaimsFor8 idxV dd bn.2.1 → LeafConcl dd
+
 /-- The actual extracted node, with a full recursive tree whenever the depth
 bound covers it. The inner claim is decoded from this same node. -/
-def Result (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+def Result (LeafConcl : Digest8 → Prop)
     (pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest)
     (kA kV : Key) (idxA idxV : Nat) (Valid : Log ByteAns → OuterExtractNode → Prop)
     (ch : Log ByteAns → OuterExtractNode → List OuterExtractNode)
@@ -268,9 +280,9 @@ def Result (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (IsAggrNode kA kV m →
       (∃ ad od, BoundClaim idxA m ad od) ∧
       (Complete kA kV (projectInnerCh ch) l m d →
-        Extracted hΩ kA kV idxA idxV (projectInnerCh ch) l m d))
+        Extracted LeafConcl kA kV idxA idxV (projectInnerCh ch) l m d))
 
-theorem result_of_levels (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+theorem result_of_levels (LeafConcl : Digest8 → Prop)
     {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
     {source : Generic.Source Fp} {entry : String} {kA kV : Key} {idxA idxV : Nat}
     {Valid : Log ByteAns → OuterExtractNode → Prop}
@@ -278,10 +290,10 @@ theorem result_of_levels (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {ko : Digest} {cp : ByteArray × ByteArray} {d : Nat} {l : Log ByteAns}
     (hall : ∀ p n, p.length ≤ 1 + d → nodeAt ch l (.outer ko cp) p = some n → Valid l n)
     (hleaf : ∀ l' n, Valid l' n → OuterExtractLeaf kA kV n →
-      OuterExtractLeafValidFullVSet hΩ kA kV idxV n)
+      OuterExtractLeafValid8 LeafConcl kA kV idxV n)
     (hwit : ∀ l' n, Valid l' n → ¬ OuterExtractLeaf kA kV n →
       LocalStep pre source entry kA kV idxA idxV n (ch l' n)) :
-    Result hΩ pre kA kV idxA idxV Valid ch ko cp d l := by
+    Result LeafConcl pre kA kV idxA idxV Valid ch ko cp d l := by
   obtain ⟨m, hm, hstep⟩ := hwit l (.outer ko cp) (hall [] _ (by simp) rfl) (by simp [OuterExtractLeaf])
   have hv : ∀ p n, p.length ≤ d → nodeAt (projectInnerCh ch) l m p = some n →
       Valid l (.inner n) := by
@@ -306,19 +318,19 @@ theorem result_of_levels (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   refine ⟨ad, od, t, he.step.1, ht, subtrees_of_verify ht, hpaths, ?_⟩
   intro ap w dig hu hw
   obtain ⟨p, n, dd, hp, hn, hvm, hc, hdig⟩ := hpaths hu hw
-  have hvalid : CompiledIxVMLeafValidFullVSet hΩ kA kV idxV n :=
+  have hvalid : OuterExtractLeafValid8 LeafConcl kA kV idxV (.inner n) :=
     hleaf l (.inner n) (hv p n hp hn) hvm
   exact ⟨dd, hdig, hvalid hvm dd hc⟩
 
 /-- Recover the exact inner VK and claim, or exhibit a second preimage against
 one of those two particular strings. The statement for the actual extracted
 tree in `Result` does not depend on excluding this second preimage. -/
-theorem Result.known_target {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
+theorem Result.known_target {LeafConcl : Digest8 → Prop}
     {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
     {kA kV : Key} {idxA idxV : Nat} {Valid : Log ByteAns → OuterExtractNode → Prop}
     {ch : Log ByteAns → OuterExtractNode → List OuterExtractNode}
     {ko : Digest} {cp : ByteArray × ByteArray} {d : Nat} {l : Log ByteAns}
-    (h : Result hΩ pre kA kV idxA idxV Valid ch ko cp d l)
+    (h : Result LeafConcl pre kA kV idxA idxV Valid ch ko cp d l)
     {rA : Digest} (hkey : kA.preprocessedCommit = some #[rA])
     {cb : ByteArray} (hlen : cb.size < 2 ^ 35)
     (hcl : batchClaimsFp (pre cp) =
@@ -328,7 +340,7 @@ theorem Result.known_target {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
     (∃ m, ch l (.outer ko cp) = [.inner m] ∧ m.1 = encodeKey kA ∧ m.2.1 = cb ∧
       IsAggrNode kA kV m ∧ (∃ ad od, BoundClaim idxA m ad od) ∧
       (Complete kA kV (projectInnerCh ch) l m d →
-        Extracted hΩ kA kV idxA idxV (projectInnerCh ch) l m d)) ∨
+        Extracted LeafConcl kA kV idxA idxV (projectInnerCh ch) l m d)) ∨
     (∃ x, x ≠ encodeKey kA ∧
       _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
     (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
@@ -346,9 +358,10 @@ open Refine.Outer (outerVerify_zk_source_sound_bits_123_7_closed)
 open private Refine.EndToEnd.CompiledIxVMOuterExtract.zkKeyWith_check_of_root
   from IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtract
 
-/-- Single transparent proof, with the per-chip leaf bridge and one knowledge charge for each level. -/
+/-- Single transparent proof, with a retired-v6 8-word (`Digest8`) leaf soundness witness
+`hLeaf8` and one knowledge charge for each level. -/
 theorem transparent_perChip
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {profile : String} {Pf : Profile} {pre : Preset}
     (hP : outerProfile false profile = some Pf) (hpre : outerPreset profile = some pre)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
@@ -359,21 +372,10 @@ theorem transparent_perChip
     (hrootO : keyO.preprocessedCommit = some #[FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
     {source : Generic.Source Fp} {entry : String} {kA : Key} {idxA : Nat}
-    {rowCap : Nat} {sourceV : Generic.Source Fp} {entryV : String}
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip sourceV entryV idV}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap sourceV entryV pcV.cert)
-    {idxV : Nat} {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip sourceV entryV groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hdecV : decodeKey vkV = some kV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true) :
-  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    {rowCap : Nat} {idxV : Nat} {kV : Key} {sysV : System Goldilocks Digest}
+    {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {preV : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d preV → LeafConcl d) :
   let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
@@ -389,7 +391,7 @@ theorem transparent_perChip
       ∀ (Class : AdversaryClass ByteAns Digest OuterExtractNode) (κ : ℕ → ℕ → ℝ),
       ChildKnowledgeAfter specO.setupO R Class
         (OuterExtractLeaf kA kV)
-        (OuterExtractHoldsWithCap rowCap kA kV sysV TV idxV)
+        (OuterExtractHolds8WithCap rowCap kA kV sysV TV idxV)
         (LocalStep preambleOf source entry kA kV idxA idxV) κ →
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
@@ -407,15 +409,12 @@ theorem transparent_perChip
           (∀ l n, OuterExtractLeaf kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
-              ¬ Result hΩ preambleOf kA kV idxA idxV Valid ch out.1.1 (output out.1.2) d l)
+              ¬ Result LeafConcl preambleOf kA kV idxA idxV Valid ch out.1.1 (output out.1.2) d l)
             (byteExperiment specO.verifyO
               (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
               (fun p => specO.attemptO p.1 (output p.2))) []
           p ≤ workO / 2 ^ 124 + ∑ k : Fin (1 + d), κ k Q := by
-  intro TV NTO NO preambleOf
-  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  obtain ⟨_, _, _, hsound⟩ := compiled_ixvm_leaf_sound_withCap_fromExport_perChip
-    Ix.Kernel.VSet.{u} hProg hbV hkV hsV hdecV hfixedV hrootV hpinV
+  intro NTO NO preambleOf
   obtain ⟨hS1, hFT⟩ := outerLink_fixedTraceOk_of_check hP hsysO hckO hwO hkcO
   obtain ⟨vO, hvO, hSound⟩ :=
     outerVerify_source_sound_closed hP hpre LO hret hsysO hckO hwO hrootO hkcO
@@ -444,14 +443,13 @@ theorem transparent_perChip
       le_min (prob_le_one _ _ _) hraw
     exact hcap.trans (outerImported_tightBound_bits_124 hS1 hsysO hwO hFT Q WO)
   have hLeafValid : ∀ n, OuterExtractLeaf kA kV n →
-      OuterExtractHoldsWithCap rowCap kA kV sysV TV idxV n →
-      OuterExtractLeafValidFullVSet hΩ kA kV idxV n := by
+      OuterExtractHolds8WithCap rowCap kA kV sysV TV idxV n →
+      OuterExtractLeafValid8 LeafConcl kA kV idxV n := by
     intro n hL hH
     cases n with
     | outer _ _ => exact False.elim hL
     | inner bn =>
-      exact fun hvm dd hc => ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
-        (hsound (hH hvm dd hc))
+      exact fun hvm dd hc => hLeaf8 (hH hvm dd hc)
   have hAccTrue : ∀ r l,
       Outcome (experiment R.verifier (afterSetup specO.setupO (fun ko => adv (specO.vkBytesO ko)))
         (fun p => .outer p.1 (output p.2))) [] r l →
@@ -460,12 +458,12 @@ theorem transparent_perChip
   obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
     outer_extract_depth_core hCK hLeafValid
       (fun valid children' n _ l => match n with
-        | .outer ko cp => ¬ Result hΩ preambleOf kA kV idxA idxV valid children' ko cp d l
+        | .outer ko cp => ¬ Result LeafConcl preambleOf kA kV idxA idxV valid children' ko cp d l
         | .inner _ => False)
       (1 + d)
       (fun _ _ _ n hall hleaf hwit _ => by
         cases n with
-        | outer ko cp => exact fun h => h (result_of_levels hΩ hall hleaf hwit)
+        | outer ko cp => exact fun h => h (result_of_levels LeafConcl hall hleaf hwit)
         | inner _ => exact id)
       (fun ko => adv (specO.vkBytesO ko)) (fun ko => hQ (specO.vkBytesO ko))
       (fun p => .outer p.1 (output p.2)) hCl
@@ -473,9 +471,10 @@ theorem transparent_perChip
       hOuter124 hAccTrue
   exact ⟨Valid, ch, hW, hG, hL, hProb⟩
 
-/-- Single zk proof, with the per-chip leaf bridge and one knowledge charge for each level. -/
+/-- Single zk proof, with a retired-v6 8-word (`Digest8`) leaf soundness witness `hLeaf8` and one
+knowledge charge for each level. -/
 theorem zk_perChip
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {profile : String} {Pf : Profile} {pre : HidingPreset}
     (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
     {keyO : ZkKey} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
@@ -487,21 +486,10 @@ theorem zk_perChip
     (hrootO : keyO.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sysO TO])
     (hkcO : Pf.zkKeyChecksSingleImported pre (encodeZkKey keyO) TO false true = true)
     {source : Generic.Source Fp} {entry : String} {kA : Key} {idxA : Nat}
-    {rowCap : Nat} {sourceV : Generic.Source Fp} {entryV : String}
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip sourceV entryV idV}
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap sourceV entryV pcV.cert)
-    {idxV : Nat} {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip sourceV entryV groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hdecV : decodeKey vkV = some kV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true) :
-  let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    {rowCap : Nat} {idxV : Nat} {kV : Key} {sysV : System Goldilocks Digest}
+    {TV : FixedTrace Goldilocks}
+    (hLeaf8 : ∀ {preV : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d preV → LeafConcl d) :
   let NTO := fixedRootQueriesZk GoldilocksExt3.starkModel sysO TO
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries 1
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
@@ -516,7 +504,7 @@ theorem zk_perChip
       ∀ (Class : AdversaryClass ByteAns Digest OuterExtractNode) (κ : ℕ → ℕ → ℝ),
       ChildKnowledgeAfter specO.setupO R Class
         (OuterExtractLeaf kA kV)
-        (OuterExtractHoldsWithCap rowCap kA kV sysV TV idxV)
+        (OuterExtractHolds8WithCap rowCap kA kV sysV TV idxV)
         (LocalStep preambleOf source entry kA kV idxA idxV) κ →
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
         (∀ vk, (adv vk).QueryBound Q) →
@@ -533,15 +521,12 @@ theorem zk_perChip
           (∀ l n, OuterExtractLeaf kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.1 (output out.1.2) l ∧
-              ¬ Result hΩ preambleOf kA kV idxA idxV Valid ch out.1.1 (output out.1.2) d l)
+              ¬ Result LeafConcl preambleOf kA kV idxA idxV Valid ch out.1.1 (output out.1.2) d l)
             (byteExperiment specO.verifyO
               (specO.setupO.bind fun ko => (adv (specO.vkBytesO ko)).bind fun a => .pure (ko, a))
               (fun p => specO.attemptO p.1 (output p.2))) []
           p ≤ workO / (2 : ℝ) ^ (123.7 : ℝ) + ∑ k : Fin (1 + d), κ k Q := by
-  intro TV NTO NO preambleOf
-  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  obtain ⟨_, _, _, hsound⟩ := compiled_ixvm_leaf_sound_withCap_fromExport_perChip
-    Ix.Kernel.VSet.{u} hProg hbV hkV hsV hdecV hfixedV hrootV hpinV
+  intro NTO NO preambleOf
   obtain ⟨vO, hvO, hSound⟩ :=
     outerVerify_zk_source_sound_bits_123_7_closed
       hP hpre LO hret hsysO hckO hwO hrwO hmlO hrootO hkcO
@@ -559,14 +544,13 @@ theorem zk_perChip
           (fun p => .outer p.1 (output p.2))) [] ≤ workO / (2 : ℝ) ^ (123.7 : ℝ) :=
     hSound A adv Q hQ output
   have hLeafValid : ∀ n, OuterExtractLeaf kA kV n →
-      OuterExtractHoldsWithCap rowCap kA kV sysV TV idxV n →
-      OuterExtractLeafValidFullVSet hΩ kA kV idxV n := by
+      OuterExtractHolds8WithCap rowCap kA kV sysV TV idxV n →
+      OuterExtractLeafValid8 LeafConcl kA kV idxV n := by
     intro n hL hH
     cases n with
     | outer _ _ => exact False.elim hL
     | inner bn =>
-      exact fun hvm dd hc => ixvmVSetFullLeafConclusion_of_compiledConclusion hΩ
-        (hsound (hH hvm dd hc))
+      exact fun hvm dd hc => hLeaf8 (hH hvm dd hc)
   have hAccTrue : ∀ r l,
       Outcome (experiment R.verifier (afterSetup specO.setupO (fun ko => adv (specO.vkBytesO ko)))
         (fun p => .outer p.1 (output p.2))) [] r l →
@@ -575,12 +559,12 @@ theorem zk_perChip
   obtain ⟨Valid, ch, hW, hG, hL, hProb⟩ :=
     outer_extract_depth_core hCK hLeafValid
       (fun valid children' n _ l => match n with
-        | .outer ko cp => ¬ Result hΩ preambleOf kA kV idxA idxV valid children' ko cp d l
+        | .outer ko cp => ¬ Result LeafConcl preambleOf kA kV idxA idxV valid children' ko cp d l
         | .inner _ => False)
       (1 + d)
       (fun _ _ _ n hall hleaf hwit _ => by
         cases n with
-        | outer ko cp => exact fun h => h (result_of_levels hΩ hall hleaf hwit)
+        | outer ko cp => exact fun h => h (result_of_levels LeafConcl hall hleaf hwit)
         | inner _ => exact id)
       (fun ko => adv (specO.vkBytesO ko)) (fun ko => hQ (specO.vkBytesO ko))
       (fun p => .outer p.1 (output p.2)) hCl

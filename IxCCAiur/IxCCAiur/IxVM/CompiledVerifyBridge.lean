@@ -22,8 +22,8 @@ to the pure certified IxVM verifier `IxCCAiur.IxVM.verify`:
    - `toPureVerifyParams`, `byteListOk_toPureVerifyParams_claim`, and
      `byteListOk_toPureVerifyParams_all` (certifying `WireLift.ByteListOk` on every channel of
      `toPureVerifyParams p`, matching `PartitionGlue.ParamsByteListOk` definitionally).
-   - `digestWordsOfFields8` and `digestWords_eq_of_digestToFields` (decoding 8 Goldilocks
-     public input words into `Wire.DigestWords`).
+   - `addr64OfFields16` and `addr64_eq_of_addr64ToFields` (decoding 16 Goldilocks
+     public input words into `Wire.Addr64`).
 2. **`ParamsEntry` + `BigNatBoundChain` / `BoundHookBelow` + `FirChain` Backward Bridges:**
    - `paramsDataIds`, `dataIdsBigClean`, `paramsBigRepClean`, `btvr_of_tvr_closed`,
      `paramsAndDigest_to_btvrs_valsOk`, `paramsEntry_backward_big_bound_firChain`, and
@@ -72,13 +72,14 @@ open IxCC.AiurBackend.CodecBytesBoundSound (BigBoundHookBelow)
 open IxCC.AiurBackend.FirPassCompose (FirChain)
 open IxCC.AiurBackend.ParamsEntry
 open IxCCAiur.IxVM
-open IxCCAiur.IxVM.Wire (DigestWords ByteList)
+open IxCCAiur.IxVM.Wire (Addr64 ByteList)
 
 /-- Goldilocks base field shared definitionally with `Driver.F` and `Ix.Cert.MultiStark.Fp`. -/
 abbrev Fp : Type := Aiur.Library.U32.Goldilocks.F
 
-/-- Eight Goldilocks public digest words, definitionally equal to `Ix.Cert.IxVMBridge.Digest8`. -/
-abbrev Fields8 : Type := Fin 8 → Fp
+/-- Sixteen Goldilocks public digest words, definitionally equal to `Ix.Cert.IxVMBridge.Digest16`
+and `IxVM.Refinement.Digest`. -/
+abbrev Fields16 : Type := Fin 16 → Fp
 
 /-! ## Section 1: Parameter, `ByteListOk`, and Goldilocks Digest Bridges -/
 
@@ -129,10 +130,12 @@ theorem byteListOk_toPureVerifyParams_all (p : IxCC.AiurBackend.ParamsEntry.Veri
     obtain ⟨⟨_, ubs⟩, _, hEq⟩ := List.mem_map.mp hmem
     rw [← hEq]; exact byteListOk_ofUInt8List ubs
 
-/-- Decode an 8-word Goldilocks public digest into `Wire.DigestWords`. -/
-def digestWordsOfFields8 (d : Fields8) : DigestWords :=
-  ⟨(d 0).val, (d 1).val, (d 2).val, (d 3).val,
-   (d 4).val, (d 5).val, (d 6).val, (d 7).val⟩
+/-- Decode a 16-word Goldilocks public digest into `Wire.Addr64`. -/
+def addr64OfFields16 (d : Fields16) : Addr64 :=
+  { lo := ⟨(d 0).val, (d 1).val, (d 2).val, (d 3).val,
+           (d 4).val, (d 5).val, (d 6).val, (d 7).val⟩
+    hi := ⟨(d 8).val, (d 9).val, (d 10).val, (d 11).val,
+           (d 12).val, (d 13).val, (d 14).val, (d 15).val⟩ }
 
 private theorem zmod_val_natCast_of_lt32 {n : Nat} (h : n < 2 ^ 32) :
     ((n : Fp).val) = n := by
@@ -140,35 +143,52 @@ private theorem zmod_val_natCast_of_lt32 {n : Nat} (h : n < 2 ^ 32) :
     Nat.lt_trans h (by decide)
   exact ZMod.val_natCast_of_lt hlt
 
-/-- If `List.ofFn d8 = digestToFields (F := Fp) d` and every word of `d` is `< 2^32`, then
-`d = digestWordsOfFields8 d8`. -/
-theorem digestWords_eq_of_digestToFields {d8 : Fields8} {d : DigestWords}
-    (hEq : List.ofFn d8 = digestToFields (F := Fp) d) (hdLt : digestAllLt32 d) :
-    d = digestWordsOfFields8 d8 := by
+/-- If `List.ofFn d16 = addr64ToFields (F := Fp) d` and every word of `d` is `< 2^32`, then
+`d = addr64OfFields16 d16`. -/
+theorem addr64_eq_of_addr64ToFields {d16 : Fields16} {d : Addr64}
+    (hEq : List.ofFn d16 = addr64ToFields (F := Fp) d) (hdLt : addr64AllLt32 d) :
+    d = addr64OfFields16 d16 := by
   cases d with
-  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
-    obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hdLt
-    have hget : ∀ i : Fin 8,
-        d8 i = ((digestToNats ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩)[i.val]! : Fp) := by
-      intro i
-      have h1 := congrArg (fun l => l[i.val]?) hEq
-      simp only [List.getElem?_ofFn, i.isLt, ↓reduceDIte, digestToFields, List.getElem?_map] at h1
-      have hlen : i.val < (digestToNats ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩).length := by
-        simp [digestToNats]
-      rw [List.getElem?_eq_getElem hlen] at h1
-      simp only [Option.map_some, Option.some.injEq] at h1
-      rw [getElem!_pos (digestToNats ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩) i.val hlen]
-      exact h1
-    unfold digestWordsOfFields8
-    congr 1
-    · have e := hget 0; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h0).symm
-    · have e := hget 1; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h1).symm
-    · have e := hget 2; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h2).symm
-    · have e := hget 3; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h3).symm
-    · have e := hget 4; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h4).symm
-    · have e := hget 5; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h5).symm
-    · have e := hget 6; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h6).symm
-    · have e := hget 7; dsimp [digestToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h7).symm
+  | mk lo hi =>
+    cases lo with
+    | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
+      cases hi with
+      | mk w8 w9 w10 w11 w12 w13 w14 w15 =>
+        obtain ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7⟩, ⟨h8, h9, h10, h11, h12, h13, h14, h15⟩⟩ := hdLt
+        have hget : ∀ i : Fin 16,
+            d16 i = ((addr64ToNats ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩,
+              ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩)[i.val]! : Fp) := by
+          intro i
+          have h1 := congrArg (fun l => l[i.val]?) hEq
+          simp only [List.getElem?_ofFn, i.isLt, ↓reduceDIte, addr64ToFields, List.getElem?_map] at h1
+          have hlen : i.val < (addr64ToNats ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩,
+              ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩).length := by
+            simp [addr64ToNats]
+          rw [List.getElem?_eq_getElem hlen] at h1
+          simp only [Option.map_some, Option.some.injEq] at h1
+          rw [getElem!_pos (addr64ToNats ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩,
+              ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩) i.val hlen]
+          exact h1
+        unfold addr64OfFields16
+        congr 1
+        · congr 1
+          · have e := hget 0; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h0).symm
+          · have e := hget 1; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h1).symm
+          · have e := hget 2; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h2).symm
+          · have e := hget 3; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h3).symm
+          · have e := hget 4; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h4).symm
+          · have e := hget 5; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h5).symm
+          · have e := hget 6; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h6).symm
+          · have e := hget 7; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h7).symm
+        · congr 1
+          · have e := hget 8; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h8).symm
+          · have e := hget 9; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h9).symm
+          · have e := hget 10; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h10).symm
+          · have e := hget 11; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h11).symm
+          · have e := hget 12; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h12).symm
+          · have e := hget 13; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h13).symm
+          · have e := hget 14; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h14).symm
+          · have e := hget 15; dsimp [addr64ToNats] at e; rw [e]; exact (zmod_val_natCast_of_lt32 h15).symm
 
 /-! ## Section 2: `ParamsEntry` + `BigNatBoundChain` / `BoundHookBelow` + `FirChain` Bridges -/
 
@@ -386,22 +406,25 @@ private theorem btvrs_of_tvrs_closed {P : Program} {cert : ShapeCert} {plan : Bi
     .cons (btvr_of_tvr_closed hclean (hcl r List.mem_cons_self) hd)
       (btvrs_of_tvrs_closed hclean (fun r' hr' => hcl r' (List.mem_cons_of_mem _ hr')) tl)
 
-/-- Lift `paramsAndDigest_to_tvrs_valsOk` into `BTVRs` under `paramsBigRepClean = true`. -/
-theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+/-- Lift `paramsAndDigest_to_tvrs_valsOk` into `BTVRs` under `paramsBigRepClean = true`,
+retaining the explicit `retBigRep = .base ...` equality alongside `isFieldNat = true`. -/
+theorem paramsAndDigest_to_btvrs_valsOk_retEq {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {root : FunId} {fd : Fun} (hfun : P.fun? root = some fd)
     {desc : ParamsDesc} (hdesc : desc.matches P cert root = true)
     (hclean : paramsBigRepClean P cert plan desc root = true)
     {h : Heap F} {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {vp : SourceValue F}
-    {d : DigestWords}
+    {d : Addr64}
     (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
-    (hParams : IxCC.AiurBackend.ParamsEntry.ParamsRel desc h p vp) (hDig : digestAllLt32 d) :
+    (hParams : IxCC.AiurBackend.ParamsEntry.ParamsRel desc h p vp) (hDig : addr64AllLt32 d) :
     BTVRs P cert plan (bigFast P cert) h
       (paramBigReps cert plan (bigFast P cert) root fd)
-      (firEncParams P desc p :: firEncDigestArgs d)
-      (vp :: (digestToFields (F := F) d).map .field) ∧
+      (firEncParams P desc p :: firEncAddr64Args d)
+      (vp :: (addr64ToFields (F := F) d).map .field) ∧
     ValsOk cert dummyEnc (cert.fn root).params
-      (firEncParams P desc p :: firEncDigestArgs d) ∧
-    (retBigRep cert plan (bigFast P cert) root).isFieldNat = true := by
+      (firEncParams P desc p :: firEncAddr64Args d) ∧
+    retBigRep cert plan (bigFast P cert) root =
+      .base (repOf P cert (scanFeatures P) (cert.fn root).ret) ∧
+    (repOf P cert (scanFeatures P) (cert.fn root).ret).isFieldNat = true := by
   obtain ⟨htvrs, hvalsOk, hretFn⟩ :=
     paramsAndDigest_to_tvrs_valsOk hfun hdesc hKeys hHints hParams hDig
   unfold paramsBigRepClean at hclean
@@ -440,67 +463,69 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
     rw [hMapEq]
     cases hps : (cert.fn root).params with
     | nil => rw [hps] at hMatch; cases hMatch
-    | cons shP r1 =>
-      cases r1 with
-      | nil => rw [hps] at hMatch; cases hMatch
-      | cons s0 r2 =>
-        cases r2 with
-        | nil => rw [hps] at hMatch; cases hMatch
-        | cons s1 r3 =>
-          cases r3 with
-          | nil => rw [hps] at hMatch; cases hMatch
-          | cons s2 r4 =>
-            cases r4 with
-            | nil => rw [hps] at hMatch; cases hMatch
-            | cons s3 r5 =>
-              cases r5 with
-              | nil => rw [hps] at hMatch; cases hMatch
-              | cons s4 r6 =>
-                cases r6 with
-                | nil => rw [hps] at hMatch; cases hMatch
-                | cons s5 r7 =>
-                  cases r7 with
-                  | nil => rw [hps] at hMatch; cases hMatch
-                  | cons s6 r8 =>
-                    cases r8 with
-                    | nil => rw [hps] at hMatch; cases hMatch
-                    | cons s7 r9 =>
-                      cases r9 with
-                      | cons _ _ => rw [hps] at hMatch; cases hMatch
-                      | nil =>
-                        rw [hps] at hMatch
-                        simp only [Bool.and_eq_true] at hMatch
-                        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩ := hMatch
-                        have hU32Clean : ∀ s,
-                            IxCC.AiurBackend.ParamsEntry.u32ShapeOk P cert (scanFeatures P) s = true →
-                            CleanRep (paramsDataIds desc) (repOf P cert (scanFeatures P) s) := by
-                          intro s hs
-                          unfold IxCC.AiurBackend.ParamsEntry.u32ShapeOk at hs
-                          cases s with
-                          | nat =>
-                            have heq : repOf P cert (scanFeatures P) .nat = .nat IxCC.AiurBackend.Lower.natLimit :=
-                              of_decide_eq_true hs
-                            rw [heq]; trivial
-                          | natLt b =>
-                            have heq : repOf P cert (scanFeatures P) (.natLt b) = .nat b :=
-                              (of_decide_eq_true hs).2
-                            rw [heq]; trivial
-                          | _ => cases hs
-                        have hPRep : repOf P cert (scanFeatures P) shP = .data desc.params.dataId := by
-                          unfold IxCC.AiurBackend.ParamsEntry.dataShapeOk at hP
-                          exact (of_decide_eq_true hP).2
-                        intro r hr
-                        simp only [List.map, List.mem_cons, List.not_mem_nil, or_false] at hr
-                        rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-                        · rw [hPRep]; simp [CleanRep, paramsDataIds]
-                        · exact hU32Clean _ hs0
-                        · exact hU32Clean _ hs1
-                        · exact hU32Clean _ hs2
-                        · exact hU32Clean _ hs3
-                        · exact hU32Clean _ hs4
-                        · exact hU32Clean _ hs5
-                        · exact hU32Clean _ hs6
-                        · exact hU32Clean _ hs7
+    | cons shP rest0 =>
+      rw [hps] at hMatch
+      rcases rest0 with _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, _ | ⟨s4, _ | ⟨s5, _ | ⟨s6, _ | ⟨s7,
+        _ | ⟨s8, _ | ⟨s9, _ | ⟨s10, _ | ⟨s11, _ | ⟨s12, _ | ⟨s13, _ | ⟨s14, _ | ⟨s15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · cases hMatch
+      · simp only [Bool.and_eq_true] at hMatch
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩,
+          hs8⟩, hs9⟩, hs10⟩, hs11⟩, hs12⟩, hs13⟩, hs14⟩, hs15⟩ := hMatch
+        have hU32Clean : ∀ s,
+            IxCC.AiurBackend.ParamsEntry.u32ShapeOk P cert (scanFeatures P) s = true →
+            CleanRep (paramsDataIds desc) (repOf P cert (scanFeatures P) s) := by
+          intro s hs
+          unfold IxCC.AiurBackend.ParamsEntry.u32ShapeOk at hs
+          cases s with
+          | nat =>
+            have heq : repOf P cert (scanFeatures P) .nat = .nat IxCC.AiurBackend.Lower.natLimit :=
+              of_decide_eq_true hs
+            rw [heq]; trivial
+          | natLt b =>
+            have heq : repOf P cert (scanFeatures P) (.natLt b) = .nat b :=
+              (of_decide_eq_true hs).2
+            rw [heq]; trivial
+          | _ => cases hs
+        have hPRep : repOf P cert (scanFeatures P) shP = .data desc.params.dataId := by
+          unfold IxCC.AiurBackend.ParamsEntry.dataShapeOk at hP
+          exact (of_decide_eq_true hP).2
+        intro r hr
+        simp only [List.map, List.mem_cons, List.not_mem_nil, or_false] at hr
+        rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+          rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+        · rw [hPRep]; simp [CleanRep, paramsDataIds]
+        · exact hU32Clean _ hs0
+        · exact hU32Clean _ hs1
+        · exact hU32Clean _ hs2
+        · exact hU32Clean _ hs3
+        · exact hU32Clean _ hs4
+        · exact hU32Clean _ hs5
+        · exact hU32Clean _ hs6
+        · exact hU32Clean _ hs7
+        · exact hU32Clean _ hs8
+        · exact hU32Clean _ hs9
+        · exact hU32Clean _ hs10
+        · exact hU32Clean _ hs11
+        · exact hU32Clean _ hs12
+        · exact hU32Clean _ hs13
+        · exact hU32Clean _ hs14
+        · exact hU32Clean _ hs15
+      · cases hMatch
   have hRetEq : retBigRep cert plan (bigFast P cert) root =
       .base (repOf P cert (scanFeatures P) (cert.fn root).ret) := by
     unfold retBigRep
@@ -508,9 +533,88 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
     cases repOf P cert (scanFeatures P) (cert.fn root).ret with
     | nat _ => simp [hNotBigRet]
     | _ => rfl
-  refine ⟨hParamEq ▸ btvrs_of_tvrs_closed hDidsClean hCleanParams htvrs, hvalsOk, ?_⟩
-  rw [hRetEq]
-  exact hretFn
+  exact ⟨hParamEq ▸ btvrs_of_tvrs_closed hDidsClean hCleanParams htvrs, hvalsOk, hRetEq, hretFn⟩
+
+/-- Lift `paramsAndDigest_to_tvrs_valsOk` into `BTVRs` under `paramsBigRepClean = true`. -/
+theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {root : FunId} {fd : Fun} (hfun : P.fun? root = some fd)
+    {desc : ParamsDesc} (hdesc : desc.matches P cert root = true)
+    (hclean : paramsBigRepClean P cert plan desc root = true)
+    {h : Heap F} {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {vp : SourceValue F}
+    {d : Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
+    (hParams : IxCC.AiurBackend.ParamsEntry.ParamsRel desc h p vp) (hDig : addr64AllLt32 d) :
+    BTVRs P cert plan (bigFast P cert) h
+      (paramBigReps cert plan (bigFast P cert) root fd)
+      (firEncParams P desc p :: firEncAddr64Args d)
+      (vp :: (addr64ToFields (F := F) d).map .field) ∧
+    ValsOk cert dummyEnc (cert.fn root).params
+      (firEncParams P desc p :: firEncAddr64Args d) ∧
+    (retBigRep cert plan (bigFast P cert) root).isFieldNat = true := by
+  obtain ⟨hbtvrs, hvalsOk, hRetEq, hretFn⟩ :=
+    paramsAndDigest_to_btvrs_valsOk_retEq hfun hdesc hclean hKeys hHints hParams hDig
+  exact ⟨hbtvrs, hvalsOk, by rw [hRetEq]; exact hretFn⟩
+
+private theorem btvr_fieldNat_eq_one_cvb {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {fast : FastRepEnv} {h : Heap F} (fc : FieldCompatible64 F) {retR : Rep} {v : IxCC.Fir.Val}
+    (hfn : retR.isFieldNat = true)
+    (hbtvr : BTVR P cert plan fast h (.base retR) v (.field (1 : F))) :
+    v = .lit (.nat 1) := by
+  have h1Lt : 1 < IxCC.AiurBackend.Lower.natLimit := by decide
+  have h1Cast : (1 : F) = ((1 : Nat) : F) := by simp
+  cases retR with
+  | nat b =>
+    generalize hbr : (BigRep.base (.nat b)) = br at hbtvr
+    generalize hw : (Aiur.Value.field (1 : F) : SourceValue F) = w at hbtvr
+    cases hbtvr with
+    | nat hsmall =>
+      rename_i b' n
+      cases hbr
+      injection hw with hF
+      have hnLt : n < IxCC.AiurBackend.Lower.natLimit :=
+        Nat.lt_of_lt_of_le hsmall (Nat.min_le_right b IxCC.AiurBackend.Lower.natLimit)
+      have hn1 : n = 1 := fc.natCast_inj56 hnLt h1Lt (hF.symm.trans h1Cast)
+      subst hn1
+      rfl
+    | _ => cases hbr
+  | w8 =>
+    generalize hbr : (BigRep.base .w8) = br at hbtvr
+    generalize hw : (Aiur.Value.field (1 : F) : SourceValue F) = w at hbtvr
+    cases hbtvr with
+    | w8 hsmall =>
+      rename_i n
+      injection hw with hF
+      have hnLt : n < IxCC.AiurBackend.Lower.natLimit := Nat.lt_trans hsmall (by decide)
+      have hn1 : n = 1 := fc.natCast_inj56 hnLt h1Lt (hF.symm.trans h1Cast)
+      subst hn1
+      rfl
+    | _ => cases hbr
+  | w16 =>
+    generalize hbr : (BigRep.base .w16) = br at hbtvr
+    generalize hw : (Aiur.Value.field (1 : F) : SourceValue F) = w at hbtvr
+    cases hbtvr with
+    | w16 hsmall =>
+      rename_i n
+      injection hw with hF
+      have hnLt : n < IxCC.AiurBackend.Lower.natLimit := Nat.lt_trans hsmall (by decide)
+      have hn1 : n = 1 := fc.natCast_inj56 hnLt h1Lt (hF.symm.trans h1Cast)
+      subst hn1
+      rfl
+    | _ => cases hbr
+  | _ => cases hfn
+
+private theorem tvr_fieldNat_eq_one_cvb {P : Program} {cert : ShapeCert} {feat : Features}
+    {h : Heap F} (fc : FieldCompatible64 F) {retR : Rep} {v : IxCC.Fir.Val}
+    (hfn : retR.isFieldNat = true)
+    (htvr : TVR P cert feat h retR v (.field (1 : F))) :
+    v = .lit (.nat 1) := by
+  obtain ⟨n, _, hnLt, rfl, hEqF⟩ := htvr.fieldNat_inv hfn
+  injection hEqF with hF
+  have h1Lt : 1 < IxCC.AiurBackend.Lower.natLimit := by decide
+  have h1Cast : (1 : F) = ((1 : Nat) : F) := by simp
+  have hn1 : n = 1 := fc.natCast_inj56 hnLt h1Lt (hF.symm.trans h1Cast)
+  subst hn1
+  rfl
 
 /-- Compose `ParamsEntry.paramsEntry_eval_root_N`, `BigNatBoundChain`, and `FirChain`
 into a single bounded backward theorem over `functionsOnly P4`. -/
@@ -554,14 +658,14 @@ theorem paramsEntry_backward_big_bound_firChain [DecidableEq F]
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ minFuel ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       IxCC.Fir.run P0 k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) =
         .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
@@ -620,25 +724,25 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ minFuel ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       IxCC.Fir.run P0 k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) =
         .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
   have hStep : ∃ k : Nat,
       k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
       IxCC.Fir.run (functionsOnly P4) k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
       obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
-        IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
+        paramsAndDigest_to_btvrs_valsOk_retEq
           hfun hdesc hclean hKeys hHints hPRel hdLt
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
         IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
@@ -646,7 +750,7 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
           hfun hsz hBelow hbtvrs hvalsOk evRoot
       rw [hRetEq] at hbtvr
       have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.btvr_fieldNat_eq_one fc hRetFn hbtvr
+        btvr_fieldNat_eq_one_cvb fc hRetFn hbtvr
       subst hv1
       have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
         Nat.mul_le_mul_left (bindSlope + 1) hlt
@@ -670,7 +774,7 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
             hbc hemp hbud hcap')
           htvrs hvalsOk evRoot
       have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.tvr_fieldNat_eq_one_cc fc hRetFn htvr
+        tvr_fieldNat_eq_one_cvb fc hRetFn htvr
       subst hv1
       have hdLe : depth ≤ (bindSlope + 1) * depth :=
         Nat.le_mul_of_pos_left depth (Nat.succ_pos bindSlope)
@@ -680,7 +784,7 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
   obtain ⟨k, hk, hrun4⟩ := hStep
   have hkMin : k ≤ minFuel := hk.trans hfuel
   have heval4 : IxCC.Fir.evalCall P4 k root
-      (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
       IxCC.AiurBackend.StructuredEntry.run_withExports] at hrun4
     rwa [IxCC.Fir.run_eq] at hrun4
@@ -735,14 +839,14 @@ theorem paramsEntry_backward_big_bound_constFold_firChain [DecidableEq F]
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ firMinFuel ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       IxCC.Fir.run P0 k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) =
         .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
@@ -812,27 +916,27 @@ theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : Addr64) (k : Nat),
       k ≤ firMinFuel ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       IxCC.Fir.run P0 k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) =
         .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
   have hStep : ∃ k : Nat,
       k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
       IxCC.Fir.Shape.ValsOk cert IxCC.Fir.Shape.arrEnc (cert.fn root).params
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) ∧
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) ∧
       IxCC.Fir.run (functionsOnly P4) k root
-        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+        (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
       obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
-        IxCC.AiurBackend.IxVMCertChain.paramsAndDigest_to_btvrs_valsOk
+        paramsAndDigest_to_btvrs_valsOk_retEq
           hfun hdesc hclean hKeys hHints hPRel hdLt
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
         IxCC.AiurBackend.BoundHookBelow.typed_backward_sound_big_bound_nonempty_relative_below
@@ -840,7 +944,7 @@ theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
           hfun hsz hBelow hbtvrs hvalsOk evRoot
       rw [hRetEq] at hbtvr
       have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.btvr_fieldNat_eq_one fc hRetFn hbtvr
+        btvr_fieldNat_eq_one_cvb fc hRetFn hbtvr
       subst hv1
       have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
         Nat.mul_le_mul_left (bindSlope + 1) hlt
@@ -864,7 +968,7 @@ theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
             hbc hemp hbud hcap')
           htvrs hvalsOk evRoot
       have hv1 : v = .lit (.nat 1) :=
-        IxCC.AiurBackend.IxVMCertChain.tvr_fieldNat_eq_one_cc fc hRetFn htvr
+        tvr_fieldNat_eq_one_cvb fc hRetFn htvr
       subst hv1
       have hdLe : depth ≤ (bindSlope + 1) * depth :=
         Nat.le_mul_of_pos_left depth (Nat.succ_pos bindSlope)
@@ -875,7 +979,7 @@ theorem paramsEntry_backward_big_bound_constFold_firChain_below [DecidableEq F]
   have hrunBase := hcf.run_backward hvalsOk hrun4
   have hevalBase : IxCC.Fir.evalCall PBase
       (k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf) root
-      (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      (firEncParams (functionsOnly P4) desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
       IxCC.AiurBackend.StructuredEntry.run_withExports] at hrunBase
     rwa [IxCC.Fir.run_eq] at hrunBase
@@ -1298,33 +1402,85 @@ end StaticTraceROMBound
 
 /-- Translator agreement contract linking `IxCC.Recheck.FrontFir` back to the pure Lean
 verifier `IxCCAiur.IxVM.verify`: for every well-formed `(p, d)`, there exist structured
-`IxCC.Src` arguments aligned with `firEncParams P4 desc p :: firEncDigestArgs d` whose
-`Src.run` terminates and reads back to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0..d.w7`. -/
+`IxCC.Src` arguments aligned with `firEncParams P4 desc p :: firEncAddr64Args d` whose
+`Src.run` terminates and reads back to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.lo.w0..d.hi.w7`. -/
 structure FrontRootAgreement
     (cfg : IxCC.Recheck.Config) (Psrc : IxCC.Src.Program) (c : IxCC.Recheck.Cert)
     (front : IxCC.Recheck.FrontFir) (idx : Nat) (srcRoot : IxCC.Src.CId)
     (desc : ParamsDesc) (P4 : Program) : Prop where
-  covered : front.CoveredFO cfg c idx 9
-  agrees : ∀ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords),
-    p.allKeysLt32 → p.allHintsLt56 → digestAllLt32 d →
+  covered : front.CoveredFO cfg c idx 17
+  agrees : ∀ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : Addr64),
+    p.allKeysLt32 → p.allHintsLt56 → addr64AllLt32 d →
     ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
-      IxCC.Recheck.StructuredArgs front srcArgs (firEncParams P4 desc p :: firEncDigestArgs d) ∧
+      IxCC.Recheck.StructuredArgs front srcArgs (firEncParams P4 desc p :: firEncAddr64Args d) ∧
       IxCC.Src.run front.src kSrc srcRoot srcArgs = .ok vSrc ∧
       IxCC.Src.readbackAll front.src vSrc =
         some (.nat (IxCCAiur.IxVM.verify (toPureVerifyParams p)
-          d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7))
+          d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7))
 
-/-- Lift `IxVMCertChain.CD3RootAgreement` on `P4` into `FrontRootAgreement` on `functionsOnly P4`. -/
-theorem FrontRootAgreement.ofCD3RootAgreement
+private theorem firEncBytes_withExports_cvb (P : Program) (es : List FunId)
+    (desc : ParamsDesc) :
+    ∀ bs, firEncBytes { P with exports := es } desc bs = firEncBytes P desc bs
+  | [] => rfl
+  | b :: rest => by
+    change IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytes.idxCons)
+      [.lit (.nat b.toNat), firEncBytes { P with exports := es } desc rest] =
+      IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytes.idxCons)
+      [.lit (.nat b.toNat), firEncBytes P desc rest]
+    rw [firEncBytes_withExports_cvb P es desc rest]
+
+private theorem firEncBytesList_withExports_cvb (P : Program) (es : List FunId)
+    (desc : ParamsDesc) :
+    ∀ xs, firEncBytesList { P with exports := es } desc xs = firEncBytesList P desc xs
+  | [] => rfl
+  | (k, bs) :: rest => by
+    change IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytesList.idxCons)
+      [IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytesPair.idxMk)
+        [firEncDigestVal P desc k, firEncBytes { P with exports := es } desc bs],
+       firEncBytesList { P with exports := es } desc rest] =
+      IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytesList.idxCons)
+      [IxCC.Fir.Val.ctor (ctorInfoAt P desc.bytesPair.idxMk)
+        [firEncDigestVal P desc k, firEncBytes P desc bs],
+       firEncBytesList P desc rest]
+    rw [firEncBytes_withExports_cvb, firEncBytesList_withExports_cvb]
+
+private theorem firEncTagsList_withExports_cvb (P : Program) (es : List FunId)
+    (desc : ParamsDesc) :
+    ∀ xs, firEncTagsList { P with exports := es } desc xs = firEncTagsList P desc xs
+  | [] => rfl
+  | (k, t) :: rest => by
+    change IxCC.Fir.Val.ctor (ctorInfoAt P desc.tagsList.idxCons)
+      [IxCC.Fir.Val.ctor (ctorInfoAt P desc.tagsPair.idxMk)
+        [firEncDigestVal P desc k, .lit (.nat t)],
+       firEncTagsList { P with exports := es } desc rest] =
+      IxCC.Fir.Val.ctor (ctorInfoAt P desc.tagsList.idxCons)
+      [IxCC.Fir.Val.ctor (ctorInfoAt P desc.tagsPair.idxMk)
+        [firEncDigestVal P desc k, .lit (.nat t)],
+       firEncTagsList P desc rest]
+    rw [firEncTagsList_withExports_cvb]
+
+/-- `ParamsEntry.firEncParams` does not depend on `P.exports`. -/
+theorem firEncParams_withExports (P : Program) (es : List FunId)
+    (desc : ParamsDesc) (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) :
+    firEncParams { P with exports := es } desc p = firEncParams P desc p := by
+  change IxCC.Fir.Val.ctor (ctorInfoAt P desc.params.idxMk) _ =
+    IxCC.Fir.Val.ctor (ctorInfoAt P desc.params.idxMk) _
+  congr 1
+  simp only [firEncBytes_withExports_cvb, firEncBytesList_withExports_cvb,
+    firEncTagsList_withExports_cvb]
+
+/-- Lift `FrontRootAgreement` on `P4` into `FrontRootAgreement` on `functionsOnly P4`. -/
+theorem FrontRootAgreement.ofWithExports
     {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
     {front : IxCC.Recheck.FrontFir} {idx : Nat} {srcRoot : IxCC.Src.CId}
     {desc : ParamsDesc} {P4 : Program}
-    (hCD3 : IxCC.AiurBackend.IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4) :
+    (hAgree : FrontRootAgreement cfg Psrc c front idx srcRoot desc P4) :
     FrontRootAgreement cfg Psrc c front idx srcRoot desc (functionsOnly P4) where
-  covered := hCD3.covered
+  covered := hAgree.covered
   agrees := fun p d hKeys hHints hdLt => by
-    obtain ⟨srcArgs, kSrc, vSrc, hArgs, hSrcRun, hRb⟩ := hCD3.agrees p d hKeys hHints hdLt
-    rw [← IxCC.AiurBackend.Translate.firEncParams_withExports P4 [] desc p] at hArgs
+    obtain ⟨srcArgs, kSrc, vSrc, hArgs, hSrcRun, hRb⟩ := hAgree.agrees p d hKeys hHints hdLt
+    rw [← firEncParams_withExports P4 [] desc p] at hArgs
     exact ⟨srcArgs, kSrc, vSrc, hArgs, hSrcRun, hRb⟩
 
 /-- Bridge a terminating `Fir.run front.fir k root ... = .ok (.lit (.nat 1))` through
@@ -1337,12 +1493,14 @@ theorem verify_eq_one_of_fir_run_one
     (hsrc : front.src.roots[idx]? = some (rootAddr, srcRoot))
     (hexp : front.fir.exports[idx]? = some root)
     (hFrontAgree : FrontRootAgreement cfg Psrc c front idx srcRoot desc P4)
-    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d : DigestWords}
-    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : digestAllLt32 d)
+    {p : IxCC.AiurBackend.ParamsEntry.VerifyParams} {d : Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : addr64AllLt32 d)
     {k : Nat}
-    (hrun : IxCC.Fir.run front.fir k root (firEncParams P4 desc p :: firEncDigestArgs d) =
+    (hrun : IxCC.Fir.run front.fir k root (firEncParams P4 desc p :: firEncAddr64Args d) =
       .ok (.lit (.nat 1))) :
-    IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
+    IxCCAiur.IxVM.verify (toPureVerifyParams p)
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 := by
   obtain ⟨srcArgs, kSrc, vSrc, hArgs, hSrcRun, hRb⟩ := hFrontAgree.agrees p d hKeys hHints hdLt
   exact IxCC.Recheck.verify_of_fir_run_one hFront hsrc hexp hArgs hFrontAgree.covered
     ⟨kSrc, vSrc, hSrcRun, hRb⟩ hrun
@@ -1492,7 +1650,7 @@ structure CertifiedIxVMLinked (front : IxCC.AiurBackend.Driver.Front) (idx : Nat
   hReaders : ParamsReadersWorld wBig desc
   hParamsEntry : WorldHasFn wBig paramsEntry paramsEntryParamNames
     (IxCC.AiurBackend.Lower.qualifyExprF Fp (paramsEntryBody desc (funName root)))
-  hEntryTransfer : ∀ (d : Fields8) (h' : Heap Fp),
+  hEntryTransfer : ∀ (d : Fields16) (h' : Heap Fp),
     EvalFn linked.prepared.environment.source.world publicEntry
       [.tuple (List.ofFn fun i => .field (d i))] [] (.tuple []) h' →
     ∃ hBig', EvalFn wBig paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig'
@@ -1500,7 +1658,7 @@ structure CertifiedIxVMLinked (front : IxCC.AiurBackend.Driver.Front) (idx : Nat
     (functionsOnly P4)
 
 /-- Extract `IxCCAiur.IxVM.verify = 1` (with all-channel `ByteListOk` and `< 2^32` / `< 2^56`
-bounds) from any accepted `EvalFn` on `c.publicEntry [.tuple (List.ofFn fun i => .field (d8 i))]`
+bounds) from any accepted `EvalFn` on `c.publicEntry [.tuple (List.ofFn fun i => .field (d16 i))]`
 under a depth-bounded `ptrEq` clock budget. -/
 theorem CertifiedIxVMLinked.verify_eq_one_bounded
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
@@ -1508,7 +1666,7 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
     {ptrSlope ptrSlack valCap : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
+    (hDepth : ∀ (d : Fields16) (hBig' : Heap Fp),
       EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
       ∃ (depth : Nat) (H : Heap Fp),
         Heap.Extends hBig' H ∧
@@ -1520,13 +1678,13 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
           firValCtorDepth v ≤ valCap) ∧
         (c.bindSlope + 1) * depth + Nat.max c.bindSlack (ptrSlope * valCap + ptrSlack) ≤ c.minFuel ∧
         EvalFnN c.wBig depth c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig')
-    {d8 : Fields8} {h' : Heap Fp}
+    {d16 : Fields16} {h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      c.publicEntry [.tuple (List.ofFn fun i => .field (d8 i))] [] (.tuple []) h') :
+      c.publicEntry [.tuple (List.ofFn fun i => .field (d16 i))] [] (.tuple []) h') :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1535,16 +1693,18 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 := by
   obtain ⟨_, _, hne, hbc, _, _, _⟩ := checkIxVMCertifiedLinked_spec c.hGate
-  obtain ⟨hBig', evBig⟩ := c.hEntryTransfer d8 h' ev
-  obtain ⟨depth, H, hExt, hcap, hfuel, evN⟩ := hDepth d8 hBig' evBig
+  obtain ⟨hBig', evBig⟩ := c.hEntryTransfer d16 h' ev
+  obtain ⟨depth, H, hExt, hcap, hfuel, evN⟩ := hDepth d16 hBig' evBig
   have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
   obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
     paramsEntry_backward_big_bound_constFold_firChain c.firChain c.constFoldStep c.hFuelSlack
       fieldCompatible64_goldilocks c.hLow hne hbc c.hIxIO c.hFun c.hSz c.hRetained hexp0
       c.desc c.hDesc c.hClean c.hParamsEntry c.hReaders hExt hbud c.hBound hcap evN hfuel
-  have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
+  have hdEq : d = addr64OfFields16 d16 := addr64_eq_of_addr64ToFields hds hdLt
   subst hdEq
   have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
     hKeys hHints hdLt hrun0
@@ -1557,13 +1717,13 @@ Generalizes `CertifiedIxVMLinked` to:
 - accept `CodecBytesBoundSound.BigBoundHookBelow ... maxDepth` (including `CertifiedBindings23Cert`
   across all 23 certified bindings via `BoundHookBelow`),
 - support both non-empty and empty `BigNatPlan`,
-- support arbitrary public entry argument ABI `argsOf` (both the `[Field; 8]` tuple ABI and the
-  8-scalar-field `--params-entry` ABI `fun d => (List.ofFn d).map .field`), and
+- support arbitrary public entry argument ABI `argsOf` (both the `[Field; 16]` tuple ABI and the
+  16-scalar-field `--params-entry` ABI `fun d => (List.ofFn d).map .field`), and
 - carry a depth- and heap-extension-preserving entry transfer `hEntryTransferN`, enabling automatic
   discharge of `hDepth`, `Heap.Extends`, `valCap ≤ romValDepthBound`, and `hfuel` from CertiFRI's
   bounded `EvalFnBounded` + `HeapInROM` extraction with ZERO open `hDepth` hypothesis! -/
 structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx : Nat)
-    (argsOf : Fields8 → List (SourceValue Fp))
+    (argsOf : Fields16 → List (SourceValue Fp))
     (entryDepthSlope : Nat := 1) (entryDepthSlack : Nat := 0) where
   linked : IxCC.AiurBackend.Driver.TypedLinked
   publicEntry : String
@@ -1617,7 +1777,7 @@ structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx 
   hReaders : ParamsReadersWorld wBig desc
   hParamsEntry : WorldHasFn wBig paramsEntry paramsEntryParamNames
     (IxCC.AiurBackend.Lower.qualifyExprF Fp (paramsEntryBody desc (funName root)))
-  hEntryTransferN : ∀ (depth : Nat) (d : Fields8) (h' : Heap Fp),
+  hEntryTransferN : ∀ (depth : Nat) (d : Fields16) (h' : Heap Fp),
     EvalFnN linked.prepared.environment.source.world depth publicEntry
       (argsOf d) [] (.tuple []) h' →
     ∃ (dBig : Nat) (hBig' : Heap Fp),
@@ -1634,7 +1794,7 @@ def CertifiedIxVMLinked.toBelow
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinked front idx) (maxDepth : Nat)
     (hNoCF : c.opts.constFold = false)
-    (hEntryTransferN : ∀ (depth : Nat) (d : Fields8) (h' : Heap Fp),
+    (hEntryTransferN : ∀ (depth : Nat) (d : Fields16) (h' : Heap Fp),
       EvalFnN c.linked.prepared.environment.source.world depth c.publicEntry
         [.tuple (List.ofFn fun i => .field (d i))] [] (.tuple []) h' →
       ∃ (dBig : Nat) (hBig' : Heap Fp),
@@ -1705,7 +1865,7 @@ Supports arbitrary entry depth amplification `(entryDepthSlope, entryDepthSlack)
 (`+1024` fuel slack when `constFoldFlag = true`). -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     {entryDepthSlope entryDepthSlack : Nat}
     (c : CertifiedIxVMLinkedBelow front idx argsOf entryDepthSlope entryDepthSlack)
     {id : String → Except String Nat}
@@ -1713,12 +1873,12 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h')
     (hMaxDepth :
       entryDepthSlope * Ix.Cert.ProgramBridge.depthCallBound cert rows.length +
@@ -1732,9 +1892,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
             ptrSlack) +
         IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack c.constFoldFlag ≤ c.firMinFuel) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1743,9 +1903,11 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 := by
   have evN := EvalFnN.ofEvalFnBounded evB
-  obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := c.hEntryTransferN _ d8 h' evN
+  obtain ⟨dBig, hBig', hdBig, hExt, evBig⟩ := c.hEntryTransferN _ d16 h' evN
   have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
       (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
       BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
@@ -1776,7 +1938,7 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded_opt
       c.constFoldStep hSlack fieldCompatible64_goldilocks c.hLow
       c.hBigCore c.hIxIO c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean
       c.hParamsEntry c.hReaders hExt hbud c.hBound c.hEmpty hdBigCap hcap evBig (Nat.le_refl kBudget)
-  have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
+  have hdEq : d = addr64OfFields16 d16 := addr64_eq_of_addr64ToFields hds hdLt
   subst hdEq
   have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
     hKeys hHints hdLt hrun0
@@ -1789,19 +1951,19 @@ with `HeapInROM (cert.compiled.traceROM rom) h'` and `(cert.compiled.traceROM ro
 `valCap ≤ romValDepthBound` automatically via `btvr_firValCtorDepth_le_romValDepthBound`. -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
     {ptrSlope ptrSlack : Nat}
     (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
       c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h')
     (hMaxDepth : Ix.Cert.ProgramBridge.depthCallBound cert rows.length ≤ c.maxDepth)
     (hFuel :
@@ -1810,9 +1972,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded
           (ptrSlope * IxCC.AiurBackend.BigNatChainBridge.romValDepthBound (cert.compiled.traceROM rom) +
             ptrSlack) ≤ c.minFuel) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1821,7 +1983,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_evalFnBounded
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
     (by simpa only [Nat.one_mul, Nat.add_zero] using hMaxDepth)
     (by
@@ -1837,7 +2001,7 @@ Works for arbitrary `bindSlope` (including real `IxVM::verify` with `blake3.hash
 at `c.minFuel = 2^61` and `c.maxDepth = natLimit = 2^56`). -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -1855,19 +2019,19 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
         0 = true)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hromLen : rom.entries.length ≤ 2 ^ 39)
     (hrowsLen : rows.length ≤ 2 ^ 39)
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h') :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1876,7 +2040,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   c.verify_eq_one_of_evalFnBounded cert hbud hcells hromValid evB
     ((depthCallBound_le_groupedCallDepth cert hrowsLen).trans hDepthCap)
     (groupedClockBoundVal_le_of_checkStaticHfuelParametric_traceROM cert hHfuel hromLen hrowsLen)
@@ -1887,7 +2053,7 @@ at `rowCap = 2^39` directly from `checkStaticHfuelParametric false (2^39) c.firM
 supporting both `c.constFoldFlag = false` and `c.constFoldFlag = true` (Interface I2). -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_constFold
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -1905,19 +2071,19 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_con
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
         0 c.constFoldFlag = true)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hromLen : rom.entries.length ≤ 2 ^ 39)
     (hrowsLen : rows.length ≤ 2 ^ 39)
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h') :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1926,7 +2092,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_con
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
     (by
       simpa only [Nat.one_mul, Nat.add_zero] using
@@ -1944,7 +2112,7 @@ arbitrary verifier-enforced `rowCap` (e.g., `rowCap = 2^37`, `u32D = 16`, `firMi
 - `checkStaticHfuelParametric true rowCap c.firMinFuel fnCount maxExpand c.bindSlope c.bindSlack ptrSlope ptrSlack (effectiveRomDepthBound ... rowCap) u32D c.constFoldFlag = true`. -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fused
     {rowCap u32D : Nat} {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf 8 (15 * u32D + 22))
     {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -1963,19 +2131,19 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fus
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope rowCap)
         u32D c.constFoldFlag = true)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hromLen : rom.entries.length ≤ rowCap)
     (hrowsLen : rows.length ≤ rowCap)
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h') :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -1984,7 +2152,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuelParametric_fus
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   c.verify_eq_one_of_evalFnBounded_opt cert hbud hcells hromValid evB
     (by
       have hd := depthCallBound_le_groupedCallDepth cert hrowsLen
@@ -1999,7 +2169,7 @@ Specialized corollary discharging BOTH `hDepthCap` and `hHfuel` directly from
 immediately at `c.maxDepth = natLimit = 2^56`). -/
 theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
-    {argsOf : Fields8 → List (SourceValue Fp)}
+    {argsOf : Fields16 → List (SourceValue Fp)}
     (c : CertifiedIxVMLinkedBelow front idx argsOf)
     {id : String → Except String Nat}
     (cert : Ix.Cert.ProgramBridge.CompiledCertOf c.linked.prepared.environment.source c.publicEntry id)
@@ -2014,19 +2184,19 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound cert.compiled.system cert.specialized.program.enums ptrSlope (2 ^ 39))
         = true)
-    {d8 : Fields8} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
+    {d16 : Fields16} {rom : Aiur.WidthROM Fp} {rows : List (Aiur.Circuit.WeightedRow Fp)}
     {h' : Heap Fp}
     (hromLen : rom.entries.length ≤ 2 ^ 39)
     (hrowsLen : rows.length ≤ 2 ^ 39)
     (hcells : Aiur.HeapInROM (cert.compiled.traceROM rom) h')
     (hromValid : (cert.compiled.traceROM rom).Valid)
     (evB : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
-      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d8) []
+      (Ix.Cert.ProgramBridge.depthCallBound cert rows.length) c.publicEntry (argsOf d16) []
       (.tuple []) h') :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-      let d := digestWordsOfFields8 d8
+      let d := addr64OfFields16 d16
       let p' := toPureVerifyParams p
-      digestAllLt32 d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       (WireLift.ByteListOk p'.claim ∧
@@ -2035,7 +2205,9 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
         (∀ kv ∈ p'.roles,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.trees,  WireLift.ByteListOk kv.2) ∧
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      IxCCAiur.IxVM.verify p'
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   c.verify_eq_one_of_evalFnBounded cert hbud hcells hromValid evB
     (Nat.le_of_succ_le (depthCallBound_add_one_le_of_checkStaticHfuel55 cert hHfuel55 hrowsLen hMaxDepth))
     (groupedClockBoundVal_le_of_checkStaticHfuel55_traceROM cert hHfuel55 hromLen hrowsLen)

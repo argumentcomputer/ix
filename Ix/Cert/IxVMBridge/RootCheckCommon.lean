@@ -20,8 +20,11 @@ abbrev fieldTupleTy (n : ℕ) : Ty := .tuple (List.replicate n .field)
 /-- The unit tuple returned by a verification entry. -/
 def unitWireFp : WireValue Fp := ⟨fieldTupleTy 0, []⟩
 
-/-- The zero digest. -/
-def zeroDigest : Fin 8 → Fp := fun _ => 0
+/-- The active 16-word (`512-bit B2M16`) zero digest. -/
+def zeroDigest : Fin 16 → Fp := fun _ => 0
+
+/-- Legacy 8-word (`v6`) zero digest. -/
+def zeroDigest8 : Fin 8 → Fp := fun _ => 0
 
 /-! ## A callable numbering computed once
 

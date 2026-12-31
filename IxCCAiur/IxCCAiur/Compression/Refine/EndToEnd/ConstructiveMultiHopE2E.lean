@@ -98,7 +98,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (rootChecksFields16B)
 open Refine.Lenient (verifyMultiStarkProofPureF)
 open Refine.Outer (RecursionEntryMirrorLenient knownClaims_of_lenient)
 open Refine.EndToEnd.CompiledPcd
@@ -154,8 +154,8 @@ theorem multiHopNarrowMirror_chain_lenient {k : ℕ}
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin k, (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hRargs : ∀ i : Fin k, (R i).args =
-      [IxVM.Refinement.digestValue (vkDig i),
-       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
+      [IxVM.Refinement.digest8Value (vkDig i),
+       IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
     (∀ i : Fin k,
@@ -221,8 +221,8 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin k, (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hRargs : ∀ i : Fin k, (R i).args =
-      [IxVM.Refinement.digestValue (vkDig i),
-       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
+      [IxVM.Refinement.digest8Value (vkDig i),
+       IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
     (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
@@ -270,7 +270,7 @@ theorem multiHopNarrowMirror_chain_innerRoot {k : ℕ} (hk : 0 < k)
     (hChain : MultiHopNarrowMirrorHolds bases pres)
     {a b : Digest8} (R₀ : Tiling2RootSpec (bases ⟨0, hk⟩))
     (hRname : R₀.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
-    (hRargs : R₀.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
+    (hRargs : R₀.args = [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b])
     (hclaims : batchClaimsFp (pres ⟨0, hk⟩) =
       requestClaimRows (bases ⟨0, hk⟩).S (bases ⟨0, hk⟩).idOf R₀.root) :
     RecursionEntryMirrorLenient a b :=
@@ -1610,8 +1610,8 @@ def NarrowHopChainValid {m : ℕ}
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
   (∀ i : Fin (m + 1), (R i).args =
-    [IxVM.Refinement.digestValue (vkDig i),
-     IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
+    [IxVM.Refinement.digest8Value (vkDig i),
+     IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
   (∀ i : Fin (m + 1),
     batchClaimsFp ((hops i).preambleOf (hopOut i)) =
       requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
@@ -1639,8 +1639,8 @@ def MultiHopRuntimeChainValid {m : ℕ}
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry) ∧
   (∀ i : Fin (m + 1), (R i).args =
-    [IxVM.Refinement.digestValue (vkDig i),
-     IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
+    [IxVM.Refinement.digest8Value (vkDig i),
+     IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)))]) ∧
   (∀ i : Fin (m + 1),
     batchClaimsFp ((hops i).preambleOf (hopOut i)) =
       requestClaimRows (hops i).base.S (hops i).base.idOf (R i).root)
@@ -2011,11 +2011,12 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2032,7 +2033,7 @@ private theorem compiled_ixvm_multihop_transparent_core_withCap
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCap :
       groupedCallDepth rowCap
@@ -2235,11 +2236,12 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2256,7 +2258,7 @@ theorem compiled_ixvm_multihop_heterogeneous_narrow_constructive_vset_e2e_bits_1
     (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV)
     (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
     (hDepthCap :
       groupedCallDepth rowCap
@@ -2462,11 +2464,12 @@ variable
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2483,7 +2486,7 @@ variable
   (hsV : kV.toPinnedSystem = some sysV)
   (hdecV : decodeKey vkV = some kV)
   (hfixedV : Pinned.noFixedOk kV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
   (hDepthCap :
     groupedCallDepth rowCap
@@ -3210,11 +3213,11 @@ theorem constructive_2hop_chained_inhabitation_witness
     (hR0name : R0.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hR1name : R1.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry)
     (hR0args : R0.args =
-      [IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure innerVk)),
-       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure innerClaims))])
+      [IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure innerVk)),
+       IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure innerClaims))])
     (hR1args : R1.args =
-      [IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure h0.vkBytes)),
-       IxVM.Refinement.digestValue (packDigest8V05 (_root_.AddressV05.blake3Pure (hopOut 0).1))])
+      [IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure h0.vkBytes)),
+       IxVM.Refinement.digest8Value (packDigest8V05 (_root_.AddressV05.blake3Pure (hopOut 0).1))])
     (hcl0 : batchClaimsFp ((ConstructiveNarrowHop.singlePinnedMultiArity h0).preambleOf (hopOut 0)) =
       requestClaimRows h0.LO.base.S h0.LO.base.idOf R0.root)
     (hcl1 : batchClaimsFp (h1.preambleOf (hopOut 1)) =

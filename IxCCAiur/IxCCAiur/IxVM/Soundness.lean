@@ -24,8 +24,9 @@ universe w
 
 /-- **General compiled-circuit-to-kernel soundness bridge (`CompiledCert.TypedCert`)**:
 for any certified `IxCCAiur` typed artifact (`cert`) over Goldilocks whose trace
-rows pass `cert.plan.checkMemo` on 8 public claim-digest field elements
-`as = [w0, ..., w7]` with unboxed output `.field 1`, if source acceptance
+rows pass `cert.plan.checkMemo` on public claim-digest field elements `as`
+(e.g., 16-word `[w0, ..., w15]` for `IxVM::verify_claim` or 8-word `[w0, ..., w7]`
+for diagnostic slices) with unboxed output `.field 1`, if source acceptance
 (`Sem.Lang.obs v = some (.nat 1)`) establishes a kernel reference accept for
 `ClaimSpec`, then the accepted trace directly implies the full `IxCK` kernel
 soundness bundle (`AcceptsRef`, `StrongModel`, `ValueClauses`,
@@ -196,9 +197,10 @@ theorem aliased_ixvm_entry_sound (V : Type w) [SetTheory V]
 /-- **End-to-end aliased capstone: certified aliased `--assert-ok` `.ixa` artifact
 (`CompiledCert.AliasedTypedCert`, e.g. `--entry-name IxVM::verify_claim --assert-ok
 --link-blake3 --witness-io`) → `IxCK` kernel soundness**:
-any trace rows accepted by `cert.plan.checkMemo` on 8 Goldilocks public
-claim-digest words `[d0..d7]` compose `cert.accepted_assertOk_nat` directly with
-source correspondence into `KernelAcceptedBundle V ev ds env` (`AcceptsRef`,
+any trace rows accepted by `cert.plan.checkMemo` on Goldilocks public claim-digest
+words `as` (e.g., 16 words `[d0..d15]` for `IxVM::verify_claim`, or 8 words `[d0..d7]`
+for diagnostic slices) compose `cert.accepted_assertOk_nat` directly with source
+correspondence into `KernelAcceptedBundle V ev ds env` (`AcceptsRef`,
 `StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty`)
 in every set theory `V`. -/
 theorem aliasedTypedCert_ixvm_general_sound (V : Type w) [SetTheory V]
@@ -211,7 +213,7 @@ theorem aliasedTypedCert_ixvm_general_sound (V : Type w) [SetTheory V]
     (hAssert : cert.spec.assertOk = true)
     (hexp : f.fir.exports[i]? = some g)
     {retR : Rep} (hret : lp.exportReps[i]? = some retR) (hfn : retR.isFieldNat = true)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G} {result : Aiur.Value G}
+    {as : List G} {result : Aiur.Value G}
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
     (signed : Aiur.Circuit.Erasure.Signed cert.compiled.circuit.system
@@ -224,19 +226,19 @@ theorem aliasedTypedCert_ixvm_general_sound (V : Type w) [SetTheory V]
     {rows : List (Aiur.Circuit.WeightedRow G)} (bound : rows.length ≤ 2 ^ 39)
     (checked : cert.plan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
     (arguments : Aiur.DecodesValues cert.compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Value.field)))
+      (Aiur.entryValues (as.map Value.field)))
     (decoded : output.decode cert.compiled.specialized.program.enums = some result)
-    (hcov : f.Covered c (i, [d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val))
-    {shapes : IxCC.SrcShape.Cert} (hshape : checkShape f.src shapes i 8 = true)
+    (hcov : f.Covered c (i, as.map ZMod.val))
+    {shapes : IxCC.SrcShape.Cert} (hshape : checkShape f.src shapes i as.length = true)
     {ClaimSpec : List Nat → Evidences .anon → List (Declaration .anon) → Env .anon → Prop}
     (hSrc : ∀ k v,
       IxCC.Sem.Lang.run (⟨f.src, f.checked⟩ : CheckedProgram)
-        (i, [d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val) k = .ok v →
+        (i, as.map ZMod.val) k = .ok v →
       IxCC.Sem.Lang.obs (S := CheckedProgram) v = some (.nat 1) →
-      ∃ ev ds env, ClaimSpec ([d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val) ev ds env ∧
+      ∃ ev ds env, ClaimSpec (as.map ZMod.val) ev ds env ∧
         AcceptsRef .verified ev ds env) :
     ∃ ev ds env,
-      ClaimSpec ([d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val) ev ds env ∧
+      ClaimSpec (as.map ZMod.val) ev ds env ∧
       KernelAcceptedBundle V ev ds env := by
   obtain ⟨k, v, hk, hobs⟩ :=
     cert.accepted_assertOk_nat hf hAssert hexp hret hfn valid signed rooted outside bound
@@ -285,6 +287,7 @@ theorem aliasedTypedCert_ixvm_slice_sound (V : Type w) [SetTheory V]
       KernelAcceptedBundle V []
         (buildSliceDecls d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val) env := by
   have hgen := aliasedTypedCert_ixvm_general_sound V hf cert hAssert hexp hret hfn
+    (as := [d0, d1, d2, d3, d4, d5, d6, d7])
     valid signed rooted outside bound checked arguments decoded hcov hshape
     (ClaimSpec := fun _ ev ds _ =>
       ev = [] ∧ ds = buildSliceDecls d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val)

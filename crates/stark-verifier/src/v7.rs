@@ -115,22 +115,49 @@ pub fn digest64_words(digest: &[u8; 64]) -> [u64; 16] {
   out
 }
 
-/// Compute the 64-byte `BLAKE2b-512` digest of canonical Goldilocks public
-/// values under `Blake2bDomain::V7VerifyingKey`.
+/// Compute the canonical framed 64-byte `v7ClaimDigest64` over a sequence of
+/// claim rows under `Blake2bDomain::V7Claim` (`"ix/v7/claim/dig\0"`):
+/// `u64le(claims.len()) || concat_row (u64le(row.len()) || concat_v u64le(v))`.
+///
+/// Matches `whir_prover::v7_claim_digest_64_from_claims`,
+/// `Cryptix.CertiWHIR.Hop3Air.v7ClaimDigest64`, and
+/// `MultiStark.V7.PureVerifierV7.v7ClaimDigest64` bit-for-bit.
+pub fn v7_claim_digest_64(claims: &[Vec<Val>]) -> [u8; 64] {
+  let total_words: usize = claims.iter().map(Vec::len).sum();
+  let mut bytes = Vec::with_capacity(8 * (1 + claims.len() + total_words));
+  bytes.extend_from_slice(&(claims.len() as u64).to_le_bytes());
+  for row in claims {
+    bytes.extend_from_slice(&(row.len() as u64).to_le_bytes());
+    for &v in row {
+      bytes.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
+    }
+  }
+  Blake2bDomain::V7Claim.hash_bytes(&bytes)
+}
+
+/// Compute the canonical framed 64-byte `v7ClaimDigest64` for a single claim
+/// row `values` (`[values]`) under `Blake2bDomain::V7Claim`
+/// (`"ix/v7/claim/dig\0"`):
+/// `u64le(1) || u64le(values.len()) || concat_v u64le(v)`.
+///
+/// Matches `v7_claim_digest_64(&[values.to_vec()])` and
+/// `whir_prover::v7_claim_digest_64_from_row` bit-for-bit.
 pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
-  let mut bytes = Vec::with_capacity(values.len() * 8);
+  let mut bytes = Vec::with_capacity(8 * (2 + values.len()));
+  bytes.extend_from_slice(&1u64.to_le_bytes());
+  bytes.extend_from_slice(&(values.len() as u64).to_le_bytes());
   for &v in values {
     bytes.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
   }
-  Blake2bDomain::V7VerifyingKey.hash_bytes(&bytes)
+  Blake2bDomain::V7Claim.hash_bytes(&bytes)
 }
 
-/// First 32 bytes of `B2M16(bytes)` packed into 8 little-endian `u32` words
+/// Full 64-byte `B2M16(bytes)` digest packed into 16 little-endian `u32` words
 /// in `u64` (matching `B2M16::pack_digest(B2M16::hash(bytes))`).
-pub fn b2m16_digest_words(bytes: &[u8]) -> [u64; 8] {
+pub fn b2m16_digest_words(bytes: &[u8]) -> [u64; 16] {
   let root = Address::hash(bytes);
-  let mut out = [0u64; 8];
-  for (slot, chunk) in out.iter_mut().zip(root.as_bytes()[..32].as_chunks::<4>().0) {
+  let mut out = [0u64; 16];
+  for (slot, chunk) in out.iter_mut().zip(root.as_bytes().as_chunks::<4>().0) {
     *slot = u64::from(u32::from_le_bytes(*chunk));
   }
   out
@@ -157,33 +184,34 @@ pub fn v7_allowed_blob(
   out
 }
 
-/// Public input arguments `[allowed_digest[0..8], out_claim_digest[0..8]]` for
-/// `MultiStark::ix_aggr_v7`.
+/// Public input arguments `[allowed_digest[0..16], out_claim_digest[0..16]]` for
+/// `MultiStark::ix_aggr_v7` (32 words).
 pub fn v7_aggr_args(allowed_blob: &[u8], out_claim_bytes: &[u8]) -> Vec<u64> {
-  let mut args = Vec::with_capacity(16);
+  let mut args = Vec::with_capacity(32);
   args.extend_from_slice(&b2m16_digest_words(allowed_blob));
   args.extend_from_slice(&b2m16_digest_words(out_claim_bytes));
   args
 }
 
-/// Canonical outer claim words `[1, ixvm_entry, B2M16[..32](claim_bytes)]` for
-/// a `kind = 0` leaf child.
+/// Canonical outer claim words `[1, ixvm_entry, B2M16(claim_bytes)[0..16]]` (18 words)
+/// for a `kind = 0` leaf child.
 pub fn v7_outer_claim_ixvm(ixvm_entry: u64, claim_bytes: &[u8]) -> Vec<u64> {
-  let mut out = Vec::with_capacity(10);
+  let mut out = Vec::with_capacity(18);
   out.push(1);
   out.push(ixvm_entry);
   out.extend_from_slice(&b2m16_digest_words(claim_bytes));
   out
 }
 
-/// Canonical outer claim words `[1, aggr_entry, B2M16[..32](allowed_blob),
-/// B2M16[..32](out_claim_bytes)]` for a `kind = 1` recursive aggregator child.
+/// Canonical outer claim words `[1, aggr_entry, B2M16(allowed_blob)[0..16],
+/// B2M16(out_claim_bytes)[0..16]]` (34 words) for a `kind = 1` recursive
+/// aggregator child.
 pub fn v7_outer_claim_aggr(
   aggr_entry: u64,
   allowed_blob: &[u8],
   out_claim_bytes: &[u8],
 ) -> Vec<u64> {
-  let mut out = Vec::with_capacity(18);
+  let mut out = Vec::with_capacity(34);
   out.push(1);
   out.push(aggr_entry);
   out.extend_from_slice(&b2m16_digest_words(allowed_blob));
@@ -1100,9 +1128,17 @@ mod tests {
     assert_eq!(rep7.shards, 1);
     assert_eq!(rep7.proof_bytes, b7.len());
     assert_eq!(digest64_words(&rep7.vk_digest_64).len(), 16);
+    let mut expected_single = Vec::with_capacity(24);
+    expected_single.extend_from_slice(&1u64.to_le_bytes());
+    expected_single.extend_from_slice(&1u64.to_le_bytes());
+    expected_single.extend_from_slice(&7u64.to_le_bytes());
     assert_eq!(
       hash_publics_v7(&[Val::from_u64(7)]),
-      Blake2bDomain::V7VerifyingKey.hash_bytes(&7u64.to_le_bytes())
+      Blake2bDomain::V7Claim.hash_bytes(&expected_single)
+    );
+    assert_eq!(
+      hash_publics_v7(&[Val::from_u64(7)]),
+      v7_claim_digest_64(&[vec![Val::from_u64(7)]])
     );
 
     // Wrong output rejected.
@@ -1209,7 +1245,21 @@ mod tests {
     let allowed = v7_allowed_blob(&vk_bytes, 0, &vk_bytes, 1);
     assert_eq!(allowed.len(), 144);
     assert_eq!(&allowed[..64], &v7_vk_b2m16_digest(&vk_bytes));
-    assert_eq!(v7_aggr_args(&allowed, b"claim").len(), 16);
+    let claim_dig = b2m16_digest_words(b"claim");
+    let claim_root = Address::hash(b"claim");
+    assert_eq!(claim_dig, digest64_words(claim_root.as_bytes()));
+    let aggr_args = v7_aggr_args(&allowed, b"claim");
+    assert_eq!(aggr_args.len(), 32);
+    assert_eq!(&aggr_args[..16], &b2m16_digest_words(&allowed));
+    assert_eq!(&aggr_args[16..], &claim_dig);
+    let ixvm_claim = v7_outer_claim_ixvm(0, b"claim");
+    assert_eq!(ixvm_claim.len(), 18);
+    assert_eq!(&ixvm_claim[..2], &[1, 0]);
+    assert_eq!(&ixvm_claim[2..], &claim_dig);
+    let aggr_claim = v7_outer_claim_aggr(1, &allowed, b"claim");
+    assert_eq!(aggr_claim.len(), 34);
+    assert_eq!(&aggr_claim[..2], &[1, 1]);
+    assert_eq!(&aggr_claim[2..], aggr_args.as_slice());
 
     // Protocol v7-zk dense VK layout 9 encodes cleanly.
     let v7zk =
@@ -1220,5 +1270,79 @@ mod tests {
         .expect("encode v7-zk vk");
     assert_eq!(u16::from_le_bytes([zk_vk[0], zk_vk[1]]), KEY_LAYOUT_VERSION_V7_ZK);
     assert_eq!(u16::from_le_bytes([zk_vk[2], zk_vk[3]]), EXTENSION_DEGREE_V7);
+  }
+
+  #[test]
+  fn v7_claim_digest_64_kats_framing_and_domain_separation() {
+    let to_hex = |bs: &[u8; 64]| -> String {
+      const HEX: &[u8; 16] = b"0123456789abcdef";
+      let mut out = String::with_capacity(128);
+      for &b in bs {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+      }
+      out
+    };
+
+    // Exact cross-crate KAT vectors matching Cryptix `whir-prover` & Lean `v7ClaimDigest64`.
+    let c_12_3 = vec![
+      vec![Val::from_u64(1), Val::from_u64(2)],
+      vec![Val::from_u64(3)],
+    ];
+    let c_1_23 = vec![
+      vec![Val::from_u64(1)],
+      vec![Val::from_u64(2), Val::from_u64(3)],
+    ];
+    let c_123 = vec![vec![Val::from_u64(1), Val::from_u64(2), Val::from_u64(3)]];
+
+    let d_12_3 = v7_claim_digest_64(&c_12_3);
+    let d_1_23 = v7_claim_digest_64(&c_1_23);
+    let d_123 = v7_claim_digest_64(&c_123);
+
+    assert_eq!(
+      to_hex(&d_12_3),
+      "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d\
+       8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+    );
+    assert_eq!(
+      to_hex(&d_1_23),
+      "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf\
+       39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+    );
+
+    // Adversarial boundary / splice distinctness.
+    assert_ne!(d_12_3, d_1_23);
+    assert_ne!(d_12_3, d_123);
+    assert_ne!(d_1_23, d_123);
+
+    // Empty claims list vs single empty claim row vs two empty claim rows.
+    let d_empty = v7_claim_digest_64(&[]);
+    let d_one_empty = v7_claim_digest_64(&[vec![]]);
+    let d_two_empty = v7_claim_digest_64(&[vec![], vec![]]);
+    assert_ne!(d_empty, d_one_empty);
+    assert_ne!(d_empty, d_two_empty);
+    assert_ne!(d_one_empty, d_two_empty);
+
+    // Single-row helper `hash_publics_v7` equals `v7_claim_digest_64(&[row])`.
+    assert_eq!(
+      hash_publics_v7(&[Val::from_u64(1), Val::from_u64(2), Val::from_u64(3)]),
+      d_123
+    );
+    assert_eq!(hash_publics_v7(&[]), d_one_empty);
+    assert_ne!(hash_publics_v7(&[]), d_empty);
+
+    // Strict domain separation from `Blake2bDomain::V7VerifyingKey` (both framed & raw).
+    let mut framed_12_3 = Vec::new();
+    for w in [2u64, 2, 1, 2, 1, 3] {
+      framed_12_3.extend_from_slice(&w.to_le_bytes());
+    }
+    assert_eq!(d_12_3, Blake2bDomain::V7Claim.hash_bytes(&framed_12_3));
+    assert_ne!(d_12_3, Blake2bDomain::V7VerifyingKey.hash_bytes(&framed_12_3));
+    let mut raw_123 = Vec::new();
+    for w in [1u64, 2, 3] {
+      raw_123.extend_from_slice(&w.to_le_bytes());
+    }
+    assert_ne!(d_12_3, Blake2bDomain::V7VerifyingKey.hash_bytes(&raw_123));
+    assert_ne!(d_123, Blake2bDomain::V7VerifyingKey.hash_bytes(&raw_123));
   }
 }

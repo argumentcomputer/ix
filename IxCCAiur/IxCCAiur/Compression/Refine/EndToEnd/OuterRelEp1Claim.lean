@@ -143,7 +143,7 @@ open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (rootChecksFields16B)
 open Refine.Outer
   (OuterMirrorLenientHolds outerVerify_source_sound_closed)
 open Refine.Aggr.FixedTraversal (StaticPolicy)
@@ -2276,10 +2276,11 @@ private theorem ep1_claim_1hop_rel_core
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -2289,15 +2290,15 @@ private theorem ep1_claim_1hop_rel_core
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
@@ -2392,10 +2393,11 @@ theorem ep1_claim_compact_relativized_extract_fixed_ixvm_aggr
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -2405,15 +2407,15 @@ theorem ep1_claim_compact_relativized_extract_fixed_ixvm_aggr
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
@@ -2480,10 +2482,11 @@ theorem ep1_claim_balanced_relativized_extract_fixed_ixvm_aggr
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -2493,15 +2496,15 @@ theorem ep1_claim_balanced_relativized_extract_fixed_ixvm_aggr
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     (LO : OuterLink recursionSource recursionEntry keyO sysO TO recursionEntryIndex
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
@@ -2588,10 +2591,11 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -2603,16 +2607,16 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (fixed : ByteArray) (keyO : Key) (sysO : System Goldilocks Digest)
           (TO : FixedTrace Goldilocks),
         outerKeyCheck false "compact" vkBytes fixed = true →
@@ -2713,10 +2717,11 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -2728,16 +2733,16 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (fixed : ByteArray) (keyO : Key) (sysO : System Goldilocks Digest)
           (TO : FixedTrace Goldilocks),
         outerKeyCheck false "balanced" vkBytes fixed = true →
@@ -3306,10 +3311,11 @@ private theorem ep1_claim_4hop_rel_core
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -3319,15 +3325,15 @@ private theorem ep1_claim_4hop_rel_core
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     (mid : Fin 3 → MidHopPinnedSpec) (pins : Fin 3 → OuterHopPin)
     (hpins : List.ofFn pins = ep1Tiling2HopPins)
     (hBindPins : PinnedMidKeysBindPins (fun i => (mid i).vkBytes) pins)
@@ -3458,10 +3464,11 @@ theorem ep1_claim_tiling2_compact_relativized_extract_fixed_ixvm_aggr
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -3471,15 +3478,15 @@ theorem ep1_claim_tiling2_compact_relativized_extract_fixed_ixvm_aggr
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     (mid : Fin 3 → MidHopPinnedSpec) (pins : Fin 3 → OuterHopPin)
     (hpins : List.ofFn pins = ep1Tiling2HopPins)
     (hBindPins : PinnedMidKeysBindPins (fun i => (mid i).vkBytes) pins)
@@ -3541,10 +3548,11 @@ theorem ep1_claim_tiling2_balanced_relativized_extract_fixed_ixvm_aggr
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -3554,15 +3562,15 @@ theorem ep1_claim_tiling2_balanced_relativized_extract_fixed_ixvm_aggr
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     (mid : Fin 3 → MidHopPinnedSpec) (pins : Fin 3 → OuterHopPin)
     (hpins : List.ofFn pins = ep1Tiling2HopPins)
     (hBindPins : PinnedMidKeysBindPins (fun i => (mid i).vkBytes) pins)
@@ -3641,10 +3649,11 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -3656,16 +3665,16 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (mid : Fin 3 → MidHopPinnedSpec) (pins : Fin 3 → OuterHopPin),
         List.ofFn pins = ep1Tiling2HopPins →
         PinnedMidKeysBindPins (fun i => (mid i).vkBytes) pins →
@@ -3747,10 +3756,11 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -3762,16 +3772,16 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (mid : Fin 3 → MidHopPinnedSpec) (pins : Fin 3 → OuterHopPin),
         List.ofFn pins = ep1Tiling2HopPins →
         PinnedMidKeysBindPins (fun i => (mid i).vkBytes) pins →
@@ -3865,10 +3875,11 @@ theorem ep1_claim_tiling2_compact_deployed_4hop_relativized_extract_fixed_ixvm_a
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -3878,15 +3889,15 @@ theorem ep1_claim_tiling2_compact_deployed_4hop_relativized_extract_fixed_ixvm_a
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin)
     (hDeployedPins : deployed.bindsPins pins)
     {progA : Aiur.Modules.Program Fp} (preparedA : Aiur.Modules.Prepared progA)
@@ -3953,10 +3964,11 @@ theorem ep1_claim_tiling2_balanced_deployed_4hop_relativized_extract_fixed_ixvm_
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
     {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
     {pCfg : PerChipConfig} {idV : String → Except String Nat}
@@ -3966,15 +3978,15 @@ theorem ep1_claim_tiling2_balanced_deployed_4hop_relativized_extract_fixed_ixvm_
     (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
     (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV) (hsV : kV.toPinnedSystem = some sysV)
     (hdecV : decodeKey vkV = some kV) (hfixedV : Ix.Cert.MultiStark.Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hrootV : rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
     (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903) (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin)
     (hDeployedPins : deployed.bindsPins pins)
     {progA : Aiur.Modules.Program Fp} (preparedA : Aiur.Modules.Prepared progA)
@@ -4060,10 +4072,11 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -4075,16 +4088,16 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin),
         deployed.bindsPins pins →
         ∀ (progA : Aiur.Modules.Program Fp) (preparedA : Aiur.Modules.Prepared progA)
@@ -4169,10 +4182,11 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
           none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
         ∀ (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds),
         checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
           ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
+            [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) →
         IxCC.AiurBackend.StreamBindings.checkLinked l = true →
         ∀ (groupsV : List (String × List String)) (exV : Aiur.Execution.Export Fp)
           (pCfg : PerChipConfig) (idV : String → Except String Nat)
@@ -4184,16 +4198,16 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
         kV.toPinnedSystem = some sysV →
         decodeKey vkV = some kV →
         Ix.Cert.MultiStark.Pinned.noFixedOk kV = false →
-        rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
+        rootChecksFields16B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true →
         checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
+        pcV.cert.compiled.inlined.program.functions.length = 1706 →
         pcV.cert.compiled.inlined.maxExpandDepth = 5 →
         fuelEraseMin = 4611686018427387903 →
         constFold = true →
         activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
         activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
         effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
+          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 →
         ∀ (deployed : DeployedTiling2MidHops) (pins : Fin 3 → OuterHopPin),
         deployed.bindsPins pins →
         ∀ (progA : Aiur.Modules.Program Fp) (preparedA : Aiur.Modules.Prepared progA)
@@ -5017,7 +5031,7 @@ theorem outerRelativizedAfter_of_narrow_compressWrap {AttO : Type}
           (hp : Heap Fp)
           (cs : List (Call Fp)) (tr : List V6Entry),
           ObsFnV6 Refine.Outer.NarrowCW.W G MultiStark.StarkShrinkNarrow.compressWrapEntry
-            [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+            [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
             [] val hp cs tr ∧
           FieldArgsBoundedOn (· ∈ retainedNamesRec) cs (2 ^ 39) ∧
           RefineG.Transcript.SampleBoundG G 64 cs ∧
@@ -5137,7 +5151,7 @@ theorem outerRelativizedAfter_of_narrow_fixedHop_root {AttO : Type}
           predKey.size < 2 ^ 40 ∧
           ObsFnV6 (Refine.Outer.NarrowFixedHop.W predKey) G
             MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-            [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+            [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
             [] val hp cs tr ∧
           Refine.FieldArgsBounded cs Refine.callBound ∧
           RefineG.Transcript.SampleBoundG G 64 cs ∧

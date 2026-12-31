@@ -48,9 +48,13 @@ def ClaimsForOf (idx : ℕ) (ws : List Fp) (claimsBytes : ByteArray) : Prop :=
   ∃ c : Array Goldilocks, Wire.decodeClaims claimsBytes = some #[c] ∧
     c.toList.map Ix.Cert.MultiStark.baseToFp = claimFpOf idx ws
 
-/-- The IxVM claim is the claim of the digest's words. -/
-theorem claimFp_eq_claimFpOf (idx : ℕ) (d : Ix.Cert.IxVMBridge.Digest8) :
+/-- The active 16-word IxVM claim is the claim of the digest's words. -/
+theorem claimFp_eq_claimFpOf (idx : ℕ) (d : Ix.Cert.IxVMBridge.Digest16) :
     Ix.Cert.IxVMBridge.claimFp idx d = claimFpOf idx (List.ofFn d) := rfl
+
+/-- Legacy 8-word (`v6`) IxVM claim is the claim of the 8-word digest's words. -/
+theorem claimFp8_eq_claimFpOf (idx : ℕ) (d : Ix.Cert.IxVMBridge.Digest8) :
+    Ix.Cert.IxVMBridge.claimFp8 idx d = claimFpOf idx (List.ofFn d) := rfl
 
 /-! ## The link -/
 

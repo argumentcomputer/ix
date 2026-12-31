@@ -34,16 +34,16 @@ open IxVM.Refinement (digestValue)
 /-! ## The root message -/
 
 theorem rootMessage_channel {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
-    (d : Digest8) : (rootMessage cert d).channel = IxVM_A.entry := by
+    (d : Digest16) : (rootMessage cert d).channel = IxVM_A.entry := by
   unfold rootMessage Erasure.message
   split <;> rfl
 
-theorem messageShape_entryMessage (d d' : Digest8) :
+theorem messageShape_entryMessage (d d' : Digest16) :
     Erasure.messageShape (entryMessage d) = Erasure.messageShape (entryMessage d') := by
   simp [Erasure.messageShape, entryMessage, Erasure.shape, digestWire]
 
 theorem messageShape_rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
-    (d d' : Digest8) :
+    (d d' : Digest16) :
     Erasure.messageShape (rootMessage cert d) = Erasure.messageShape (rootMessage cert d') := by
   simp only [rootMessage, Erasure.message, entryMessage]
   by_cases h : Erasure.dynamic cert.compiled.system IxVM_A.entry = true <;>
@@ -52,7 +52,7 @@ theorem messageShape_rootMessage {id : String → Except String Nat} (cert : IxV
 
 /-- The words of the root message are the words of `d`, with no output words. -/
 theorem encode_rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
-    (callableId : String → Nat) (d : Digest8) :
+    (callableId : String → Nat) (d : Digest16) :
     encode callableId (rootMessage cert d) =
       (1 : Fp) :: (callableId IxVM_A.entry : Fp) :: List.ofFn d := by
   unfold rootMessage Erasure.message
@@ -60,7 +60,7 @@ theorem encode_rootMessage {id : String → Except String Nat} (cert : IxVM_A.Co
     simp [encode, Erasure.flatten, entryMessage, digestWire, unitWireFp, Aiur.Tiling.Bridge.CALL]
 
 theorem wellFormed_rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
-    (decls : Declarations) (d : Digest8) : (rootMessage cert d).WellFormed decls := by
+    (decls : Declarations) (d : Digest16) : (rootMessage cert d).WellFormed decls := by
   unfold rootMessage Erasure.message
   split
   · refine ⟨fun a ha => ?_, ?_⟩
@@ -75,7 +75,7 @@ theorem wellFormed_rootMessage {id : String → Except String Nat} (cert : IxVM_
     · exact ⟨_, by simpa [entryMessage, unitWireFp] using decode_fieldTuple decls []⟩
 
 theorem publicArguments_rootMessage {id : String → Except String Nat}
-    (cert : IxVM_A.CompiledCert id) (decls : Declarations) (d : Digest8) :
+    (cert : IxVM_A.CompiledCert id) (decls : Declarations) (d : Digest16) :
     (rootMessage cert d).PublicArguments decls := by
   intro a ha
   unfold rootMessage Erasure.message at ha
@@ -85,7 +85,7 @@ theorem publicArguments_rootMessage {id : String → Except String Nat}
     simpa [Erasure.pack] using pointerFree_fieldTuple decls _
   · simp only [entryMessage, List.mem_singleton] at ha
     subst ha
-    exact pointerFree_fieldTuple decls 8
+    exact pointerFree_fieldTuple decls 16
 
 /-! ## The checks -/
 
@@ -126,7 +126,7 @@ def rootFacts_of_checks {id : String → Except String Nat} {cert : IxVM_A.Compi
     refine List.Forall₂.cons ?_ List.Forall₂.nil
     have := decode_fieldTuple cert.specialized.program.enums (List.ofFn d)
     simp only [List.length_ofFn] at this
-    rw [show digestWire d = ⟨fieldTupleTy 8, List.ofFn d⟩ from rfl, this]
+    rw [show digestWire d = ⟨fieldTupleTy 16, List.ofFn d⟩ from rfl, this]
     simp [digestValue, Value.mapAddress]
   decoded := by
     simpa [unitWireFp] using decode_fieldTuple cert.specialized.program.enums []

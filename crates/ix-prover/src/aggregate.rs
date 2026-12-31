@@ -1591,8 +1591,8 @@ impl Formal {
     };
     let ixvm_entry = ixvm::resolve_entry(ixvm.program().checked())?;
     let is_ixvm_a = is_ixvm_a_program(ixvm.program().checked());
-    let ixvm_index = function_index(ixvm, ixvm_entry, 8)?;
-    let aggr_index = function_index(aggr, AGGR_ENTRY, 16)?;
+    let ixvm_index = function_index(ixvm, ixvm_entry, 16)?;
+    let aggr_index = function_index(aggr, AGGR_ENTRY, 32)?;
     let ixvm_weights = ixvm.row_weights().to_vec();
     let ixvm_row_cap = ixvm.program().row_cap();
     if let Some(cap) = ixvm_row_cap
@@ -4679,8 +4679,8 @@ impl Backend for Formal {
       return Err("proof belongs to the other recursion kind".into());
     }
     let (entry, arity) = match kind {
-      ChildKind::Ixvm => (self.ixvm_entry, 8),
-      ChildKind::Aggr => (AGGR_ENTRY, 16),
+      ChildKind::Ixvm => (self.ixvm_entry, 16),
+      ChildKind::Aggr => (AGGR_ENTRY, 32),
     };
     let args = outer
       .get(2..)
@@ -5723,8 +5723,8 @@ impl FormalV7 {
         fixed.lookup_count,
       );
     }
-    let ixvm_index = ixvm.entry_index(ixvm_entry, 8)?;
-    let aggr_index = aggr.entry_index(aggr_entry, 16)?;
+    let ixvm_index = ixvm.entry_index(ixvm_entry, 16)?;
+    let aggr_index = aggr.entry_index(aggr_entry, 32)?;
     let p = config.params;
     let fri_bytes = aggregate_controller::protocol::v7_fri_parameter_bytes(
       p.log_blowup,
@@ -7109,8 +7109,8 @@ impl Backend for FormalV7 {
       return Err("v7 proof belongs to the other recursion kind".into());
     }
     let (system, entry, arity) = match kind {
-      ChildKind::Ixvm => (&self.ixvm, self.ixvm_entry, 8),
-      ChildKind::Aggr => (&self.aggr, self.aggr_entry, 16),
+      ChildKind::Ixvm => (&self.ixvm, self.ixvm_entry, 16),
+      ChildKind::Aggr => (&self.aggr, self.aggr_entry, 32),
     };
     let args = outer
       .get(2..)
@@ -8314,7 +8314,7 @@ mod tests {
       let words8 = Type::Tuple { items: vec![Type::Field; 8] };
       let addr64 = Type::Tuple { items: vec![Type::Field; 64] };
       let mut code = Vec::new();
-      let mut next = 8usize;
+      let mut next = 16usize;
       fn push_lit(
         code: &mut Vec<Instruction>,
         next: &mut usize,
@@ -8426,7 +8426,7 @@ mod tests {
         functions: vec![
           Function {
             name: entry_name.into(),
-            params: vec![Type::Field; 8],
+            params: vec![Type::Field; 16],
             result: Type::Tuple { items: vec![] },
             registers: next,
             code,
@@ -8445,14 +8445,14 @@ mod tests {
         entries: vec![Entry {
           name: entry_name.into(),
           function: 0,
-          inputs: vec![IoType::Field; 8],
+          inputs: vec![IoType::Field; 16],
           output: Some(IoType::Tuple { items: vec![] }),
         }],
       };
       assert!(ixvm::has_all_params_channels(&raw));
       let prog = Program::new(
         raw,
-        make_trace(entry_name, 8, Some("tagkey_ref")),
+        make_trace(entry_name, 16, Some("tagkey_ref")),
         Digest(*blake3::hash(entry_name.as_bytes()).as_bytes()),
       )
       .unwrap();
@@ -8464,9 +8464,9 @@ mod tests {
       modulus: multi_stark::types::Val::ORDER_U64,
       functions: vec![Function {
         name: AGGR_ENTRY.into(),
-        params: vec![Type::Field; 16],
+        params: vec![Type::Field; 32],
         result: Type::Tuple { items: vec![] },
-        registers: 16,
+        registers: 32,
         code: vec![Instruction::Ret { value: vec![] }],
       }],
       enums: vec![],
@@ -8475,13 +8475,13 @@ mod tests {
       entries: vec![Entry {
         name: AGGR_ENTRY.into(),
         function: 0,
-        inputs: vec![IoType::Field; 16],
+        inputs: vec![IoType::Field; 32],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
     let aggr_prog = Program::new(
       aggr_raw,
-      make_trace(AGGR_ENTRY, 16, None),
+      make_trace(AGGR_ENTRY, 32, None),
       Digest(*blake3::hash(b"synthetic-aggr").as_bytes()),
     )
     .unwrap();
@@ -8599,7 +8599,7 @@ mod tests {
     };
 
     let mut ixvm_code = Vec::new();
-    let mut reg = 8usize;
+    let mut reg = 16usize;
     for _ in 0..4 {
       ixvm_code.push(Instruction::Call {
         function: 1,
@@ -8615,7 +8615,7 @@ mod tests {
       functions: vec![
         Function {
           name: ixvm::IXVM_ENTRY.into(),
-          params: vec![Type::Field; 8],
+          params: vec![Type::Field; 16],
           result: Type::Tuple { items: vec![] },
           registers: reg,
           code: ixvm_code,
@@ -8634,7 +8634,7 @@ mod tests {
       entries: vec![Entry {
         name: ixvm::IXVM_ENTRY.into(),
         function: 0,
-        inputs: vec![IoType::Field; 8],
+        inputs: vec![IoType::Field; 16],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
@@ -8645,14 +8645,14 @@ mod tests {
       chips: vec![
         Chip {
           name: ixvm::IXVM_ENTRY.into(),
-          width: 13,
-          activation: 12,
-          inputs: (0..8).collect(),
+          width: 21,
+          activation: 20,
+          inputs: (0..16).collect(),
           output: vec![],
           constraints: vec![Polynomial::Mul(Box::new([
-            Polynomial::Var(12),
+            Polynomial::Var(20),
             Polynomial::Sub(Box::new([
-              Polynomial::Var(12),
+              Polynomial::Var(20),
               Polynomial::Const(1),
             ])),
           ]))],
@@ -8660,8 +8660,8 @@ mod tests {
             .map(|i| Send {
               channel: "worker".into(),
               args: vec![Polynomial::Var(0)],
-              result: vec![8 + i],
-              enable: Polynomial::Var(12),
+              result: vec![16 + i],
+              enable: Polynomial::Var(20),
             })
             .collect(),
           memory: vec![],
@@ -8683,8 +8683,8 @@ mod tests {
         FunctionPlan {
           name: ixvm::IXVM_ENTRY.into(),
           chip: ixvm::IXVM_ENTRY.into(),
-          witnesses: 12,
-          inputs: (0..8).collect(),
+          witnesses: 20,
+          inputs: (0..16).collect(),
           output: vec![],
           steps: (0..4)
             .map(|i| PopulationStep {
@@ -8692,11 +8692,11 @@ mod tests {
               action: Action::Call {
                 name: "worker".into(),
                 args: vec![Polynomial::Var(0)],
-                dest: vec![8 + i],
+                dest: vec![16 + i],
               },
             })
             .collect(),
-          writes: (0..12)
+          writes: (0..20)
             .map(|col| ColumnWrite {
               column: col,
               source: col,
@@ -8736,9 +8736,9 @@ mod tests {
       modulus: multi_stark::types::Val::ORDER_U64,
       functions: vec![Function {
         name: AGGR_ENTRY.into(),
-        params: vec![Type::Field; 16],
+        params: vec![Type::Field; 32],
         result: Type::Tuple { items: vec![] },
-        registers: 16,
+        registers: 32,
         code: vec![Instruction::Ret { value: vec![] }],
       }],
       enums: vec![],
@@ -8747,7 +8747,7 @@ mod tests {
       entries: vec![Entry {
         name: AGGR_ENTRY.into(),
         function: 0,
-        inputs: vec![IoType::Field; 16],
+        inputs: vec![IoType::Field; 32],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
@@ -8757,9 +8757,9 @@ mod tests {
       limbs: vec![],
       chips: vec![Chip {
         name: AGGR_ENTRY.into(),
-        width: 17,
-        activation: 16,
-        inputs: (0..16).collect(),
+        width: 33,
+        activation: 32,
+        inputs: (0..32).collect(),
         output: vec![],
         constraints: vec![],
         sends: vec![],
@@ -8769,11 +8769,11 @@ mod tests {
       functions: vec![FunctionPlan {
         name: AGGR_ENTRY.into(),
         chip: AGGR_ENTRY.into(),
-        witnesses: 16,
-        inputs: (0..16).collect(),
+        witnesses: 32,
+        inputs: (0..32).collect(),
         output: vec![],
         steps: vec![],
-        writes: (0..16)
+        writes: (0..32)
           .map(|col| ColumnWrite {
             column: col,
             source: col,
@@ -9357,25 +9357,25 @@ mod tests {
         maps: vec![],
         functions: vec![Function {
           name: ixvm::IXVM_ENTRY.into(),
-          params: vec![Type::Field; 8],
+          params: vec![Type::Field; 16],
           result: Type::Tuple { items: vec![] },
-          registers: 11,
+          registers: 19,
           code: vec![
             Instruction::Literal {
-              dest: 8,
+              dest: 16,
               value: u64::from(ixon::witness::CONSTANT_CHANNEL),
             },
             Instruction::Hint {
               channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
               r#type: Type::Field,
               key_type: Type::Field,
-              key: vec![8],
-              dest: vec![9],
+              key: vec![16],
+              dest: vec![17],
             },
-            Instruction::Literal { dest: 10, value: want_count },
+            Instruction::Literal { dest: 18, value: want_count },
             Instruction::AssertEq {
-              left: vec![9],
-              right: vec![10],
+              left: vec![17],
+              right: vec![18],
               message: Some("IxVM::verify_claim rejected".into()),
               runtime_check: true,
             },
@@ -9385,7 +9385,7 @@ mod tests {
         entries: vec![Entry {
           name: ixvm::IXVM_ENTRY.into(),
           function: 0,
-          inputs: vec![IoType::Field; 8],
+          inputs: vec![IoType::Field; 16],
           output: Some(IoType::Tuple { items: vec![] }),
         }],
       };
@@ -9395,9 +9395,9 @@ mod tests {
         limbs: vec![],
         chips: vec![Chip {
           name: ixvm::IXVM_ENTRY.into(),
-          width: 9,
-          activation: 8,
-          inputs: (0..8).collect(),
+          width: 17,
+          activation: 16,
+          inputs: (0..16).collect(),
           output: vec![],
           constraints: vec![],
           sends: vec![],
@@ -9407,11 +9407,11 @@ mod tests {
         functions: vec![FunctionPlan {
           name: ixvm::IXVM_ENTRY.into(),
           chip: ixvm::IXVM_ENTRY.into(),
-          witnesses: 8,
-          inputs: (0..8).collect(),
+          witnesses: 16,
+          inputs: (0..16).collect(),
           output: vec![],
           steps: vec![],
-          writes: (0..8)
+          writes: (0..16)
             .map(|col| ColumnWrite {
               column: col,
               source: col,
@@ -9438,15 +9438,15 @@ mod tests {
       maps: vec![],
       functions: vec![Function {
         name: AGGR_ENTRY.into(),
-        params: vec![Type::Field; 16],
+        params: vec![Type::Field; 32],
         result: Type::Tuple { items: vec![] },
-        registers: 16,
+        registers: 32,
         code: vec![Instruction::Ret { value: vec![] }],
       }],
       entries: vec![Entry {
         name: AGGR_ENTRY.into(),
         function: 0,
-        inputs: vec![IoType::Field; 16],
+        inputs: vec![IoType::Field; 32],
         output: Some(IoType::Tuple { items: vec![] }),
       }],
     };
@@ -9456,9 +9456,9 @@ mod tests {
       limbs: vec![],
       chips: vec![Chip {
         name: AGGR_ENTRY.into(),
-        width: 17,
-        activation: 16,
-        inputs: (0..16).collect(),
+        width: 33,
+        activation: 32,
+        inputs: (0..32).collect(),
         output: vec![],
         constraints: vec![],
         sends: vec![],
@@ -9468,11 +9468,11 @@ mod tests {
       functions: vec![FunctionPlan {
         name: AGGR_ENTRY.into(),
         chip: AGGR_ENTRY.into(),
-        witnesses: 16,
-        inputs: (0..16).collect(),
+        witnesses: 32,
+        inputs: (0..32).collect(),
         output: vec![],
         steps: vec![],
-        writes: (0..16)
+        writes: (0..32)
           .map(|col| ColumnWrite {
             column: col,
             source: col,
@@ -9581,18 +9581,18 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     // 1. Build a real Protocol v6 (Parameters::DEFAULT, stage_1_pinning=true)
-    //    10-word `IxVM::verify_claim`-shaped leaf STARK system that can prove
-    //    arbitrary `B2M16(claim_bytes)[..32]` 8-word digests under one `ixvm_vk`.
+    //    18-word `IxVM::verify_claim`-shaped leaf STARK system that can prove
+    //    arbitrary 16-word `B2M16(claim_bytes)` 512-bit digests under one `ixvm_vk`.
     let params = aiur::trace::stark::Parameters::DEFAULT;
     let (cp, fp) = (params.commitment(), params.fri());
-    let sel = Expr::main(8);
+    let sel = Expr::main(16);
     let one = Expr::constant(Val::ONE);
     let mut message = vec![one.clone(), Expr::constant(Val::ZERO)];
-    for col in 0..8 {
+    for col in 0..16 {
       message.push(Expr::main(col));
     }
     let inputs = vec![CircuitInputs {
-      main_width: 9,
+      main_width: 17,
       preprocessed: None,
       constraints: vec![
         sel.clone() * (sel.clone() - one.clone()),
@@ -9610,16 +9610,16 @@ mod tests {
 
     let prove_leaf = |claim_bytes: &[u8]| -> (Vec<u8>, Vec<u8>) {
       let dig = packed_digest(claim_bytes);
-      assert_eq!(dig.len(), 8);
+      assert_eq!(dig.len(), 16);
       let mut claim = vec![Val::ONE, Val::ZERO];
       claim.extend(dig.iter().map(|&w| Val::from_u64(w)));
       let claims = vec![claim];
-      let mut row_vals = Vec::with_capacity(18);
+      let mut row_vals = Vec::with_capacity(34);
       row_vals.extend(dig.iter().map(|&w| Val::from_u64(w)));
       row_vals.push(Val::ONE);
-      row_vals.extend(std::iter::repeat_n(Val::ZERO, 9));
+      row_vals.extend(std::iter::repeat_n(Val::ZERO, 17));
       let witness = SystemWitness::from_stage_1(
-        vec![RowMajorMatrix::new(row_vals, 9)],
+        vec![RowMajorMatrix::new(row_vals, 17)],
         &leaf_sys,
       );
       let proof = leaf_sys.prove_batch(
@@ -9730,7 +9730,16 @@ mod tests {
               .program()
               .entries
               .iter()
-              .any(|e| e.name == AGGR_ENTRY)
+              .any(|e| {
+                e.name == AGGR_ENTRY
+                  && e
+                    .inputs
+                    .iter()
+                    .try_fold(0usize, |acc, t| {
+                      t.checked_width().ok().map(|w| acc + w)
+                    })
+                    == Some(32)
+              })
           {
             found = Some(p);
             break;
@@ -10049,8 +10058,8 @@ mod tests {
       );
       Program::new(raw, trace, digest).expect("synthetic prog")
     };
-    let leaf_prog = make_arity_prog("verify_claim", 8);
-    let aggr_prog = make_arity_prog("ix_aggr_v7_stub", 16);
+    let leaf_prog = make_arity_prog("verify_claim", 16);
+    let aggr_prog = make_arity_prog("ix_aggr_v7_stub", 32);
     let fast_v7 = aiur::trace::stark::V7Parameters {
       log_blowup: 3,
       num_queries: 4,
@@ -10087,7 +10096,7 @@ mod tests {
     .expect("FormalV7");
     let claim_bytes = b"formal-v7-controller-root-claim";
     let outer = backend.outer_claim(ChildKind::Aggr, claim_bytes);
-    assert_eq!(outer.len(), 18);
+    assert_eq!(outer.len(), 34);
     let lanes = backend.lanes(1).expect("v7 lane");
     let args = aggr_prog
       .checked()

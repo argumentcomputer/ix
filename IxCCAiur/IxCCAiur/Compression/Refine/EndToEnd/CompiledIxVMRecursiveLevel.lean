@@ -70,7 +70,7 @@ include the leaf machine, after all eight extractions. The eight knowledge
 errors include any hash substitution and binding losses. -/
 theorem single_outer_ixvm_qrom_eight (V : Type*) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String} {key : Wire.Key}
-    {idx rowCap budget : ℕ} {args : Digest8 → List (SourceValue Fp)}
+    {idx rowCap budget : ℕ} {args : Digest16 → List (SourceValue Fp)}
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
@@ -79,7 +79,7 @@ theorem single_outer_ixvm_qrom_eight (V : Type*) [Ix.Kernel.SetTheory V]
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
     (cap : n ≤ 2 ^ 64) (cost : c.total budget ≤ n)
-    (d : Digest8) {last : Statement G}
+    (d : Digest16) {last : Statement G}
     (chain : UniformChain n δ (leaf c key idx rowCap d) budget last Q 8)
     (A : Machine G Q) :
     A.prob (fun H p => last.accepted H p ∧ ¬ IxVMCompiledConclusion V d) ≤

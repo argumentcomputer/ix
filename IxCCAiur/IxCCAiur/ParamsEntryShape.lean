@@ -5,7 +5,7 @@ import IxCC.Src.AutoHints
 /-! # Checked layouts for the IxVM parameter record and public digest
 
 A temporary FIR caller supplies examples of each constructor. Only certificates accepted by the
-shape checker on the original program can reach lowering. The public reader has eight field
+shape checker on the original program can reach lowering. The public reader has sixteen field
 arguments and enforces the UInt32 range of each before invoking its structured target.
 -/
 
@@ -31,13 +31,13 @@ private def paramsSeedWithNames? (named : Std.HashMap String Ixon.Address) (src 
   let ciProdMk   ← lookupCi "Prod.mk" 2
   let ciParamsMk ← lookupCi "IxCCAiur.IxVM.VerifyParams.mk" 7
   let fdRoot ← P.fun? root
-  if fdRoot.params.length != 9 then none
+  if fdRoot.params.length != 17 then none
   let .const rootCid _ := fdRoot.key | none
   let .src ctorCid := ciParamsMk.key | none
   let some (.ctor _ _ paramsCid ..) := src.decl? ctorCid | none
   let natCid ← src.known.nat
   let decl ← src.decl? rootCid
-  unless StructuredEntry.matchesSignature natCid (paramsCid :: List.replicate 8 natCid) decl.type do none
+  unless StructuredEntry.matchesSignature natCid (paramsCid :: List.replicate 16 natCid) decl.type do none
   let seedBody : Fir.Code :=
     .bind 1 (.ctor ciByteNil []) <|
     .bind 2 (.ctor ciByteCons [.lit (.nat 255), .var 1]) <|
@@ -49,7 +49,7 @@ private def paramsSeedWithNames? (named : Std.HashMap String Ixon.Address) (src 
     .bind 8 (.ctor ciListNil []) <|
     .bind 9 (.ctor ciListCons [.var 7, .var 8]) <|
     .bind 10 (.ctor ciParamsMk [.var 2, .var 6, .var 6, .var 6, .var 6, .var 9, .var 6]) <|
-    .tcall root (.var 10 :: List.replicate 8 StructuredEntry.u32FieldSeed)
+    .tcall root (.var 10 :: List.replicate 16 StructuredEntry.u32FieldSeed)
   pure { key := .const 0 [], params := [(0, .tobj)], body := seedBody, vars := 11, joins := 0 }
 
 /-- Infer the selected root's parameter shapes from a pre-extracted name map, then discard the
@@ -58,7 +58,7 @@ def inferWithNames (named : Std.HashMap String Ixon.Address) (src : Src.Program)
     (P : Fir.Program) (root : Fir.FunId) :
     Except String (Fir.Shape.ShapeCert × String) := do
   let some seed := paramsSeedWithNames? named src P root
-    | throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat⁸ → Nat"
+    | throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat¹⁶ → Nat"
   let (cert, diag) ← StructuredEntry.inferWithSeed src P seed
   return (cert, s!"VerifyParams seed checked ({diag})")
 
@@ -67,7 +67,7 @@ def infer (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (root : Fir.
     Except String (Fir.Shape.ShapeCert × String) :=
   match (Src.AutoHints.extractNamedMap env).toOption with
   | some named => inferWithNames named src P root
-  | none => throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat⁸ → Nat"
+  | none => throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat¹⁶ → Nat"
 
 private def layoutSummary (cert : Fir.Shape.ShapeCert) (root : Fir.FunId) : String := Id.run do
   let sig := cert.fn root
@@ -87,7 +87,7 @@ def descriptor (P : Fir.Program) (cert : Fir.Shape.ShapeCert) (root : Fir.FunId)
   match ParamsDesc.ofProgram? P cert root with
   | some d => .ok d
   | none =>
-    .error s!"params-entry: f{root} does not match the VerifyParams record and eight UInt32 words: {layoutSummary cert root}"
+    .error s!"params-entry: f{root} does not match the VerifyParams record and sixteen UInt32 words: {layoutSummary cert root}"
 
 /-- An installed reader must have the checked alias layout even after representation-changing passes. -/
 def install (P : Fir.Program) (cert : Fir.Shape.ShapeCert) (sched : Schedule.CircuitSchedule)
@@ -96,7 +96,7 @@ def install (P : Fir.Program) (cert : Fir.Shape.ShapeCert) (sched : Schedule.Cir
   let some target := lp.program.functions.find? (·.name == funName root)
     | throw s!"params-entry: lowered root f{root} is missing"
   let ty := ParamsEntry.wrapPtrTy desc.params.isPtr (.named (TypedRep.dataName desc.params.dataId) [])
-  unless target.typeParams.isEmpty && target.params.map Prod.snd == (ty :: List.replicate 8 (.field : Ty)) &&
+  unless target.typeParams.isEmpty && target.params.map Prod.snd == (ty :: List.replicate 16 (.field : Ty)) &&
       target.result == .field do
     throw s!"params-entry: f{root} lowered signature differs from the checked descriptor: {reprStr target.params}, result={reprStr target.result}"
   let reference := TypedLower.dataDecls { P, cert, feat := TypedRep.scanFeatures P, sched }

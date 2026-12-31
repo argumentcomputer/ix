@@ -110,15 +110,19 @@ def address_from_fields := aiur_fn⟦
     }
 ⟧
 
-  -- Pack bytes 0..31 of a 64-byte `B2M16` digest as eight little-endian `u32` Goldilocks fields,
+  -- Pack all 64 bytes of a `B2M16` digest as sixteen little-endian `u32` Goldilocks fields,
   -- matching `IxVM.Refinement.packDigest` and `IxVM.ClaimHarness.packedDigestKey`.
 def pack_digest := aiur_fn⟦
-  fn pack_digest(d: Blake2b512::Digest64) -> [Field; 8] {
+  fn pack_digest(d: Blake2b512::Digest64) -> [Field; 16] {
       [
         Blake2b512::lo32(d[0]), Blake2b512::hi32(d[0]),
         Blake2b512::lo32(d[1]), Blake2b512::hi32(d[1]),
         Blake2b512::lo32(d[2]), Blake2b512::hi32(d[2]),
-        Blake2b512::lo32(d[3]), Blake2b512::hi32(d[3])
+        Blake2b512::lo32(d[3]), Blake2b512::hi32(d[3]),
+        Blake2b512::lo32(d[4]), Blake2b512::hi32(d[4]),
+        Blake2b512::lo32(d[5]), Blake2b512::hi32(d[5]),
+        Blake2b512::lo32(d[6]), Blake2b512::hi32(d[6]),
+        Blake2b512::lo32(d[7]), Blake2b512::hi32(d[7])
       ]
     }
 ⟧

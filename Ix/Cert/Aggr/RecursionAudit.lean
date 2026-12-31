@@ -107,14 +107,14 @@ end LeafStatement
 
 /-- info: 'Ix.Cert.Aggr.RecursionIx.leafHolds_of_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.leafHolds_of_good
-/-- info: 'Ix.Cert.Aggr.RecursionIx.checked_hyps' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.RecursionIx.checked_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.checked_hyps
 
 /-! ## The deployed key bytes -/
 
-/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_false_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_false_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_false_false
-/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify
 /-- info: 'Ix.Cert.Aggr.RecursionDeployed.deployed_family' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.deployed_family
@@ -123,16 +123,16 @@ end LeafStatement
 
 /-! ## The key decoder is canonical -/
 
-/-- info: 'Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey
-/-- info: 'Cryptix.CertiFRI.P3.Wire.decodeKey_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Wire.decodeKey_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Cryptix.CertiFRI.P3.Wire.decodeKey_injective
-/-- info: 'Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith
 
 /-! ## The IxVM consumer statement of a leaf -/
 
-/-- info: 'Ix.Cert.Aggr.RecursionConsumer.nodeAt_snoc' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.Aggr.RecursionConsumer.nodeAt_snoc' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionConsumer.nodeAt_snoc
 /-- info: 'Ix.Cert.Aggr.RecursionConsumer.leafFacts_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionConsumer.leafFacts_of_accepted
@@ -177,9 +177,9 @@ fun kA kV idx children n₀ d l =>
                       Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV nA ∧
                         Ix.Cert.IxVMBridge.ClaimsFor idx dA nA.2.1 ∧ ¬Ix.Cert.IxVMBridge.Consumer2 dA dB -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.RecursionConsumer.ConsumerFails
-/-- info: def Ix.Cert.Aggr.RecursionConsumer.ConsumerHolds : Ix.Cert.IxVMBridge.Digest8 → Prop :=
+/-- info: def Ix.Cert.Aggr.RecursionConsumer.ConsumerHolds : Ix.Cert.IxVMBridge.Digest16 → Prop :=
 fun d =>
-  ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
+  ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest16 → Prop),
     IxVM.Refinement.CircuitSound P →
       ∃ value heap calls,
         Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim [IxVM.Refinement.digestValue d]
@@ -300,7 +300,7 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
   {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
   {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx)
   {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
-  {d : Ix.Cert.IxVMBridge.Digest8},
+  {d : Ix.Cert.IxVMBridge.Digest16},
   Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
       Cryptix.CertiFRI.P3.Goldilocks.toZMod B pre →
     Ix.Cert.MultiStark.Pinned.messagesOk key pre.headers.size pre.messages = true →
@@ -312,7 +312,7 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
               q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Cryptix.CertiFRI.P3.Goldilocks) →
             Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 →
               Ix.Cert.IxVMBridge.batchClaimsFp pre = [Ix.Cert.IxVMBridge.claimFp idx d] →
-                ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
+                ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ix.Cert.IxVMBridge.Digest16 → Prop),
                   IxVM.Refinement.CircuitSound P →
                     ∃ value heap calls,
                       Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim
@@ -325,7 +325,7 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
   IxVM.Consistency.CircuitComposed →
     ∀ {B : Cryptix.CertiFRI.Stark.BatchBounds}
       {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
-      {dB dA : Ix.Cert.IxVMBridge.Digest8},
+      {dB dA : Ix.Cert.IxVMBridge.Digest16},
       Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
           Cryptix.CertiFRI.P3.Goldilocks.toZMod B preB →
         Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
@@ -582,7 +582,7 @@ info: @Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd : ∀ {vkA 
       Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks → ℕ → Ix.Cert.Aggr.Recursion.ByteNode → Prop :=
 fun kA kV sysV TV idx c =>
   Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV c →
-    ∀ (d : Ix.Cert.IxVMBridge.Digest8),
+    ∀ (d : Ix.Cert.IxVMBridge.Digest16),
       Ix.Cert.IxVMBridge.ClaimsFor idx d c.2.1 →
         Ix.Cert.Aggr.RecursionConsumer.LeafFacts kV sysV TV idx d
           (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2).batch.preamble -/
@@ -1928,9 +1928,9 @@ info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal
 
 /-! ## The entry-claim check and gated systems (IX-2, inner-node half) -/
 
-/-- info: 'Ix.Cert.Aggr.Recursion.accepts_gate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Recursion.accepts_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_gate
-/-- info: 'Ix.Cert.Aggr.Recursion.experiment_gate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Recursion.experiment_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.experiment_gate
 /-- info: 'Ix.Cert.Aggr.Recursion.prob_experiment_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_experiment_gate
@@ -1938,15 +1938,15 @@ info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_accepted_gate_le
 /-- info: 'Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_gate
-/-- info: 'Ix.Cert.Aggr.Recursion.accepts_recSystem_gate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Recursion.accepts_recSystem_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_recSystem_gate
 /-- info: 'Ix.Cert.Aggr.Recursion.RootKnowledgeAfter.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.RootKnowledgeAfter.gate
 /-- info: 'Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.gate
-/-- info: 'Ix.Cert.Aggr.Recursion.acceptedSound_gate_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Recursion.acceptedSound_gate_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.acceptedSound_gate_iff
-/-- info: 'Ix.Cert.Aggr.Recursion.AcceptedSound.gate' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Recursion.AcceptedSound.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.AcceptedSound.gate
 /-- info: 'Ix.Cert.Aggr.Recursion.RootKnowledgeAfterLoad.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.RootKnowledgeAfterLoad.gate

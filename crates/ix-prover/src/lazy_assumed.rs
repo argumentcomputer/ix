@@ -27,7 +27,7 @@
 
 use aiur::{
   DemandExecution, DemandPlan, Execution,
-  bytecode::{CheckedProgram, Enum, Instruction, Type},
+  bytecode::{CheckedProgram, Constructor, Enum, Instruction, Type},
   field::FieldBackend,
   memory::Memory,
   query::QueryMap,
@@ -459,6 +459,14 @@ fn type_width_with(
   }
 }
 
+/// Real (reachable) constructors of `def`, excluding the synthetic unreachable
+/// `__rom_pad` constructor appended by `IxCCAiur.Driver.coalesceColdRomEnums`
+/// to pad cold ROM enum widths. Note that `def.constructors.len() > 1` still
+/// determines whether a runtime tag word is present in memory.
+fn real_constructors(def: &Enum) -> Vec<&Constructor> {
+  def.constructors.iter().filter(|c| c.name != "__rom_pad").collect()
+}
+
 /// Maximum live payload width across constructors of an `Option`-like result
 /// type. Returns `0` for `Option Unit` (whose `some` payload is 0-width `Unit`,
 /// or a tag-only `Field`) and `>= 1` for `Option (Nat × ConstantInfo)` / boxed
@@ -486,15 +494,16 @@ fn option_some_payload_width<'a>(
           return 1;
         };
         let def = &enums[idx];
-        if def.constructors.len() == 1 {
-          let mut live = def.constructors[0]
+        let real = real_constructors(def);
+        if real.len() == 1 {
+          let mut live = real[0]
             .fields
             .iter()
             .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
           match (live.next(), live.next()) {
             (Some(only), None) => ty = only,
             _ => {
-              return def.constructors[0]
+              return real[0]
                 .fields
                 .iter()
                 .map(|t| type_width_with(t, enum_index, enum_widths))
@@ -502,8 +511,7 @@ fn option_some_payload_width<'a>(
             },
           }
         } else {
-          return def
-            .constructors
+          return real
             .iter()
             .map(|c| {
               c.fields
@@ -642,10 +650,11 @@ fn unwrap_single_wrappers_with<'a>(
           break;
         };
         let def = &enums[idx];
-        if def.constructors.len() != 1 {
+        let real = real_constructors(def);
+        if real.len() != 1 {
           break;
         }
-        let mut live = def.constructors[0]
+        let mut live = real[0]
           .fields
           .iter()
           .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
@@ -676,11 +685,12 @@ fn struct_live_fields_with<'a>(
     ),
     Type::Enum { name } => {
       let def = enums.get(*enum_index.get(name)?)?;
-      if def.constructors.len() != 1 {
+      let real = real_constructors(def);
+      if real.len() != 1 {
         return None;
       }
       Some(
-        def.constructors[0]
+        real[0]
           .fields
           .iter()
           .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
@@ -704,16 +714,17 @@ fn is_scalar_nat_ty_with(
       let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
         return false;
       };
+      let real = real_constructors(def);
       // Accepts `BigNat` (`small(Field) | big(Ptr)`) or Peano `Nat` (`zero | succ`).
-      def.constructors.len() == 2
-        && def.constructors.iter().all(|c| {
+      real.len() == 2
+        && real.iter().all(|c| {
           c.fields
             .iter()
             .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
             .count()
             <= 1
         })
-        && def.constructors.iter().any(|c| {
+        && real.iter().any(|c| {
           let mut live = c
             .fields
             .iter()
@@ -743,12 +754,13 @@ fn is_nat_val_ty_with(
   let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
     return false;
   };
-  if def.constructors.len() != 2 {
+  let real = real_constructors(def);
+  if real.len() != 2 {
     return false;
   }
   let mut has_nil = false;
   let mut has_cons = false;
-  for ctor in &def.constructors {
+  for ctor in real {
     let live: Vec<&Type> = ctor
       .fields
       .iter()
@@ -824,14 +836,15 @@ fn radix_trie_leaf_val_ty_with<'a>(
     return None;
   };
   let def = enums.get(*enum_index.get(name)?)?;
-  if def.constructors.len() != 4 {
+  let real = real_constructors(def);
+  if real.len() != 4 {
     return None;
   }
   let mut has_empty = false;
   let mut has_bucket = false;
   let mut leaf_val: Option<&'a Type> = None;
   let mut has_branch = false;
-  for ctor in &def.constructors {
+  for ctor in real {
     let live: Vec<&Type> = ctor
       .fields
       .iter()
@@ -872,12 +885,13 @@ fn is_digest_list_ty_with(
   let Some(def) = enum_index.get(name).and_then(|&i| enums.get(i)) else {
     return false;
   };
-  if def.constructors.len() != 2 {
+  let real = real_constructors(def);
+  if real.len() != 2 {
     return false;
   }
   let mut has_nil = false;
   let mut has_cons = false;
-  for ctor in &def.constructors {
+  for ctor in real {
     let live: Vec<&Type> = ctor
       .fields
       .iter()
@@ -910,12 +924,13 @@ fn option_some_fields_with<'a>(
     return None;
   };
   let def = enums.get(*enum_index.get(name)?)?;
-  if def.constructors.len() != 2 {
+  let real = real_constructors(def);
+  if real.len() != 2 {
     return None;
   }
   let mut has_none = false;
   let mut some_fields: Option<Vec<&'a Type>> = None;
-  for ctor in &def.constructors {
+  for ctor in real {
     let live: Vec<&Type> = ctor
       .fields
       .iter()
@@ -975,10 +990,11 @@ fn locate_pure_verify_store<W>(
   // `AddrNatTrie` field (`hints`) whose leaf value is scalar `Nat`.
   let mut store_match: Option<(Type, Type, Type)> = None;
   for e in enums {
-    if e.constructors.len() != 1 {
+    let real = real_constructors(e);
+    if real.len() != 1 {
       continue;
     }
-    let live: Vec<&Type> = e.constructors[0]
+    let live: Vec<&Type> = real[0]
       .fields
       .iter()
       .filter(|t| type_width_with(t, enum_index, enum_widths) > 0)
@@ -1244,12 +1260,12 @@ impl FinalTrieLocator {
         Type::Enum { name } => enum_index
           .get(name)
           .and_then(|&i| enums.get(i))
-          .is_some_and(|e| e.constructors.len() == 1),
+          .is_some_and(|e| real_constructors(e).len() == 1),
         Type::Ptr { target } => match target.as_ref() {
           Type::Enum { name } => enum_index
             .get(name)
             .and_then(|&i| enums.get(i))
-            .is_some_and(|e| e.constructors.len() == 1),
+            .is_some_and(|e| real_constructors(e).len() == 1),
           _ => false,
         },
         Type::Tuple { .. } => true,
@@ -1639,8 +1655,14 @@ impl FinalTrieLocator {
         },
         Type::Enum { name } => {
           let def = self.enum_def(name)?;
-          if def.constructors.len() == 1 {
-            let live: Vec<&Type> = def.constructors[0]
+          let real = real_constructors(def);
+          if real.len() == 1 {
+            let payload = if def.constructors.len() == 1 {
+              words
+            } else {
+              words.get(1..)?
+            };
+            let live: Vec<&Type> = real[0]
               .fields
               .iter()
               .filter(|t| self.type_width(t) > 0)
@@ -1648,10 +1670,10 @@ impl FinalTrieLocator {
             if live.len() == 1 {
               let inner = live[0];
               let iw = self.type_width(inner);
-              if words.len() < iw {
+              if payload.len() < iw {
                 return None;
               }
-              words = &words[..iw];
+              words = &payload[..iw];
               ty = inner;
               continue;
             }
@@ -1713,14 +1735,21 @@ impl FinalTrieLocator {
     words: &[B::Element],
   ) -> Option<[u8; 32]> {
     let (cur_ty, cur_words) = self.deref_and_unwrap(field, mem, ty, words)?;
-    let items: &[Type] = match cur_ty {
-      Type::Tuple { items } => items.as_slice(),
-      Type::Enum { name } => self
-        .enum_def(name)
-        .filter(|d| d.constructors.len() == 1)?
-        .constructors[0]
-        .fields
-        .as_slice(),
+    let (items, cur_words): (&[Type], &[B::Element]) = match cur_ty {
+      Type::Tuple { items } => (items.as_slice(), cur_words),
+      Type::Enum { name } => {
+        let def = self.enum_def(name)?;
+        let real = real_constructors(def);
+        if real.len() != 1 {
+          return None;
+        }
+        let payload = if def.constructors.len() == 1 {
+          cur_words
+        } else {
+          cur_words.get(1..)?
+        };
+        (real[0].fields.as_slice(), payload)
+      },
       _ => return None,
     };
     let live: Vec<&Type> =
@@ -1764,32 +1793,40 @@ impl FinalTrieLocator {
     // Fast path: flat 64-byte (`[UInt8::U8; 64]` / `[Field; 64]`), 2-half
     // `Addr64 { lo: DigestWords, hi: DigestWords }`, or flat 16x32-bit
     // (`[Field; 16]`) representation.
-    let flat_fields: Option<&[Type]> = match cur_ty {
-      Type::Tuple { items } => Some(items.as_slice()),
-      Type::Enum { name } => self
-        .enum_def(name)
-        .filter(|d| d.constructors.len() == 1)
-        .map(|d| d.constructors[0].fields.as_slice()),
+    let flat_fields: Option<(&[Type], &[B::Element])> = match cur_ty {
+      Type::Tuple { items } => Some((items.as_slice(), cur_words)),
+      Type::Enum { name } => self.enum_def(name).and_then(|d| {
+        let real = real_constructors(d);
+        if real.len() != 1 {
+          return None;
+        }
+        let payload = if d.constructors.len() == 1 {
+          cur_words
+        } else {
+          cur_words.get(1..)?
+        };
+        Some((real[0].fields.as_slice(), payload))
+      }),
       _ => None,
     };
-    if let Some(items) = flat_fields {
+    if let Some((items, flat_words)) = flat_fields {
       let live_items: Vec<&Type> =
         items.iter().filter(|t| self.type_width(t) > 0).collect();
       if live_items.len() == 2 {
         let w0 = self.type_width(live_items[0]);
         let w1 = self.type_width(live_items[1]);
-        if cur_words.len() >= w0 + w1
+        if flat_words.len() >= w0 + w1
           && let Some(lo) = self.decode_digest_words32(
             field,
             mem,
             live_items[0],
-            &cur_words[..w0],
+            &flat_words[..w0],
           )
           && let Some(hi) = self.decode_digest_words32(
             field,
             mem,
             live_items[1],
-            &cur_words[w0..w0 + w1],
+            &flat_words[w0..w0 + w1],
           )
         {
           let mut out = [0u8; 64];
@@ -1801,7 +1838,7 @@ impl FinalTrieLocator {
       if live_items.len() == 64
         && live_items.iter().all(|t| self.type_width(t) == 1)
       {
-        if cur_words.len() < 64 {
+        if flat_words.len() < 64 {
           return None;
         }
         let mut out = [0u8; 64];
@@ -1810,7 +1847,7 @@ impl FinalTrieLocator {
             field,
             mem,
             item_ty,
-            &cur_words[i..i + 1],
+            &flat_words[i..i + 1],
           )?;
           out[i] = u8::try_from(v).ok()?;
         }
@@ -1822,7 +1859,7 @@ impl FinalTrieLocator {
         let mut ok = true;
         for (i, item_ty) in live_items.iter().enumerate() {
           let iw = self.type_width(item_ty);
-          if iw == 0 || cur_words.len() < off + iw {
+          if iw == 0 || flat_words.len() < off + iw {
             ok = false;
             break;
           }
@@ -1830,7 +1867,7 @@ impl FinalTrieLocator {
             field,
             mem,
             item_ty,
-            &cur_words[off..off + iw],
+            &flat_words[off..off + iw],
           ) else {
             ok = false;
             break;
@@ -2113,7 +2150,7 @@ impl FinalTrieLocator {
       return None;
     };
     let def = self.enum_def(name)?;
-    if def.constructors.len() != 2 {
+    if real_constructors(def).len() != 2 {
       return None;
     }
     let tag =
@@ -2130,14 +2167,21 @@ impl FinalTrieLocator {
         }
         let (pair_ty, pair_words) =
           self.deref_and_unwrap(field, mem, only, &payload[..pw])?;
-        let pair_fields: &[Type] = match pair_ty {
-          Type::Tuple { items } => items.as_slice(),
+        let (pair_fields, pair_words): (&[Type], &[B::Element]) = match pair_ty
+        {
+          Type::Tuple { items } => (items.as_slice(), pair_words),
           Type::Enum { name } => {
             let pdef = self.enum_def(name)?;
-            if pdef.constructors.len() != 1 {
+            let preal = real_constructors(pdef);
+            if preal.len() != 1 {
               return None;
             }
-            pdef.constructors[0].fields.as_slice()
+            let ppayload = if pdef.constructors.len() == 1 {
+              pair_words
+            } else {
+              pair_words.get(1..)?
+            };
+            (preal[0].fields.as_slice(), ppayload)
           },
           _ => return None,
         };
@@ -2180,14 +2224,20 @@ impl FinalTrieLocator {
   ) -> Option<(&'a Type, &'a [B::Element])> {
     let (ty, words) =
       self.deref_and_unwrap(field, mem, struct_ty, struct_words)?;
-    let fields: &[Type] = match ty {
-      Type::Tuple { items } => items.as_slice(),
+    let (fields, words): (&[Type], &[B::Element]) = match ty {
+      Type::Tuple { items } => (items.as_slice(), words),
       Type::Enum { name } => {
         let def = self.enum_def(name)?;
-        if def.constructors.len() != 1 {
+        let real = real_constructors(def);
+        if real.len() != 1 {
           return None;
         }
-        def.constructors[0].fields.as_slice()
+        let payload = if def.constructors.len() == 1 {
+          words
+        } else {
+          words.get(1..)?
+        };
+        (real[0].fields.as_slice(), payload)
       },
       _ => return None,
     };
@@ -2262,20 +2312,29 @@ impl FinalTrieLocator {
               skip = true;
               break;
             };
-            if def.constructors.len() == 1 {
-              let live: Vec<&Type> = def.constructors[0]
+            let real = real_constructors(def);
+            if real.len() == 1 {
+              let Some(payload) = (if def.constructors.len() == 1 {
+                Some(cur_words)
+              } else {
+                cur_words.get(1..)
+              }) else {
+                skip = true;
+                break;
+              };
+              let live: Vec<&Type> = real[0]
                 .fields
                 .iter()
                 .filter(|t| self.type_width(t) > 0)
                 .collect();
               if live.len() == 1 {
                 let iw = self.type_width(live[0]);
-                if cur_words.len() < iw {
+                if payload.len() < iw {
                   skip = true;
                   break;
                 }
                 cur_ty = live[0];
-                cur_words = &cur_words[..iw];
+                cur_words = &payload[..iw];
                 continue;
               }
             }
@@ -2293,7 +2352,7 @@ impl FinalTrieLocator {
       let Some(def) = self.enum_def(name) else {
         continue;
       };
-      if def.constructors.len() != 4 {
+      if real_constructors(def).len() != 4 {
         continue;
       }
       let Some(&tag_word) = cur_words.first() else {

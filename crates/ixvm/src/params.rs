@@ -206,25 +206,26 @@ pub(super) fn register<'a, B: FieldBackend>(
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
-  let claim_key_type = Type::Tuple { items: vec![Type::Field; 8] };
+  let claim_key_type = Type::Tuple { items: vec![Type::Field; 16] };
+  let params_key_type = Type::Tuple { items: vec![Type::Field; 8] };
   let pair_type = Type::Tuple { items: vec![Type::Field; 2] };
   let addr64_type = Type::Tuple { items: vec![Type::Field; 64] };
   let addr_key_type =
     Type::Tuple { items: vec![Type::Field, addr64_type.clone()] };
 
-  let mut seen_claims: FxHashMap<[u64; 8], [u64; 2]> = FxHashMap::default();
+  let mut seen_claims: FxHashMap<[u64; 16], [u64; 2]> = FxHashMap::default();
   let mut claim_spans: Vec<(u64, B::Element)> = Vec::new();
   for entry in claim_entries {
     if entry.key_type != claim_key_type
       || entry.r#type != pair_type
-      || entry.key.len() != 8
+      || entry.key.len() != 16
       || entry.output.len() != 2
     {
       return Err("invalid ixvm.io.claim hint entry signature".into());
     }
     field.decode(&entry.key)?;
     let decoded_out = field.decode(&entry.output)?;
-    let key_arr: [u64; 8] = std::array::from_fn(|i| entry.key[i]);
+    let key_arr: [u64; 16] = std::array::from_fn(|i| entry.key[i]);
     let out = [entry.output[0], entry.output[1]];
     if let Some(&prev) = seen_claims.get(&key_arr) {
       if prev != out {
@@ -359,7 +360,7 @@ pub(super) fn register<'a, B: FieldBackend>(
   channels.insert_fixed::<2, 8>(
     PARAMS_KEY_CHANNEL,
     pair_type.clone(),
-    claim_key_type,
+    params_key_type,
     move |[ch, idx]| {
       let ch = field.try_to_u64(ch)?;
       let idx = parse_index(field, idx, PARAMS_KEY_CHANNEL)?;

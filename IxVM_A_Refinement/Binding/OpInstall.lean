@@ -83,12 +83,11 @@ theorem recordsFor_exists {R : Ixon.Env} (hcomm : AgreesCommitted R) : ∃ E, Re
   · rw [TableInhabit.emptyStore_consts] at h
     cases h
   · rintro ((⟨x, held, bytes, -, hh, -⟩ | ⟨x, held, image, blk, cb, ms, -, hh, -⟩ |
-        ⟨bytes, hpre | hh, -⟩ | ⟨held, bytes, -, hh, -⟩) | ⟨x, held, bytes, -, hh, -⟩ |
+        ⟨bytes, hpre | hh, -⟩) | ⟨x, held, bytes, -, hh, -⟩ |
         ⟨x, held, image, -, ⟨blk, cb, ms, hh, -⟩, -⟩)
     · exact hnh _ hh
     · exact hnh _ hh
     · exact hnp _ _ hpre
-    · exact hnh _ hh
     · exact hnh _ hh
     · exact hnh _ hh
     · exact hnh _ hh

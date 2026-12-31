@@ -148,7 +148,9 @@ fn probe_single_hint(
 #[test]
 fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
   let field = NativeField::<Val>::new();
-  let claim_digest = [10u64, 20, 30, 40, 50, 60, 70, 80];
+  let claim_digest = [
+    10u64, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160,
+  ];
   // Descending addresses distinguish submission order from lexicographic order.
   let addr_c0 = addr_from_seed(0xE3);
   let addr_c1 = addr_from_seed(0x55);
@@ -190,10 +192,11 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
 
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+  let words16 = Type::Tuple { items: vec![Type::Field; 16] };
   let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
   let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
-  let mut b = Builder::new(8);
+  let mut b = Builder::new(16);
   // 1. claim_len(0) == 3, read claim bytes 0..3.
   let zero = b.lit(0);
   let claim_len = b.hint1(PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
@@ -286,7 +289,7 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
     b.assert_eq_lit(tag, expected_tag, "ch3 tag mismatch");
   }
 
-  let program = b.finish(IXVM_ENTRY, 8).check_field::<Val>().unwrap();
+  let program = b.finish(IXVM_ENTRY, 16).check_field::<Val>().unwrap();
   let args = field.decode(&claim_digest).unwrap();
 
   // Path 1: prepare_streams (compact Advice).
@@ -322,7 +325,7 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
   let entries = vec![
     HintEntry {
       channel: "ixvm.io.claim".into(),
-      key_type: words8.clone(),
+      key_type: words16,
       key: claim_digest.to_vec(),
       r#type: pair.clone(),
       output: vec![0, 3],
@@ -445,7 +448,7 @@ fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
 
   // Non-zero key to claim_len fails closed even when channel 0 exists.
   let with_claim_streams = Streams(vec![
-    Stream { channel: 0, key: vec![0; 8], values: vec![1] },
+    Stream { channel: 0, key: vec![0; 16], values: vec![1] },
     Stream { channel: 2, key: addr_key_u64s(&addr), values: vec![1, 2] },
     Stream { channel: 3, key: addr_key_u64s(&addr), values: vec![9] },
   ]);
@@ -466,8 +469,8 @@ fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
   // Non-zero channel-0 offset fails closed on claim_len query.
   let nonzero_off_entries = vec![HintEntry {
     channel: "ixvm.io.claim".into(),
-    key_type: words8.clone(),
-    key: vec![0; 8],
+    key_type: Type::Tuple { items: vec![Type::Field; 16] },
+    key: vec![0; 16],
     r#type: pair.clone(),
     output: vec![4, 1],
   }];
@@ -580,7 +583,9 @@ fn params_explicit_rows_and_legacy_programs_preserve_data_binding() {
 fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
   use std::collections::HashSet;
   let field = NativeField::<Val>::new();
-  let claim_digest = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let claim_digest = [
+    1u64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+  ];
   let addr_c0 = addr_from_seed(0x11);
   let addr_c1 = addr_from_seed(0x22);
   let addr_b0 = addr_from_seed(0x33);

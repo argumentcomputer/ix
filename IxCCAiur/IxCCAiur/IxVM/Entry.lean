@@ -109,8 +109,9 @@ def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
 /-- **Unified pure `VerifyParams` entrypoint (`IxCCAiur.IxVM.verify`)**:
 re-exports the IO-placeholder-free, pure-BLAKE3 verifier over explicit `VerifyParams`
 paired with `ParamsEntrySound.paramsEntryFn` for `IxVM::verify_claim` compilation. -/
-def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
+def verifyPure (p : IxCCAiur.IxVM.VerifyParams)
+    (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) : Nat :=
+  IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-! ## Pure `#guard` Equivalence & Negative-Control Tests -/
 
@@ -122,10 +123,12 @@ def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) 
 #guard entryCheckCoreSlice 1 0 0 0 0 0 0 0 == 1
 #guard entryCheckCoreSlice 0 0 0 0 0 0 0 0 == 0
 
-#guard verifyPure default 0 0 0 0 0 0 0 0 == 0
+#guard verifyPure default 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 == 0
 #guard
   let claim : ByteList := .cons 9 .nil
-  let d := (IxCCAiur.IxVM.b2m16PureAddr64 claim).lo
-  verifyPure { claim } d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 == 0
+  let d := IxCCAiur.IxVM.b2m16PureAddr64 claim
+  verifyPure { claim }
+    d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 == 0
 
 end IxCCAiur.IxVM.Entry

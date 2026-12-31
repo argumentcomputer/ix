@@ -2434,13 +2434,13 @@ theorem bigBoundHookBelow_virtualOrigWorld {skip : List String} {P : Program} {c
     exact hOptG hfun hsz d' hdLt vs ws h r h' hbtvrs hvsOk evOpt
 
 /-- Decidable check that the root function `rootName` in `lpOrig.program.functions` is unbound
-and has parameter types `paramsLowerTy desc :: List.replicate 8 .field`. -/
+and has parameter types `paramsLowerTy desc :: List.replicate 16 .field`. -/
 def checkRootStreamSig (lpOrig : LoweredProgram) (desc : ParamsDesc)
     (boundNames : List String) (rootName : String) : Bool :=
   match lpOrig.program.functions.find? (·.name == rootName) with
   | some fRoot =>
     !boundNames.contains fRoot.name &&
-    (fRoot.params.map Prod.snd == paramsLowerTy desc :: List.replicate 8 .field)
+    (fRoot.params.map Prod.snd == paramsLowerTy desc :: List.replicate 16 .field)
   | none => false
 
 omit [Field F] [DecidableEq F] in
@@ -2450,7 +2450,7 @@ theorem checkRootStreamSig_sound {lpOrig : LoweredProgram} {desc : ParamsDesc}
     ∃ fRoot ∈ lpOrig.program.functions,
       fRoot.name = rootName ∧
       fRoot.name ∉ boundNames ∧
-      fRoot.params.map Prod.snd = paramsLowerTy desc :: List.replicate 8 .field := by
+      fRoot.params.map Prod.snd = paramsLowerTy desc :: List.replicate 16 .field := by
   unfold checkRootStreamSig at h
   cases hf : lpOrig.program.functions.find? (·.name == rootName) with
   | none => rw [hf] at h; cases h
@@ -2470,49 +2470,53 @@ exact-depth-`dRoot` root evaluation on `ParamsRel` in `wOrig`, preserving `Shado
 depth slack, **+0** ROM slack). -/
 theorem evalFnN_root_paramsStream_backward_N {lpOrig : LoweredProgram} {desc : ParamsDesc}
     {closed boundNames extSet : List String} {wOpt wOrig : World F}
-    {root : FunId} {dRoot : Nat} {p : VerifyParams} {dig : IxCCAiur.IxVM.Wire.DigestWords}
+    {root : FunId} {dRoot : Nat} {p : VerifyParams} {dig : IxCCAiur.IxVM.Wire.Addr64}
     {vpOpt : SourceValue F} {hOpt1 hOpt' : Heap F}
     (hBridge : StreamWorldBridgeN lpOrig.program desc.byteListDesc closed boundNames extSet wOpt wOrig)
     (hDescEnums : checkParamsDescEnums lpOrig.program.enums desc = true)
     (hRootSig : checkRootStreamSig lpOrig desc boundNames (funName root) = true)
     (hStream : ParamsStreamRel desc hOpt1 p vpOpt)
     (evOpt : EvalFnN wOpt dRoot (qualified (funName root))
-      (vpOpt :: (digestToFields (F := F) dig).map .field) hOpt1 (.field 1) hOpt') :
+      (vpOpt :: (addr64ToFields (F := F) dig).map .field) hOpt1 (.field 1) hOpt') :
     ∃ hOrig1 hOrig' vpOrig,
       ParamsRel desc hOrig1 p vpOrig ∧
       ShadowHeap desc.byteListDesc hOpt' hOrig' ∧
       EvalFnN wOrig dRoot (qualified (funName root))
-        (vpOrig :: (digestToFields (F := F) dig).map .field) hOrig1 (.field 1) hOrig' := by
+        (vpOrig :: (addr64ToFields (F := F) dig).map .field) hOrig1 (.field 1) hOrig' := by
   obtain ⟨fRoot, hfRoot, hRootNm, _, hParamsEq⟩ := checkRootStreamSig_sound hRootSig
   obtain ⟨hOrig1, vpOrig, hPRel, hSRel, hTyVp, hsh1⟩ :=
     exists_paramsRel_streamValRel_of_paramsStreamRel (closed := closed) hDescEnums hStream
   have hDigRel : List.Forall₂ (StreamValRel desc.byteListDesc hOpt1 hOrig1)
-      ((digestToFields (F := F) dig).map .field) ((digestToFields (F := F) dig).map .field) := by
+      ((addr64ToFields (F := F) dig).map .field) ((addr64ToFields (F := F) dig).map .field) := by
     let rec aux : ∀ xs : List F,
         List.Forall₂ (StreamValRel desc.byteListDesc hOpt1 hOrig1) (xs.map .field) (xs.map .field)
       | [] => .nil
       | x :: rest => .cons (.field x) (aux rest)
-    exact aux (digestToFields (F := F) dig)
+    exact aux (addr64ToFields (F := F) dig)
   have hDigTy : List.Forall₂ (ValHasAbsTy2 desc.byteListDesc lpOrig.program.enums closed hOpt1)
-      (absTyOfLowerList lpOrig.program.enums (List.replicate 8 .field))
-      ((digestToFields (F := F) dig).map .field) := by
-    rcases dig with ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩
-    simp only [digestToFields, digestToNats, List.replicate, absTyOfLowerList, absTyOfLower]
+      (absTyOfLowerList lpOrig.program.enums (List.replicate 16 .field))
+      ((addr64ToFields (F := F) dig).map .field) := by
+    rcases dig with ⟨⟨w0, w1, w2, w3, w4, w5, w6, w7⟩, ⟨w8, w9, w10, w11, w12, w13, w14, w15⟩⟩
+    simp only [addr64ToFields, addr64ToNats, List.replicate, absTyOfLowerList, absTyOfLower]
     exact .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
+      .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
+      .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
+      .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
+      .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
       .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
       .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) <|
       .cons (.noD rfl (.field _)) <| .cons (.noD rfl (.field _)) .nil
   have hRelArgs : List.Forall₂ (StreamValRel desc.byteListDesc hOpt1 hOrig1)
-      (vpOpt :: (digestToFields (F := F) dig).map .field)
-      (vpOrig :: (digestToFields (F := F) dig).map .field) :=
+      (vpOpt :: (addr64ToFields (F := F) dig).map .field)
+      (vpOrig :: (addr64ToFields (F := F) dig).map .field) :=
     .cons hSRel hDigRel
   have hTyArgs : List.Forall₂ (ValHasAbsTy2 desc.byteListDesc lpOrig.program.enums closed hOpt1)
       (absTyOfLowerList lpOrig.program.enums (fRoot.params.map Prod.snd))
-      (vpOpt :: (digestToFields (F := F) dig).map .field) := by
+      (vpOpt :: (addr64ToFields (F := F) dig).map .field) := by
     rw [hParamsEq]
     exact .cons hTyVp hDigTy
   have evOpt' : EvalFnN wOpt dRoot (qualified fRoot.name)
-      (vpOpt :: (digestToFields (F := F) dig).map .field) hOpt1 (.field 1) hOpt' := by
+      (vpOpt :: (addr64ToFields (F := F) dig).map .field) hOpt1 (.field 1) hOpt' := by
     rwa [hRootNm]
   obtain ⟨rOrig, hOrig', evOrig, _, _, hRelR, _, hsh'⟩ :=
     rewriteByteListProgram_backward_N hBridge hfRoot hRelArgs hTyArgs hsh1 evOpt'

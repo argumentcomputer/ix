@@ -194,22 +194,22 @@ def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   commitPowBits := 0
   queryPowBits := 20
   maxDeg := 23
-  maxCircs := 247
-  maxWidth := 2382
+  maxCircs := 288
+  maxWidth := 8192
   maxC := 5242
   maxZ := 26843545600
-  maxCoset := 8486855376896
-  maxRows := 131000778752
-  maxItems := 2199023255552
-  maxLen := 140
+  maxCoset := 9895604649984
+  maxRows := 160000000000
+  maxItems := 4398046511104
+  maxLen := 264
   maxTensorChallenges := 26
 
 /-- Concrete shape ceiling for `ixvm-2p23` up to `4,096` shards, pinned definitionally to
 `Ix.Cert.Security.IxVm2p23_4096ShShape`. -/
 def ixVm2p23_4096ShCeiling : InnerV6ShapeCeiling :=
   { ixVm2p23_64ShCeiling with
-    maxRows := 8384049840128
-    maxItems := 140737488355328 }
+    maxRows := 10240000000000
+    maxItems := 281474976710656 }
 
 /-- Definitional equality (`rfl`): `ixVm2p23_64ShCeiling` matches `IxVm2p23_64ShShape`
 in `Ix.Cert.Security.SecurityAudit` on every single ceiling parameter. -/
@@ -523,11 +523,11 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.release05_ep1_balanced_shipped_ok
 
-/-- info: 'Ix.Cert.Security.ParamBridge.ixVm2p23_64ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ParamBridge.ixVm2p23_64ShCeiling_eq_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ixVm2p23_64ShCeiling_eq_shape
 
-/-- info: 'Ix.Cert.Security.ParamBridge.ixVm2p23_4096ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ParamBridge.ixVm2p23_4096ShCeiling_eq_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ixVm2p23_4096ShCeiling_eq_shape
 
@@ -539,11 +539,11 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ixVm2p23_4096ShCeiling_tensor_ok
 
-/-- info: 'Ix.Cert.Security.ParamBridge.ixVmC2p23_64ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ParamBridge.ixVmC2p23_64ShCeiling_eq_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ixVmC2p23_64ShCeiling_eq_shape
 
-/-- info: 'Ix.Cert.Security.ParamBridge.ixVmC2p23_4096ShCeiling_eq_shape' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.ParamBridge.ixVmC2p23_4096ShCeiling_eq_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ixVmC2p23_4096ShCeiling_eq_shape
 

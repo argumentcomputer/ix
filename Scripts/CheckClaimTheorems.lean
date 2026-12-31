@@ -217,7 +217,7 @@ run_cmd do
         checked := checked.insert n
   for required in [`IxVM.Refinement.Endpoint.circuitComposed,
       `Ix.Cert.Aggr.aggregated_root_catalog_sound,
-      `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+      `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked,
       `Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond,
       `Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone,
       `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone,

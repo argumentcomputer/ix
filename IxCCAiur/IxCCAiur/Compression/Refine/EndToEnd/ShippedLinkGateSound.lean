@@ -158,18 +158,18 @@ theorem hyps_of_ok
       Pinned.keyedBaseOk key = true ∧
       Pinned.keyedPlainOk key = true ∧
       Pinned.noFixedOk key = false ∧
-      rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+      rootChecksFields16B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
       checkCompiledIxVMKeyPinPerChip pc ex pins.packageBytes (encodeKey key)
         (IxCC.AiurBackend.ShippedLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest = true ∧
       fixedTraceOk sys
         (FixedTables.fixedTrace sys
           (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
-      pc.cert.compiled.inlined.program.functions.length = 1710 ∧
+      pc.cert.compiled.inlined.program.functions.length = 1706 ∧
       pc.cert.compiled.inlined.maxExpandDepth = 5 ∧
       activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
       activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
       effectiveRomDepthBound pc.cert.compiled.system
-        pc.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 ∧
+        pc.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 ∧
       key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
       key.params.queryPowBits = 20 := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv, hLinked,
@@ -257,11 +257,12 @@ theorem shipped_link_gate_single_run
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -292,7 +293,7 @@ theorem shipped_link_gate_single_run
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
                 ¬ IxVMVSetFullLeafConclusion hΩ d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -324,11 +325,12 @@ theorem shipped_link_gate_two_run
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -361,7 +363,7 @@ theorem shipped_link_gate_two_run
           let p := prob (fun out l =>
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8,
+              ∃ dB dA : Digest16,
                 ClaimsFor 0 dB (outB out.1.2.1).1 ∧
                 ClaimsFor 0 dA (outA out.1.2.1).1 ∧
                 ¬ IxVMVSetFullTwoRunConclusion hΩ dA dB)
@@ -397,11 +399,12 @@ theorem shipped_link_gate_single_run_fidelity
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)} {pCfg : PerChipConfig}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -432,7 +435,7 @@ theorem shipped_link_gate_single_run_fidelity
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
                 ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -448,13 +451,13 @@ theorem shipped_link_gate_single_run_fidelity
   have hmono :
       prob (fun r l =>
           AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+          ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
             ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d)
         (byteExperiment verifyM (keyedAdversary key sys T adv)
           fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
       prob (fun r l =>
           AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
-          ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+          ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
             ¬ IxVMVSetFullLeafConclusion hΩ d)
         (byteExperiment verifyM (keyedAdversary key sys T adv)
           fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] :=
@@ -508,15 +511,15 @@ theorem v7Hyps_of_shippedV7LinkGate
     l.boundFunIds.length = 29 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     vcert.vplan.checkValid = true ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     IxCC.AiurBackend.ShippedLinkGate.checkPinV7B2M16Metadata pins.pin pins.keysText = true ∧
-    rootChecksFields8B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
-    vcert.base.compiled.inlined.program.functions.length = 1710 ∧
+    rootChecksFields16B vcert.base (callableIndexFast (certBytecodeOf vcert.base ex)) 0 = true ∧
+    vcert.base.compiled.inlined.program.functions.length = 1706 ∧
     vcert.base.compiled.inlined.maxExpandDepth = 5 ∧
     activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
     activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
     effectiveRomDepthBound vcert.base.compiled.system
-      vcert.base.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 ∧
+      vcert.base.specialized.program.enums 1 (2 ^ 39) = 29279994647674880 ∧
     ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
       IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries ∧
@@ -546,7 +549,7 @@ theorem v7Hyps_of_shippedV7LinkGate
   have hNoTmpEq : fr.origRootCount = none := Option.isNone_iff_eq_none.mp hNoTmp
   have hBound29 := (IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29_sound hLinked29).1
   rw [Bool.and_eq_true] at hVec
-  have hV40 : vcert.entries.length = 40 := eq_of_beq hVec.2
+  have hV41 : vcert.entries.length = 41 := eq_of_beq hVec.2
   cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
   | none => rw [hdk] at hV7Key; exact nomatch hV7Key
   | some k =>
@@ -557,7 +560,7 @@ theorem v7Hyps_of_shippedV7LinkGate
     have hNumQ : IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries := by
       simp [IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries, hdk]
     exact ⟨hNoTmpEq, eq_of_beq hAlCount, hStrict, hLinked29, hBound29,
-      vcert.validLanesCapped, vcert.valid, hV40, hPinMeta, hroot,
+      vcert.validLanesCapped, vcert.valid, hV41, hPinMeta, hroot,
       eq_of_beq hCount, eq_of_beq hExpand, eq_of_beq hSlope, eq_of_beq hSlack, eq_of_beq hRom,
       k, rfl, hNumQ, hFri, hCdhzV7, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
       hMaxDegEq, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩
@@ -586,9 +589,9 @@ theorem shippedV7LinkGate_sound
     {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
     (hOk : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vkV7Bytes pins = true)
     {rowCap : Nat} (hrowCap : rowCap ≤ 2 ^ 39)
-    (hProg : VerifiedIxVMProgramFields8BoundedWithCap rowCap
+    (hProg : VerifiedIxVMProgramFields16BoundedWithCap rowCap
       l.prepared.environment.source l.entry vcert.base)
-    {d8 : Digest8}
+    {d16 : Digest16}
     {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
     (signed : Aiur.Circuit.Erasure.Signed vcert.base.compiled.system ⟨l.entry, wires, output⟩)
     {root : Aiur.Circuit.Message Fp}
@@ -596,7 +599,7 @@ theorem shippedV7LinkGate_sound
       Aiur.Circuit.Erasure.message vcert.base.compiled.system ⟨l.entry, wires, output⟩)
     (outside : root.channel ∉ vcert.base.cfg.names)
     (arguments : Aiur.DecodesValues vcert.base.specialized.program.enums wires
-      (Aiur.entryValues ((List.ofFn d8).map .field)))
+      (Aiur.entryValues ((List.ofFn d16).map .field)))
     (decoded : output.decode vcert.base.specialized.program.enums = some (.tuple []))
     (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
     (names : (Aiur.Tiling.Grouped.circuitNames vcert.vplan.base).Nodup)
@@ -630,7 +633,7 @@ theorem shippedV7LinkGate_sound
     (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
       (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
     l.boundFunIds.length = 29 ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
@@ -649,9 +652,9 @@ theorem shippedV7LinkGate_sound
         some k.vkDigest64.toBytes) ∧
     (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
-    Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d8 := by
+    Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ d16 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  obtain ⟨_, _, _, _, hBound29, hLanes, hValid, hV40, _, _, _, _, _, _, _,
+  obtain ⟨_, _, _, _, hBound29, hLanes, hValid, hV41, _, _, _, _, _, _, _,
     k, hdk, hNumQ, _, hCdhz, _, hlb3, hmla4, hlfp8, hq187, hqpow28, _, _, hMaxDeg25,
     hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩ :=
     v7Hyps_of_shippedV7LinkGate hOk
@@ -683,11 +686,11 @@ theorem shippedV7LinkGate_sound
   cases hrep
   rename_i hnil
   cases hnil
-  obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
+  obtain ⟨p, hOkP, hv⟩ := hProg d16 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
   have hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
-      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8 :=
+      (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d16 :=
     ixvmCompiledConclusion_of_verify_eq_one Ix.Kernel.VSet.{u} hOkP hv
-  exact ⟨hBound29, hV40, hLanes,
+  exact ⟨hBound29, hV41, hLanes,
     ⟨k, hdk, hNumQ, hCdhz, hlb3, hmla4, hlfp8, hq187, hqpow28, hMaxDeg25,
       hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩,
     hromValid,
@@ -724,7 +727,7 @@ theorem shippedV7LinkGate_exportTraceSectionWithVectorize_sound
       physical original cfg measures bytecode groups vectorize autoVectorize rowCounts replays
       blowup? extDegree? = .ok (trace, decisions)) :
     l.boundFunIds.length = 29 ∧
-    vcert.entries.length = 40 ∧
+    vcert.entries.length = 41 ∧
     vcert.vplan.checkValidLanesCapped = true ∧
     (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
       Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧

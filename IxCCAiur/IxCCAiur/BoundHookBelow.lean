@@ -124,11 +124,11 @@ open IxCC.AiurBackend.FirPassCompose
 open IxCC.AiurBackend.WitnessIO (IxVMIOWorld)
 open IxCC.AiurBackend.ParamsEntry
   (ParamsDesc ParamsReadersWorld paramsEntryParamNames paramsEntryBody
-   firEncParams firEncDigestArgs paramsEntry_eval_root_N)
+   firEncParams firEncAddr64Args paramsEntry_eval_root_N)
 open IxCC.AiurBackend.IxVMCertChain
-  (IxVMKernelConclusion CD3RootAgreement goldilocksDigestWords ixvmGroupedClockBound
+  (IxVMKernelConclusion CD3RootAgreement goldilocksAddr64 ixvmGroupedClockBound
    ixvmGroupedClockBound_le_of_rowCap ixvmGroupedClockBound_le_two_pow_55 paramsBigRepClean
-   represents_tuple_nil_eq digestWords_eq_goldilocks paramsAndDigest_to_btvrs_valsOk
+   represents_tuple_nil_eq addr64_eq_goldilocks paramsAndDigest_to_btvrs_valsOk
    btvr_fieldNat_eq_one tvr_fieldNat_eq_one_cc evalFnN_alias_step
    verify_eq_one_of_fir_run_one ixvmKernelConclusion_of_verify_eq_one
    compiledOfCertified compiledOfCertified_spec)
@@ -856,20 +856,20 @@ theorem paramsEntry_backward_big_bound_firChain_bounded_below
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel :
       (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
-    ∃ (p : ParamsEntry.VerifyParams) (d : IxCCAiur.IxVM.Wire.DigestWords) (k : Nat),
+    ∃ (p : ParamsEntry.VerifyParams) (d : IxCCAiur.IxVM.Wire.Addr64) (k : Nat),
       k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      ds = ParamsEntry.digestToFields d ∧
-      ParamsEntry.digestAllLt32 d ∧
+      ds = ParamsEntry.addr64ToFields d ∧
+      ParamsEntry.addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      Fir.run P0 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      Fir.run P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      Fir.run P0 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      Fir.run P0 minFuel root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
   have hStep : ∃ k : Nat,
       k ≤ (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ∧
-      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
       obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
@@ -902,12 +902,12 @@ theorem paramsEntry_backward_big_bound_firChain_bounded_below
       exact ⟨k, by omega, hrun4⟩
   obtain ⟨k, hk, hrun4⟩ := hStep
   have hkMin : k ≤ minFuel := hk.trans hfuel
-  have heval4 : evalCall P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+  have heval4 : evalCall P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     rwa [IxCC.Fir.run_eq] at hrun4
   obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan hexp0 heval4
   have hv01 : v0 = .lit (.nat 1) := DeadFieldErase.ValRel.eq_of_lit hrel
   subst hv01
-  have hmin0 : evalCall P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) =
+  have hmin0 : evalCall P0 minFuel root (firEncParams P4 desc p :: firEncAddr64Args d) =
       .ok (.lit (.nat 1)) :=
     (IxCC.Fir.evalCall_agrees P0 hkMin root _ (by rw [h0]; intro h; cases h)).trans h0
   exact ⟨p, d, k, hk, hds, hdLt, hKeys, hHints, hrun4,
@@ -958,7 +958,7 @@ theorem ixvmC_sound_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -970,7 +970,7 @@ theorem ixvmC_sound_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false →
@@ -981,7 +981,7 @@ theorem ixvmC_sound_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside hrows
@@ -998,10 +998,10 @@ theorem ixvmC_sound_below (V : Type w) [Ix.Kernel.SetTheory V]
     paramsEntry_backward_big_bound_firChain_bounded_below hc fieldCompatible64_goldilocks
       lw hbc hix hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hbud hBound hEmpty
       (Nat.le_of_succ_le hDepth) hcap (EvalFnN.ofEvalFnBounded hevalBnd) hfuel
-  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  obtain ⟨hdEq, hdLt'⟩ := addr64_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncAddr64Args (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
@@ -1051,7 +1051,7 @@ theorem ixvmC_sound_of_rowCap_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -1068,7 +1068,7 @@ theorem ixvmC_sound_of_rowCap_below (V : Type w) [Ix.Kernel.SetTheory V]
         compiled.circuit.inlined.maxExpandDepth + 1 ≤ maxDepth)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false →
@@ -1082,7 +1082,7 @@ theorem ixvmC_sound_of_rowCap_below (V : Type w) [Ix.Kernel.SetTheory V]
       slackCap)
     (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_below V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
     selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
     hexpFront hCD3 valid signed rooted outside (hrows.trans hRowCapLe39) checked arguments decoded
@@ -1135,7 +1135,7 @@ theorem ixvmC_sound_of_minFuel55_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -1147,7 +1147,7 @@ theorem ixvmC_sound_of_minFuel55_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false →
@@ -1162,7 +1162,7 @@ theorem ixvmC_sound_of_minFuel55_below (V : Type w) [Ix.Kernel.SetTheory V]
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_below V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
     selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
     hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded hbud hBound hEmpty
@@ -1218,7 +1218,7 @@ theorem ixvmC_sound_of_certifiedBindings23 (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -1229,14 +1229,14 @@ theorem ixvmC_sound_of_certifiedBindings23 (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
     (hDepth : groupedCircuitDepth compiled rows.length + 1 ≤ maxDepth)
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_below V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
     selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
     hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded hbud
@@ -1305,7 +1305,7 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -1317,7 +1317,7 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false →
@@ -1328,7 +1328,7 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hfuel : ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   let P4Low : Program := { P4 with exports := exportsLow }
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
@@ -1349,7 +1349,7 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
       (EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry)
   have hStep : ∃ k : Nat,
       k ≤ ixvmGroupedClockBound compiled rom rows.length bindSlope bindSlack ptrSlope ptrSlack ∧
-      Fir.run P4Low k root (firEncParams P4Low desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P4Low k root (firEncParams P4Low desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
       obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
@@ -1386,20 +1386,20 @@ theorem ixvmC_sound_alias_below (V : Type w) [Ix.Kernel.SetTheory V]
         Nat.le_max_right _ _
       exact ⟨k, by unfold ixvmGroupedClockBound; omega, hrun4⟩
   obtain ⟨k, hk, hrun4Low⟩ := hStep
-  have hrun4 : Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+  have hrun4 : Fir.run P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     dsimp only [P4Low] at hrun4Low
     rw [Translate.firRun_withExports P4 exportsLow, Translate.firEncParams_withExports P4 exportsLow] at hrun4Low
     exact hrun4Low
   have hkMin : k ≤ minFuel := hk.trans hfuel
-  have heval4 : evalCall P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+  have heval4 : evalCall P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     rwa [IxCC.Fir.run_eq] at hrun4
   obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan hexp0 heval4
   have hv01 : v0 = .lit (.nat 1) := DeadFieldErase.ValRel.eq_of_lit hrel
   subst hv01
-  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  obtain ⟨hdEq, hdLt'⟩ := addr64_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : Fir.run front.fir k root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncAddr64Args (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rw [hP0, IxCC.Fir.run_eq]
     exact h0
@@ -1458,7 +1458,7 @@ theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -1470,7 +1470,7 @@ theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false →
@@ -1482,7 +1482,7 @@ theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
       bindSlope bindSlack ptrSlope ptrSlack +
       ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   let P4Low : Program := { P4 with exports := exportsLow }
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
@@ -1504,8 +1504,8 @@ theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
   have hStep : ∃ k : Nat,
       k ≤ ixvmGroupedClockBound compiled rom rows.length bindSlope bindSlack ptrSlope ptrSlack ∧
       ValsOk cert (IxCC.AiurBackend.TypedBackward.dummyEnc) (cert.fn root).params
-        (firEncParams P4Low desc p :: firEncDigestArgs d) ∧
-      Fir.run P4Low k root (firEncParams P4Low desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+        (firEncParams P4Low desc p :: firEncAddr64Args d) ∧
+      Fir.run P4Low k root (firEncParams P4Low desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
       obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
@@ -1545,25 +1545,25 @@ theorem ixvmC_sound_alias_opt_below (V : Type w) [Ix.Kernel.SetTheory V]
   have hEncEq : firEncParams P4Low desc p = firEncParams P4 desc p :=
     Translate.firEncParams_withExports P4 exportsLow desc p
   have hvalsOk : ValsOk cert (IxCC.AiurBackend.TypedBackward.dummyEnc) (cert.fn root).params
-      (firEncParams P4 desc p :: firEncDigestArgs d) := hEncEq ▸ hvalsOkLow
+      (firEncParams P4 desc p :: firEncAddr64Args d) := hEncEq ▸ hvalsOkLow
   have hrun4Fn : Fir.run (StructuredEntry.functionsOnly P4) k root
-      (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     dsimp only [P4Low] at hrun4Low
     rw [Translate.firRun_withExports P4 exportsLow, Translate.firEncParams_withExports P4 exportsLow] at hrun4Low
     rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports]
     exact hrun4Low
   have hrunBase := hcf.run_backward hvalsOk hrun4Fn
   have hevalBase : evalCall PBase (k + ConstFoldProof.constFoldFuelSlack constFold) root
-      (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
     rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunBase
     rwa [IxCC.Fir.run_eq] at hrunBase
   have hkMin : k + ConstFoldProof.constFoldFuelSlack constFold ≤ minFuel :=
     Nat.le_trans (Nat.add_le_add_right hk _) hfuel
   have h0 := FirPassCompose.evalCall_firChain_deadJp_lit hc hdj hkMin hplan hexp0 hevalBase
-  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  obtain ⟨hdEq, hdLt'⟩ := addr64_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : Fir.run front.fir (k + ConstFoldProof.constFoldFuelSlack constFold) root
-      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      (firEncParams P4 desc p :: firEncAddr64Args (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rw [hP0, IxCC.Fir.run_eq]
     exact h0
@@ -1582,11 +1582,12 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
     (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
         [Translate.encVerifyParams (Translate.toPureVerifyCIds cids) p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1608,7 +1609,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
       l.prepared.environment.source bindSlope bindSlack maxDepth)
     (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1627,7 +1628,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
     (arguments : Aiur.DecodesValues
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -1648,7 +1649,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
         Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+        IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨hValid, hEqOk⟩ := compiledOfCertified_spec l.prepared compCfg
     perChipDegreeBudget logBlowup extDegree isZk hcomp
   obtain ⟨desc, hDesc⟩ := hCut.paramsActive
@@ -1712,11 +1713,12 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
     {cids : CertifiedBuild.FrontPureVerifyCIds}
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
         [Translate.encVerifyParams (Translate.toPureVerifyCIds cids) p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1738,7 +1740,7 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
       l.prepared.environment.source bindSlope bindSlack maxDepth)
     (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1757,7 +1759,7 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
     (arguments : Aiur.DecodesValues
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -1778,7 +1780,7 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
         Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+        IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   have hCut := CertifiedBuild.certifiedCutoverChecks_implies_hyps l fuelEraseMin false rootIdx (some fr) hGate
   have hFront := Driver.frontCertified_runFir hFrontDrv
   obtain ⟨_, lpOrig, hRaw, hlow⟩ := Driver.linkTypedWithEnv_certified_low hLinkDrv
@@ -1803,11 +1805,12 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1830,7 +1833,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
     (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1849,7 +1852,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
     (arguments : Aiur.DecodesValues
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -1873,7 +1876,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
         Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+        IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := Translate.checkTranslatorBinding_sound hBind
   let compiled := compiledOfCertified l.prepared compCfg perChipDegreeBudget
     logBlowup extDegree isZk hcomp
@@ -1903,11 +1906,12 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1930,7 +1934,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
     (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1949,7 +1953,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
     (arguments : Aiur.DecodesValues
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -1967,8 +1971,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -1991,10 +1995,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2033,11 +2038,12 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
     (hGateStrict : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [Translate.encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2060,7 +2066,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
     (hBindFids : ∀ fid ∈ l.boundFunIds, fid ∈ c23.bindings23.map Prod.fst)
     (hMaxDepth : 2 ^ 55 + 1 ≤ maxDepth)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2079,7 +2085,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
     (arguments : Aiur.DecodesValues
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2097,8 +2103,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2121,10 +2127,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2368,7 +2375,7 @@ theorem ixvmC_sound_of_certifiedBindings23_checkReflEq (V : Type w) [Ix.Kernel.S
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM GF} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (Aiur.WireValue GF)} {output : Aiur.WireValue GF}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message GF}
@@ -2379,14 +2386,14 @@ theorem ixvmC_sound_of_certifiedBindings23_checkReflEq (V : Type w) [Ix.Kernel.S
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hDepth : groupedCircuitDepth compiled rows.length + 1 ≤ maxDepth)
     (hfuel : ixvmGroupedClockBound compiled rom rows.length bindSlope bindSlack
       (CertifiedBuild.activePtrEqSlope P4 cert sched bigPlan)
       (CertifiedBuild.activePtrEqSlack P4 cert sched bigPlan) ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) :=
   ixvmC_sound_of_certifiedBindings23 V hc prepared c hNe lw hbc hix compiled physical certified
     bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
     hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded

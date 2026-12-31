@@ -36,6 +36,7 @@ inductive V7Domain where
   | v7TranscriptAbsorbBatch
   | v7TranscriptSqueezeBatch
   | v7VerifyingKey
+  | v7Claim
   | v7ZkMerkleLeaf
   | v7ZkMerkleCompress
   | v7ZkTranscriptAbsorbSingle
@@ -55,6 +56,7 @@ def personalList : V7Domain → List UInt8
   | .v7TranscriptAbsorbBatch     => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x2f, 0x66, 0x73, 0x2f, 0x61, 0x62, 0x73, 0x2f, 0x62, 0x74, 0x00]
   | .v7TranscriptSqueezeBatch    => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x2f, 0x66, 0x73, 0x2f, 0x73, 0x71, 0x7a, 0x2f, 0x62, 0x74, 0x00]
   | .v7VerifyingKey              => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x2f, 0x76, 0x6b, 0x2f, 0x64, 0x69, 0x67, 0x65, 0x73, 0x74, 0x00]
+  | .v7Claim                     => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x2f, 0x63, 0x6c, 0x61, 0x69, 0x6d, 0x2f, 0x64, 0x69, 0x67, 0x00]
   | .v7ZkMerkleLeaf              => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x7a, 0x6b, 0x2f, 0x6d, 0x72, 0x6b, 0x2f, 0x6c, 0x66, 0x00, 0x00]
   | .v7ZkMerkleCompress          => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x7a, 0x6b, 0x2f, 0x6d, 0x72, 0x6b, 0x2f, 0x6e, 0x64, 0x00, 0x00]
   | .v7ZkTranscriptAbsorbSingle  => [0x69, 0x78, 0x2f, 0x76, 0x37, 0x7a, 0x6b, 0x2f, 0x61, 0x62, 0x73, 0x2f, 0x73, 0x67, 0x00, 0x00]
@@ -71,6 +73,30 @@ def hashBytes (d : V7Domain) (msg : ByteArray) : Digest64 :=
 
 def compressPair (d : V7Domain) (left right : Digest64) : Digest64 :=
   hashPair64WithSaltPersonal ByteArray.empty d.personal left right
+
+/-- Every `V7Domain` personalization tag has exact length 16 bytes (zero silent truncation). -/
+theorem personalList_length (d : V7Domain) : d.personalList.length = 16 := by
+  cases d <;> rfl
+
+/-- All 15 `V7Domain` variants map to pairwise-distinct 16-byte RFC 7693 `personal` lists. -/
+theorem personalList_injective {d₁ d₂ : V7Domain}
+    (h : d₁.personalList = d₂.personalList) : d₁ = d₂ := by
+  cases d₁ <;> cases d₂
+  all_goals first | rfl | (simp [personalList] at h)
+
+/-- `V7Domain.v7Claim` uses the exact 16-byte RFC 7693 `personal` tag `"ix/v7/claim/dig\0"`. -/
+theorem v7Claim_personal_eq :
+    V7Domain.v7Claim.personal = "ix/v7/claim/dig\x00".toUTF8 := by
+  decide
+
+/-- `V7Domain.v7Claim` is strictly disjoint from every other `V7Domain` personalization tag. -/
+theorem v7Claim_personal_disjoint {d : V7Domain} (h : d ≠ .v7Claim) :
+    d.personal ≠ V7Domain.v7Claim.personal := by
+  intro heq
+  apply h
+  apply personalList_injective
+  have hdata := congrArg (fun b : ByteArray => b.data.toList) heq
+  simpa [personal] using hdata
 
 end V7Domain
 
@@ -178,5 +204,23 @@ def checkWitness (c : V7Challenger) (bits : Nat) (witness : UInt64) : V7Challeng
     (c2, sampled == 0)
 
 end V7Challenger
+
+/-! ## Axiom Audit Fences -/
+
+/-- info: 'Ix.Cert.V7.V7Domain.personalList_length' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.V7.V7Domain.personalList_length
+
+/-- info: 'Ix.Cert.V7.V7Domain.personalList_injective' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.V7.V7Domain.personalList_injective
+
+/-- info: 'Ix.Cert.V7.V7Domain.v7Claim_personal_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.V7.V7Domain.v7Claim_personal_eq
+
+/-- info: 'Ix.Cert.V7.V7Domain.v7Claim_personal_disjoint' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.V7.V7Domain.v7Claim_personal_disjoint
 
 end Ix.Cert.V7

@@ -49,8 +49,7 @@ theorem hashedCollision_mono {V : View} {extra : List ByteArray} {cs₁ cs₂ : 
     (hsub : ∀ c ∈ cs₁, c ∈ cs₂) (hc : V.HashedCollision extra cs₁) :
     V.HashedCollision extra cs₂ := by
   rcases hc with ⟨x, held, bytes, hsrc, hh, hne, hblk⟩ |
-    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩ |
-    ⟨held, bytes, hsrc, hh, hne, hpk⟩
+    ⟨x, held, image, blk, cb, ms, hsrc, hb, hdec, hms, himg, hne, hblk⟩ | ⟨bytes, hsrc, hpad⟩
   · refine .inl ⟨x, held, bytes, ?_, hashed_mono hsub hh, hne, hblk⟩
     rcases hsrc with hp | hex | ⟨hh0, hb0⟩
     · exact .inl hp
@@ -62,14 +61,10 @@ theorem hashedCollision_mono {V : View} {extra : List ByteArray} {cs₁ cs₂ : 
     · exact .inl hp
     · exact .inr (.inl hex)
     · exact .inr (.inr ⟨hashed_mono hsub hh0, hb0⟩)
-  · refine .inr (.inr (.inl ⟨bytes, ?_, hpad⟩))
+  · refine .inr (.inr ⟨bytes, ?_, hpad⟩)
     rcases hsrc with hp | hh
     · exact .inl hp
     · exact .inr (hashed_mono hsub hh)
-  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed_mono hsub hh, hne, hpk⟩))
-    rcases hsrc with hex | hh0
-    · exact .inl hex
-    · exact .inr (hashed_mono hsub hh0)
 
 /-! ## Admission & canonical encoding facts -/
 

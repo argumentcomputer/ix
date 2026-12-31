@@ -166,19 +166,12 @@ pub fn decode_v7_claims_bytes(bytes: &[u8]) -> Result<Vec<Vec<Val>>, String> {
   Ok(out)
 }
 
-/// Compute canonical 64-byte `v7ClaimDigest64` (`Blake2bDomain::V7VerifyingKey`
-/// over flattened little-endian `u64` words of `claims`), matching
-/// `MultiStark.V7.PureVerifierV7.v7ClaimDigest64` and
-/// `whir_prover::v7_wire::v7_claim_digest_64_from_claims` bit-for-bit.
+/// Compute canonical framed 64-byte `v7ClaimDigest64` (`Blake2bDomain::V7Claim`,
+/// `"ix/v7/claim/dig\0"`, over `u64le(claims.len()) || concat_row (u64le(row.len()) ||
+/// concat_v u64le(v))`), matching `MultiStark.V7.PureVerifierV7.v7ClaimDigest64`
+/// and `whir_prover::v7_claim_digest_64_from_claims` bit-for-bit.
 pub fn v7_claim_digest_64(claims: &[Vec<Val>]) -> [u8; 64] {
-  let total_words: usize = claims.iter().map(Vec::len).sum();
-  let mut flat = Vec::with_capacity(total_words * 8);
-  for row in claims {
-    for &v in row {
-      flat.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
-    }
-  }
-  Blake2bDomain::V7VerifyingKey.hash_bytes(&flat)
+  stark_verifier::v7::v7_claim_digest_64(claims)
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1031,11 +1024,15 @@ impl Tiling2V7Prover {
       Some(_) => unreachable!("validated by validate_v7_device"),
       None => {
         let cpu_cfg = build_cpu_v7_config(config.params, None);
-        let (mut cpu_sys, cpu_pk) = System::new_shared(cpu_cfg, shared_inputs);
+        let (mut cpu_sys, key) = if config.keep_prover_key {
+          let (s, k) = System::new_shared(cpu_cfg, shared_inputs);
+          (s, Some(k))
+        } else {
+          (System::new_vk_only_shared(cpu_cfg, shared_inputs), None)
+        };
         let budget = compute_v7_row_budget(&cpu_sys.circuits);
         cpu_sys.config = cpu_sys.config.with_batch_row_budget(budget);
         let verifier_sys = build_verifier_shell(&cpu_sys, config.params, budget)?;
-        let key = config.keep_prover_key.then_some(cpu_pk);
         (
           verifier_sys,
           Tiling2V7ProverBackend::Cpu { system: cpu_sys, key },
@@ -1734,6 +1731,56 @@ mod tests {
       digest64_to_bytes(&whir_prover::v7_wire::v7_claim_digest_64_from_claims(
         &whir_claims
       ))
+    );
+    assert_eq!(
+      v7_claim_digest_64(&claims),
+      Blake2bDomain::V7Claim.hash_bytes(&encoded)
+    );
+    assert_ne!(
+      v7_claim_digest_64(&claims),
+      Blake2bDomain::V7VerifyingKey.hash_bytes(&encoded)
+    );
+
+    // Exact KATs + splice/empty distinctness + single-row parity with `whir_prover`.
+    let to_hex = |bs: &[u8; 64]| -> String {
+      const HEX: &[u8; 16] = b"0123456789abcdef";
+      let mut out = String::with_capacity(128);
+      for &b in bs {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+      }
+      out
+    };
+    let c_12_3 = vec![
+      vec![Val::from_u64(1), Val::from_u64(2)],
+      vec![Val::from_u64(3)],
+    ];
+    let c_1_23 = vec![
+      vec![Val::from_u64(1)],
+      vec![Val::from_u64(2), Val::from_u64(3)],
+    ];
+    let c_123 = vec![vec![Val::from_u64(1), Val::from_u64(2), Val::from_u64(3)]];
+    assert_eq!(
+      to_hex(&v7_claim_digest_64(&c_12_3)),
+      "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d\
+       8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+    );
+    assert_eq!(
+      to_hex(&v7_claim_digest_64(&c_1_23)),
+      "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf\
+       39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+    );
+    assert_ne!(v7_claim_digest_64(&c_12_3), v7_claim_digest_64(&c_1_23));
+    assert_ne!(v7_claim_digest_64(&c_12_3), v7_claim_digest_64(&c_123));
+    assert_ne!(v7_claim_digest_64(&c_1_23), v7_claim_digest_64(&c_123));
+    assert_ne!(v7_claim_digest_64(&[]), v7_claim_digest_64(&[vec![]]));
+    assert_eq!(
+      v7_claim_digest_64(&c_123),
+      digest64_to_bytes(&whir_prover::v7_claim_digest_64_from_row(&[
+        WhirVal::from_u64(1),
+        WhirVal::from_u64(2),
+        WhirVal::from_u64(3),
+      ]))
     );
 
     // Reject empty, truncated, trailing, and non-canonical Goldilocks modulus.

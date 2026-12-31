@@ -344,7 +344,7 @@ argument encoding `argsOf` / `RootFactsOf`, so both `[Field; 8]` tuple and 8-sca
 `rootChecksFields8B` ABIs plug in directly). -/
 theorem compiled_package_sound_of_id_per_chip
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {n : Nat} {argsOf : (Fin n → Fp) → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
@@ -378,7 +378,7 @@ encodings (including 8-scalar-field `rootChecksFields8B`). -/
 theorem compiled_package_sound_fromExport_per_chip
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {ex : Aiur.Execution.Export Fp} {pCfg : PerChipConfig}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {n : Nat} {argsOf : (Fin n → Fp) → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {entryIdx : Nat} {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
@@ -406,7 +406,7 @@ theorem compiled_package_sound_fromExport_per_chip
 8-scalar-field `rootChecksFields8B`). -/
 theorem compiled_package_sound_per_chip
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
-    {pCfg : PerChipConfig} {argsOf : Digest8 → List (SourceValue Fp)}
+    {pCfg : PerChipConfig} {n : Nat} {argsOf : (Fin n → Fp) → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}

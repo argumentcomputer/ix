@@ -39,7 +39,7 @@ theorem collision_mono {V : View} {calls₁ calls₂ : List (Call F)}
     V.HashedCollision [] calls₂ := by
   rcases h with ⟨x, held, bytes, hpre, hh, hne, hx⟩ |
     ⟨x, held, image, blk, cb, ms, hpre, hb, hex, hms, himg, hne, hx⟩ |
-    ⟨bytes, hpre, hx⟩ | ⟨held, bytes, hpre, hh, hne, hpk⟩
+    ⟨bytes, hpre, hx⟩
   · refine .inl ⟨x, held, bytes, ?_, hashed_mono hsub hh, hne, hx⟩
     rcases hpre with hp | hp | ⟨hh', hx'⟩
     · exact .inl hp
@@ -51,11 +51,7 @@ theorem collision_mono {V : View} {calls₁ calls₂ : List (Call F)}
     · exact .inl hp
     · exact .inr (.inl hp)
     · exact .inr (.inr ⟨hashed_mono hsub hh', hx'⟩)
-  · refine .inr (.inr (.inl ⟨bytes, ?_, hx⟩))
-    rcases hpre with hp | hp
-    · exact .inl hp
-    · exact .inr (hashed_mono hsub hp)
-  · refine .inr (.inr (.inr ⟨held, bytes, ?_, hashed_mono hsub hh, hne, hpk⟩))
+  · refine .inr (.inr ⟨bytes, ?_, hx⟩)
     rcases hpre with hp | hp
     · exact .inl hp
     · exact .inr (hashed_mono hsub hp)

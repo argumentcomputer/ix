@@ -71,7 +71,7 @@ theorem ixvm_two_run_soundness_end_to_end {vkBytes : ByteArray} {key : Key}
           prob (fun out l =>
               AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
-              ∃ dB dA : Digest8, ClaimsFor idx dB (outB out.1.2.1).1 ∧
+              ∃ dB dA : Digest16, ClaimsFor idx dB (outB out.1.2.1).1 ∧
                 ClaimsFor idx dA (outA out.1.2.1).1 ∧ ¬ Consumer2 dA dB)
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             tightBound P.bounds.shards NT N SQ Q W +

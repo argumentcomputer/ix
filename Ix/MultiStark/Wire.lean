@@ -22,9 +22,17 @@ def serializeClaims (claims : Array (Array Aiur.G)) : ByteArray := Id.run do
       out := out ++ u64le g.val.toNat
   return ⟨out⟩
 
-/-- Pack the first 32 bytes of `B2M16(bytes)` (`Address.b2m16`) as eight little-endian
+/-- Pack all 64 bytes of `B2M16(bytes)` (`Address.b2m16`) as sixteen little-endian
 `u32` Goldilocks elements, matching `B2M16::pack_digest` and `streams::digest_key`. -/
 def digestGs (bytes : ByteArray) : Array Aiur.G :=
+  let h := (Address.b2m16 bytes).hash.data
+  (Array.range 16).map fun i =>
+    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
+      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+
+/-- Legacy 8-word (`v6`, bytes `0..31`) little-endian `u32` Goldilocks packing of
+`B2M16(bytes)`, retained frozen for retired `v6` outer-compression circuits. -/
+def digestGs8 (bytes : ByteArray) : Array Aiur.G :=
   let h := (Address.b2m16 bytes).hash.data
   (Array.range 8).map fun i =>
     .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
@@ -32,6 +40,11 @@ def digestGs (bytes : ByteArray) : Array Aiur.G :=
 
 def verifierPubInput (vkBytes claimBytes : ByteArray) : Array Aiur.G :=
   digestGs vkBytes ++ digestGs claimBytes
+
+/-- Legacy 16-word (`8 + 8`, `v6`) verifier public input, retained frozen for
+retired `v6` outer-compression circuits. -/
+def verifierPubInput8 (vkBytes claimBytes : ByteArray) : Array Aiur.G :=
+  digestGs8 vkBytes ++ digestGs8 claimBytes
 
 end MultiStark
 end

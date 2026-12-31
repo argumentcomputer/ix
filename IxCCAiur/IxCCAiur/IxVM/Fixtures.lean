@@ -41,7 +41,7 @@ open Tests.Ix.Kernel.IxonFixtures
 def realBlake3 (bs : ByteList) : ByteList :=
   byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
 
-/-- Real pure-Lean 8-word BLAKE3 digest over `Wire.ByteList`. -/
+/-- Real pure-Lean 64-byte `B2M16` (`Addr64`) digest over `Wire.ByteList`. -/
 def realBlake3Words (bs : ByteList) : Addr64 :=
   addr64OfByteList (realBlake3 bs)
 
@@ -89,10 +89,12 @@ def Frames.store (f : Frames) : IxCCAiur.IxVM.Store :=
 def mkStore (consts : List (ByteList × ByteList)) : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)], consts := consts }
 
-/-- Run the shipped verifier `IxCCAiur.IxVM.verify` on `p` against the BLAKE3 digest of `p.claim`. -/
+/-- Run the shipped verifier `IxCCAiur.IxVM.verify` on `p` against the 64-byte `B2M16` digest of `p.claim`. -/
 def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-  let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
-  IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+  let d := IxCCAiur.IxVM.b2m16PureAddr64 p.claim
+  IxCCAiur.IxVM.verify p
+    d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
 
 /-- Claim context: the specification digest, the binding `RoleTable` address, and no axioms tree. -/
 def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
@@ -964,8 +966,13 @@ private def sealedLitOnly := sealConst litOnlyConst
        let pBad : IxCCAiur.IxVM.VerifyParams :=
          { pOk with claim := claimBad }
        runVerifyOn pOk == 1 && runVerifyOn pBad == 0 &&
-       -- Tampered digest rejected:
-       IxCCAiur.IxVM.verify pOk 0 0 0 0 0 0 0 0 == 0
+       -- Tampered digest rejected (both all-zero and high-half-only tamper):
+       let dOk := IxCCAiur.IxVM.b2m16PureAddr64 pOk.claim
+       IxCCAiur.IxVM.verify pOk 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 == 0 &&
+       IxCCAiur.IxVM.verify pOk
+         dOk.lo.w0 dOk.lo.w1 dOk.lo.w2 dOk.lo.w3 dOk.lo.w4 dOk.lo.w5 dOk.lo.w6 dOk.lo.w7
+         (if dOk.hi.w0 == 0 then 1 else 0) dOk.hi.w1 dOk.hi.w2 dOk.hi.w3
+         dOk.hi.w4 dOk.hi.w5 dOk.hi.w6 dOk.hi.w7 == 0
 
 -- 31b. `Reveal` (Variant 6, validator 0): `Defn` kind=0 (`defn`) accepted, kind=2 (`thm`) rejected
 #guard let claimOk := byteListAppend (byteListOfNatList [230, 4, 0])
@@ -1753,8 +1760,10 @@ private def c1FalseS : Ixon.Constant :=
     mkWord sD, mkWord sBBlk, mkWord sBIPrj, mkWord sBCPrj, mkWord sR, mkWord sS]
   let roles := [mkWord (emptyRoleAddr, emptyRoleBytes)]
   let runV (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-    let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
-    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+    let d := IxCCAiur.IxVM.b2m16PureAddr64 p.claim
+    IxCCAiur.IxVM.verify p
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
   -- Attack A: unloaded dummy type/ctor/iota slots + `recModels = [D]`
   let payA :=
     prependAddr64 (addr64OfByteList sR.1) <|

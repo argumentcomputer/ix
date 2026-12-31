@@ -293,15 +293,9 @@ fun V extra calls =>
                           { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := Address.blake3Pure blk },
                             sharing := #[], refs := #[], univs := #[] }) ∧
                   image ≠ held ∧ Address.blake3Pure image = x) ∨
-      (∃ bytes,
-          (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
-            Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-        ∃ held bytes,
-          (held ∈ extra ∨ IxVM.Refinement.Hashed calls held) ∧
-            IxVM.Refinement.Hashed calls bytes ∧
-              bytes ≠ held ∧
-                IxVM.Refinement.packDigest (Address.blake3Pure bytes) =
-                  IxVM.Refinement.packDigest (Address.blake3Pure held)
+      ∃ bytes,
+        (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
+          Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 -/
 #guard_msgs in
 #print IxVM.Refinement.View.HashedCollision
@@ -333,14 +327,21 @@ info: def IxVM.Refinement.byteStreamEnum : String :=
 #print IxVM.Refinement.byteStreamEnum
 
 /--
+info: @[reducible] def IxVM.Refinement.Digest16 : Type :=
+Fin 16 → Aiur.Library.U32.Goldilocks.F
+-/
+#guard_msgs in
+#print IxVM.Refinement.Digest16
+
+/--
 info: @[reducible] def IxVM.Refinement.Digest : Type :=
-Fin 8 → Aiur.Library.U32.Goldilocks.F
+IxVM.Refinement.Digest16
 -/
 #guard_msgs in
 #print IxVM.Refinement.Digest
 
 /--
-info: def IxVM.Refinement.packDigest : Address → IxVM.Refinement.Digest :=
+info: def IxVM.Refinement.packDigest : Address → IxVM.Refinement.Digest16 :=
 fun a i =>
   have byte := fun k => (a.hash.data.getD k 0).toNat;
   ↑(byte (4 * ↑i) + 256 * byte (4 * ↑i + 1) + 65536 * byte (4 * ↑i + 2) + 16777216 * byte (4 * ↑i + 3))
@@ -349,7 +350,7 @@ fun a i =>
 #print IxVM.Refinement.packDigest
 
 /--
-info: def IxVM.Refinement.digestValue : IxVM.Refinement.Digest → Aiur.SourceValue Aiur.Library.U32.Goldilocks.F :=
+info: def IxVM.Refinement.digestValue : IxVM.Refinement.Digest16 → Aiur.SourceValue Aiur.Library.U32.Goldilocks.F :=
 fun d => Aiur.Value.tuple (List.ofFn fun i => Aiur.Value.field (d i))
 -/
 #guard_msgs in

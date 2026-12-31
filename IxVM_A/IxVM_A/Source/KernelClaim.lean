@@ -1857,7 +1857,7 @@ def run_check_env_claim_eval := aiur_fn⟦
 ⟧
 
 def run_claim := aiur_fn⟦
-  fn run_claim(digest: [Field; 8]) -> () {
+  fn run_claim(digest: [Field; 16]) -> () {
 
       let (idx, len) = hint::<(Field, Field)>("ixvm.io.claim", digest);
       let bytes = IxByteStream::read_finite_byte_stream(0, idx, len);

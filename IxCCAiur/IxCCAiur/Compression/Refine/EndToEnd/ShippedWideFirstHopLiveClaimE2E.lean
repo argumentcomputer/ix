@@ -64,7 +64,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStarkRefinement
-  (packDigest8 address_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
+  (packDigest8V05 addressV05_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor batchClaimsFp callableIndexFast)
@@ -82,7 +82,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields16B)
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion)
@@ -267,8 +267,8 @@ def LadderClaimHolds : LadderHop → BatchPreamble Goldilocks Digest → ByteArr
       ∃ R : Tiling2RootSpec h.base,
         R.name = h.extName ∧
         R.args =
-          [IxVM.Refinement.digestValue zeroDigest8,
-           IxVM.Refinement.digestValue (compressWrapStmtDigest vkDig cb)] ∧
+          [IxVM.Refinement.digest8Value zeroDigest8,
+           IxVM.Refinement.digest8Value (compressWrapStmtDigest vkDig cb)] ∧
         batchClaimsFp pre = requestClaimRows h.base.S h.base.idOf R.root
 
 theorem ladderClaimHolds_wide {h : CompressWrapWidePinnedHop}
@@ -295,15 +295,15 @@ theorem ladderClaimHolds_narrow {h : CompressWrapNarrowHop}
     {pre : BatchPreamble Goldilocks Digest} {vkDig cb : ByteArray}
     (R : Tiling2RootSpec h.base) (hn : R.name = h.extName)
     (ha : R.args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest vkDig cb)])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest vkDig cb)])
     (hc : batchClaimsFp pre = requestClaimRows h.base.S h.base.idOf R.root) :
     LadderClaimHolds (.narrow h) pre vkDig cb := by
   show ∃ R : Tiling2RootSpec h.base,
     R.name = h.extName ∧
     R.args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest vkDig cb)] ∧
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest vkDig cb)] ∧
     batchClaimsFp pre = requestClaimRows h.base.S h.base.idOf R.root
   exact ⟨R, hn, ha, hc⟩
 
@@ -330,8 +330,8 @@ theorem ladderMirror_of_claimHolds (h : LadderHop) {pre : BatchPreamble Goldiloc
     have hC' : ∃ R : Tiling2RootSpec h.base,
         R.name = h.extName ∧
         R.args =
-          [IxVM.Refinement.digestValue zeroDigest8,
-           IxVM.Refinement.digestValue (compressWrapStmtDigest vkDig cb)] ∧
+          [IxVM.Refinement.digest8Value zeroDigest8,
+           IxVM.Refinement.digest8Value (compressWrapStmtDigest vkDig cb)] ∧
         batchClaimsFp pre = requestClaimRows h.base.S h.base.idOf R.root := hC
     obtain ⟨R, hn, ha, hc⟩ := hC'
     exact hS' zeroDigest8 _ R hn ha hc
@@ -350,9 +350,9 @@ theorem ladderMirror_chain_lenient {k : ℕ} {hops : Fin k → LadderHop}
     (∀ i : Fin k,
       ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -391,9 +391,9 @@ theorem ladderMirror_chain_of_hopPins {m : ℕ} {hops : Fin (m + 1) → LadderHo
     ((∀ i : Fin (m + 1),
       ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
         kb.size < 2 ^ 64 ∧
-        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
         verifyMultiStarkProofPureF fuel sd cd
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -440,8 +440,8 @@ def WideFirstLiveOuterClaimHolds {m : ℕ}
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base) : Prop :=
   (∀ i : Fin m, (tail i.castSucc).isPinned = true) ∧
   (tail (Fin.last m)).isPinned = false ∧
-  (_root_.Address.blake3Pure vk0).hash = vkDig 1 ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
+  (_root_.AddressV05.blake3Pure vk0).hash = vkDig 1 ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
   (∀ i : Fin (m + 1), (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin (m + 1), vkDig i.succ = (pins i).vkDigest) ∧
   (∀ i : Fin (m + 1),
@@ -450,8 +450,8 @@ def WideFirstLiveOuterClaimHolds {m : ℕ}
   (∀ i : Fin (m + 1 + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = (tail i).toCompressWrapNarrowHop.extName) ∧
   (∀ i : Fin (m + 1), (R i).args =
-    [IxVM.Refinement.digestValue zeroDigest8,
-     IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i.succ) (cb i.succ))]) ∧
+    [IxVM.Refinement.digest8Value zeroDigest8,
+     IxVM.Refinement.digest8Value (compressWrapStmtDigest (vkDig i.succ) (cb i.succ))]) ∧
   ShippedWideHopOuterClaimWitness idx0 (cps 0) (vkDig 0) (cb 0) ∧
   (∀ i : Fin (m + 1),
     ShippedHopOuterClaimWitness (tail i) (cps i.succ) (R i) (vkDig i.succ) (cb i.succ))
@@ -468,8 +468,8 @@ def WideFirstLiveOuterClaimUnchained {m : ℕ}
     (vkDig cb : Fin (m + 1 + 1) → ByteArray) : Prop :=
   (∀ i : Fin m, (tail i.castSucc).isPinned = true) ∧
   (tail (Fin.last m)).isPinned = false ∧
-  (_root_.Address.blake3Pure vk0).hash = vkDig 1 ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
+  (_root_.AddressV05.blake3Pure vk0).hash = vkDig 1 ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
     (vkDig (Fin.last (m + 1))) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last (m + 1)))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
@@ -480,9 +480,9 @@ def WideFirstLiveOuterClaimUnchained {m : ℕ}
   ((∀ i : Fin (m + 1 + 1),
     ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
-      (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-      digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+      (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+      digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+      digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
       verifyMultiStarkProofPureF fuel sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)

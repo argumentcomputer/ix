@@ -19,7 +19,7 @@ open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFR
 open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.Aggr.Recursion (familyGate)
 open Ix.Cert.Aggr.MultiStarkAggrPcd (familyGateWeak)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
@@ -32,9 +32,9 @@ variable {kb cb pb : ByteArray} {k : Key} {root : Digest} {idx : Nat}
 /-- The decoded claim and proof preamble name the same child digest at
 the entry index checked by the caller. -/
 def LeafClaim (idx : Nat) (cb pb : ByteArray) : Prop :=
-  ∃ d : Digest8, ClaimsFor idx d cb ∧
+  ∃ d : Digest8, ClaimsFor8 idx d cb ∧
     digest32OfDigest8 d = aggrClaimDigest (aggrOnlyClaim (claims cb)).claim 2 ∧
-    batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp idx d]
+    batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp8 idx d]
 
 theorem weak_of_accepts
     (key : checkKey kb = true) (acc : accepts kb cb pb = true)

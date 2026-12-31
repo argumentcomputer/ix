@@ -96,33 +96,33 @@ structure Bls12381CryptoAssumptions where
 
 /-! ## 2. Inter-Stage Public-Input Digest Binding (`FriVerifier → RecursiveKzg → OuterRelation`) -/
 
-/-- Canonical embedding of an 8-word Goldilocks claim digest into `GoldilocksF`. -/
-def digestWordGoldilocks (d : IxVM.Refinement.Digest) (i : Fin 8) : GoldilocksF :=
+/-- Canonical embedding of a 16-word (512-bit) Goldilocks claim digest into `GoldilocksF`. -/
+def digestWordGoldilocks (d : IxVM.Refinement.Digest) (i : Fin 16) : GoldilocksF :=
   GoldilocksF.ofNat (ZMod.val (d i))
 
-/-- Canonical embedding of an 8-word Goldilocks claim digest into `BLS12381Fr`. -/
-def digestWordBlsFr (d : IxVM.Refinement.Digest) (i : Fin 8) : BLS12381Fr :=
+/-- Canonical embedding of a 16-word (512-bit) Goldilocks claim digest into `BLS12381Fr`. -/
+def digestWordBlsFr (d : IxVM.Refinement.Digest) (i : Fin 16) : BLS12381Fr :=
   ((ZMod.val (d i) : Nat) : BLS12381Fr)
 
 /-- **Inter-Stage Public-Input Digest Binding (`Bls12381StageBindings`):**
-Explicitly binds the 8-word claim digest `d : IxVM.Refinement.Digest` across every compression
+Explicitly binds the 16-word (512-bit) claim digest `d : IxVM.Refinement.Digest` across every compression
 stage boundary:
-1. `friBindsDigest`: `friPub[0..7]` matches the 8 Goldilocks words of `d`,
-2. `kzgBindsFri`: `kzgPub[0..7]` equals the lifted `BLS12381Fr` words of `friPub[0..7]`,
-3. `outerBindsKzg`: `inp.publics 0..7` matches `kzgPub[0..7]`. -/
+1. `friBindsDigest`: `friPub[0..15]` matches the 16 Goldilocks words of `d`,
+2. `kzgBindsFri`: `kzgPub[0..15]` equals the lifted `BLS12381Fr` words of `friPub[0..15]`,
+3. `outerBindsKzg`: `inp.publics 0..15` matches `kzgPub[0..15]`. -/
 structure Bls12381StageBindings (d : IxVM.Refinement.Digest)
     (friPub : List GoldilocksF) (kzgPub : List BLS12381Fr)
     (inp : Bls12381OuterInputs) : Prop where
-  friBindsDigest : ∀ i : Fin 8, friPub[i.val]? = some (digestWordGoldilocks d i)
-  kzgBindsFri : ∀ i : Fin 8, kzgPub[i.val]? = (bls12381LiftPublicInputs friPub)[i.val]?
-  outerBindsKzg : ∀ i : Fin 8, some (inp.publics i.val) = kzgPub[i.val]?
+  friBindsDigest : ∀ i : Fin 16, friPub[i.val]? = some (digestWordGoldilocks d i)
+  kzgBindsFri : ∀ i : Fin 16, kzgPub[i.val]? = (bls12381LiftPublicInputs friPub)[i.val]?
+  outerBindsKzg : ∀ i : Fin 16, some (inp.publics i.val) = kzgPub[i.val]?
 
 /-- Transitive binding: `Bls12381StageBindings` guarantees that the outer Gnark public inputs
-`inp.publics 0..7` equal the exact canonical `BLS12381Fr` lift of `d`. -/
+`inp.publics 0..15` equal the exact canonical `BLS12381Fr` lift of `d`. -/
 theorem Bls12381StageBindings.outerPublic_eq_digest
     {d : IxVM.Refinement.Digest} {friPub : List GoldilocksF} {kzgPub : List BLS12381Fr}
     {inp : Bls12381OuterInputs}
-    (hBind : Bls12381StageBindings d friPub kzgPub inp) (i : Fin 8) :
+    (hBind : Bls12381StageBindings d friPub kzgPub inp) (i : Fin 16) :
     inp.publics i.val = digestWordBlsFr d i := by
   have h1 : some (inp.publics i.val) = (bls12381LiftPublicInputs friPub)[i.val]? :=
     (hBind.outerBindsKzg i).trans (hBind.kzgBindsFri i)
@@ -136,7 +136,7 @@ theorem Bls12381StageBindings.outerPublic_eq_digest
 
 /-- **Injectivity of Cross-Stage Digest Binding (`bls12381_stageBindings_digest_injective`):**
 Because `goldilocksP < bls12381FrModulus`, two bound outer public-input vectors agreeing on
-indices `0..7` must originate from the exact same `IxVM.Refinement.Digest` (zero modular
+indices `0..15` must originate from the exact same `IxVM.Refinement.Digest` (zero modular
 wrap-around aliasing across the Goldilocks → `BLS12381Fr` boundary). -/
 theorem bls12381_stageBindings_digest_injective
     {d₁ d₂ : IxVM.Refinement.Digest}
@@ -145,7 +145,7 @@ theorem bls12381_stageBindings_digest_injective
     {inp₁ inp₂ : Bls12381OuterInputs}
     (hBind₁ : Bls12381StageBindings d₁ friPub₁ kzgPub₁ inp₁)
     (hBind₂ : Bls12381StageBindings d₂ friPub₂ kzgPub₂ inp₂)
-    (hPubEq : ∀ i : Fin 8, inp₁.publics i.val = inp₂.publics i.val) :
+    (hPubEq : ∀ i : Fin 16, inp₁.publics i.val = inp₂.publics i.val) :
     d₁ = d₂ := by
   funext i
   have heq : digestWordBlsFr d₁ i = digestWordBlsFr d₂ i := by
@@ -248,7 +248,7 @@ theorem bls12381_compression_pipeline_sound
       Blake3.Pure.digest acc.outerProgram.encode = Blake3.Pure.digest vk.expectedProgram.encode) ∨
     (bls12381CurveOk assumptions.frMod assumptions.fqMod assumptions.hasG1Cofactor
         assumptions.g1Cofactor ∧
-     (∀ i : Fin 8, inp.publics i.val = digestWordBlsFr d i) ∧
+     (∀ i : Fin 16, inp.publics i.val = digestWordBlsFr d i) ∧
      (∃ out, vk.expectedProgram.Satisfied inp out ∧ PairingCheck out) ∧
      Bls12381FiveChannelSatisfied kzgBase kzgLayout kzgPub wKzg ∧
      FriVerifierSatisfied friBase friLayout friPub (bls12381ProjectGoldilocksWire wFriFr) ∧
@@ -347,7 +347,7 @@ theorem bls12381_compression_pipeline_folded_pairing_sound
       Blake3.Pure.digest acc.outerProgram.encode = Blake3.Pure.digest vk.expectedProgram.encode) ∨
     (bls12381CurveOk assumptions.frMod assumptions.fqMod assumptions.hasG1Cofactor
         assumptions.g1Cofactor ∧
-     (∀ i : Fin 8, inp.publics i.val = digestWordBlsFr d i) ∧
+     (∀ i : Fin 16, inp.publics i.val = digestWordBlsFr d i) ∧
      (∃ out, vk.expectedProgram.Satisfied inp out ∧
         bp.AllInPrimeSubgroupG1 (leftOf out) (rightOf out) d0 d1 ∧
         ((bp.outerPairingVal outerKeys (leftOf out) (rightOf out) = 1 ∧

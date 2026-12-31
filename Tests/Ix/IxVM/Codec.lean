@@ -67,7 +67,7 @@ def countCases : Array Builder := Id.run do
     for (label, bytes) in [
         ("sharing", finish (axiomPrefix ++ tag0 ++ .mk #[0x10]) (.mk #[0, 0, 0])),
         ("references", finish (axiomPrefix ++ .mk #[0] ++ tag0 ++
-          .mk (Array.replicate 32 0)) (.mk #[0, 0])),
+          .mk (Array.replicate 64 0)) (.mk #[0, 0])),
         ("universes", finish (axiomPrefix ++ .mk #[0, 0] ++ tag0 ++ .mk #[0]) (.mk #[0])),
         ("recursor-rules", finish (.mk #[0xd1, 0, 0, 0, 0, 0, 0, 0] ++
           tag0 ++ .mk #[0, 0x10]) (.mk #[0, 0, 0, 0])),

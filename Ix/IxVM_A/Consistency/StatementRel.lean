@@ -973,13 +973,9 @@ def GenuineCollision (V : View) (extra : List ByteArray) (calls : List (Call IxV
     (V.Preimage (Address.blake3Pure held) held ∨ held ∈ extra ∨ Hashed calls held) ∧
     HashedBlockProjImage calls image ∧ image ≠ held ∧
     Address.blake3Pure image = Address.blake3Pure held) ∨
-  (∃ bytes : ByteArray,
+  ∃ bytes : ByteArray,
     (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-      Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-  ∃ held bytes : ByteArray,
-    (held ∈ extra ∨ Hashed calls held) ∧
-    Hashed calls bytes ∧ bytes ≠ held ∧
-    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
+      Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 
 /-- Over a view stored under its own hashes, a byte string in hand at `x` hashes to `x`, and is
 held by the view under its own hash, one of `extra`, or hashed by the run. -/
@@ -1019,15 +1015,13 @@ theorem hashedCollision_genuine {V : View} (hV : SelfHashed V) {extra : List Byt
     GenuineCollision V extra calls := by
   unfold GenuineCollision
   rcases h with ⟨x, held, bytes, hheld, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hheld, hb, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩ |
-    ⟨held, bytes, hheld, hh, hne, hpk⟩
+    ⟨x, held, image, blk, cb, ms, hheld, hb, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hb, hp⟩
   · obtain ⟨hx', hanchor⟩ := held_selfHashed hV hheld
     exact Or.inl ⟨held, bytes, hanchor, hh, hne, hx.trans hx'.symm⟩
   · obtain ⟨hx', hanchor⟩ := held_selfHashed hV hheld
     exact Or.inr (Or.inl ⟨held, image, hanchor, ⟨blk, cb, ms, hb, hdec, hms, himg⟩, hne,
       hx.trans hx'.symm⟩)
-  · exact Or.inr (Or.inr (Or.inl ⟨bytes, hb, hp⟩))
-  · exact Or.inr (Or.inr (Or.inr ⟨held, bytes, hheld, hh, hne, hpk⟩))
+  · exact Or.inr (Or.inr ⟨bytes, hb, hp⟩)
 
 /-- **The statement over a view stored under its own hashes**: a collision between a byte
 string the run hashed, or a projection image of a block it hashed, and one in hand (held by

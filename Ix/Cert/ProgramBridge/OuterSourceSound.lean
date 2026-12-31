@@ -64,7 +64,7 @@ def OuterSourceHolds {source : Aiur.Generic.Source Fp} {entry : String} {key : K
   ∀ a b : Digest8,
     batchClaimsFp pre = [(1 : Fp) :: (idx : Fp) :: (List.ofFn a ++ List.ofFn b)] →
     ∃ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
-      ObsFn source.world entry [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] []
+      ObsFn source.world entry [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] []
         value heap calls ∧
       (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
         CallsInROM (L.cert.compiled.traceROM rom) calls) ∧
@@ -195,7 +195,7 @@ theorem outerVerify_source_sound {profile : String} {Pf : Profile} {pre : Preset
   obtain ⟨G, -, hv⟩ := hacc
   have hma : Pf.multiArity = true := by
     unfold outerProfile at hP
-    split at hP <;> (try cases hP) <;> rfl
+    split at hP <;> cases hP <;> rfl
   have hwk : (keyWith key out.1.1).WireOk := keyWith_wireOk (Key.wireOk_spec hw) out.1.1
   have hckk : (keyWith key out.1.1).check = true := by
     rw [keyWith_check key out.1.1 (FixedKeygen.fixedRoot sys T), keyWith_eq_self hroot]
@@ -216,7 +216,7 @@ structure RecursionMirrorH2 (retained : String → Prop) (Mirror : Digest8 → D
     Prop where
   refines : ∀ (a b : Digest8) (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
     ObsFn recursionSource.world recursionEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls →
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls →
     FieldArgsBoundedOn retained calls (2 ^ 39) → Mirror a b
 
 /-- The source statement of an outer preamble and the continuation give the mirror statement on

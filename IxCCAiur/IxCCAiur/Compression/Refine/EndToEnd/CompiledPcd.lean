@@ -59,7 +59,7 @@ call on two public digests `(a, b)` yields an envelope stream accepted by `AggrE
 def CompiledAggrEntrySound (sourceA : Generic.Source Fp) (entryA : String) : Prop :=
   ∀ {a b : Digest8} {heap : Heap Fp},
     EvalFn sourceA.world entryA
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap →
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap →
     ∃ input : ByteList,
       AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b) input = 1
 
@@ -96,7 +96,7 @@ def CompiledAggrStepWitness (sourceA : Generic.Source Fp) (entryA : String)
     (a b : Digest8) (w : AggrStepWitness) : Prop :=
   ∃ (heap : Heap Fp) (input : ByteList),
     EvalFn sourceA.world entryA
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap ∧
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap ∧
     AggrEnvelope.decode input = some w ∧
     VerifierEntries.aggrStreamsFit w = true ∧
     AggregateSpec.AggregateStepAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) w
@@ -107,7 +107,7 @@ theorem compiledAggrStepWitness_of_eval {sourceA : Generic.Source Fp} {entryA : 
     (hEntry : CompiledAggrEntrySound sourceA entryA)
     {a b : Digest8} {heap : Heap Fp}
     (ev : EvalFn sourceA.world entryA
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) :
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap) :
     ∃ w : AggrStepWitness, CompiledAggrStepWitness sourceA entryA a b w := by
   obtain ⟨input, hok⟩ := hEntry ev
   obtain ⟨w, hdec, hfit, hacc⟩ := AggrEnvelope.verify_sound hok

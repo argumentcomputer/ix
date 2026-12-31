@@ -624,7 +624,7 @@ pub(crate) fn bind_advice_with_blobs<'a>(
   let field = program.field();
   let entry = match kind {
     Kind::Ixvm => {
-      if !ixvm::is_ixvm_entry(&entry) || args.len() != 8 {
+      if !ixvm::is_ixvm_entry(&entry) || args.len() != 16 {
         return Err(other("wrong application entrypoint".into()));
       }
       let resolved =
@@ -632,7 +632,12 @@ pub(crate) fn bind_advice_with_blobs<'a>(
       resolved.to_owned()
     },
     Kind::Recursion => {
-      if !RECURSIVE_ENTRIES.contains(&entry.as_str()) || args.len() != 16 {
+      let expected_arity = match entry.as_str() {
+        "MultiStark::verify_multi_stark_proof" => 16,
+        "MultiStark::ix_aggr" | stark_verifier::v7::V7_AGGR_ENTRY => 32,
+        _ => return Err(other("wrong application entrypoint".into())),
+      };
+      if args.len() != expected_arity {
         return Err(other("wrong application entrypoint".into()));
       }
       entry
@@ -876,7 +881,7 @@ mod tests {
     let build_program = |entry_name: &str| -> Program {
       let pair = Type::Tuple { items: vec![Type::Field; 2] };
       let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-      let mut b = ProgBuilder { code: Vec::new(), next: 8 };
+      let mut b = ProgBuilder { code: Vec::new(), next: 16 };
 
       let zero = b.lit(0);
       let cl = b.hint1(ixvm::PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
@@ -902,9 +907,9 @@ mod tests {
         8,
       );
       for (reg, expected) in
-        k0.into_iter().zip(witness::packed_digest_words(const0_addr))
+        k0.into_iter().zip(&witness::packed_digest_words(const0_addr)[..8])
       {
-        b.assert_lit(reg, expected, "const[0] key mismatch");
+        b.assert_lit(reg, *expected, "const[0] key mismatch");
       }
       let k107 = b.hint(
         ixvm::PARAMS_KEY_CHANNEL,
@@ -914,9 +919,9 @@ mod tests {
         8,
       );
       for (reg, expected) in
-        k107.into_iter().zip(witness::packed_digest_words(const107_addr))
+        k107.into_iter().zip(&witness::packed_digest_words(const107_addr)[..8])
       {
-        b.assert_lit(reg, expected, "const[107] key mismatch");
+        b.assert_lit(reg, *expected, "const[107] key mismatch");
       }
       let s107 = b.hint(
         ixvm::PARAMS_SPAN_CHANNEL,
@@ -939,9 +944,9 @@ mod tests {
         8,
       );
       for (reg, expected) in
-        kr.into_iter().zip(witness::packed_digest_words(&binding_addr))
+        kr.into_iter().zip(&witness::packed_digest_words(&binding_addr)[..8])
       {
-        b.assert_lit(reg, expected, "role key mismatch");
+        b.assert_lit(reg, *expected, "role key mismatch");
       }
       let sr = b.hint(
         ixvm::PARAMS_SPAN_CHANNEL,
@@ -964,7 +969,7 @@ mod tests {
         modulus: field.modulus(),
         functions: vec![Function {
           name: entry_name.into(),
-          params: vec![Type::Field; 8],
+          params: vec![Type::Field; 16],
           result: Type::Tuple { items: vec![] },
           registers: b.next,
           code: b.code,
@@ -975,7 +980,7 @@ mod tests {
         entries: vec![Entry {
           name: entry_name.into(),
           function: 0,
-          inputs: vec![IoType::Field; 8],
+          inputs: vec![IoType::Field; 16],
           output: Some(IoType::Tuple { items: vec![] }),
         }],
       }

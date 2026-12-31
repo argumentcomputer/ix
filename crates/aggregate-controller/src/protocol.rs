@@ -54,8 +54,8 @@ pub const fn quad_shape_code(structural: bool) -> u8 {
   if structural { QUAD_STRUCTURAL_SHAPE } else { QUAD_FLAT_SHAPE }
 }
 
-/// The packed `B2M16[..32]` digest of `bytes`: eight little-endian `u32` words
-/// (`MultiStark.digestGs`, `B2M16::pack_digest`).
+/// The packed `B2M16` digest of `bytes`: all sixteen little-endian `u32` words
+/// covering the full 64-byte digest (`MultiStark.digestGs`, `B2M16::pack_digest`).
 pub fn packed_digest(bytes: &[u8]) -> Vec<u64> {
   crate::streams::digest_key(bytes)
 }

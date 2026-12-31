@@ -25,7 +25,7 @@ open IxCC.Translate (EvC FunQ AllR RNat run_ok_of_evC run_unique)
 open RecursiveFirInput (SourceCtors PublicWords srcDigest srcBytes)
 open StarkWire (Digest32Words ByteList)
 open Ix.Cert.IxVMBridge (Digest8)
-open IxVM.Refinement (digestValue)
+open IxVM.Refinement (digest8Value)
 
 abbrev F := Aiur.Library.U32.Goldilocks.F
 
@@ -65,20 +65,20 @@ def relByteList (ctors : SourceCtors) (bs : ByteList) (v : Src.Value) : Prop :=
 
 private theorem word_eq_of_proj {d : Digest8} {i : Fin 8} {n : Nat}
     (hlt : n < 2 ^ 32)
-    (hproj : projectValue (digestValue d) i.val = .ok (.field (n : F))) :
+    (hproj : projectValue (digest8Value d) i.val = .ok (.field (n : F))) :
     n = (d i).val := by
   have hMod : 2 ^ 32 < Aiur.Library.U32.Goldilocks.modulus := by decide
-  have hAt : projectValue (digestValue d) i.val = .ok (.field (d i)) := by
+  have hAt : projectValue (digest8Value d) i.val = .ok (.field (d i)) := by
     fin_cases i <;> rfl
   rw [hAt] at hproj
   have hF : d i = (n : F) := Value.field.inj (Except.ok.inj hproj)
   have hVal : ((n : F)).val = n := ZMod.val_natCast_of_lt (Nat.lt_trans hlt hMod)
   rw [hF, hVal]
 
-/-- `PublicWords` on `IxVM.Refinement.digestValue d` pins the eight words to
+/-- `PublicWords` on `IxVM.Refinement.digest8Value d` pins the eight words to
 `digestWordsList (digest32OfDigest8 d)` and certifies that each word is below `2^32`. -/
 theorem publicWords_digestValue_eq {d : Digest8} {ns : List Nat}
-    (hp : PublicWords (F := F) (digestValue d) ns) :
+    (hp : PublicWords (F := F) (digest8Value d) ns) :
     ns = digestWordsList (digest32OfDigest8 d) ∧ ∀ i : Fin 8, (d i).val < 2 ^ 32 := by
   unfold PublicWords at hp
   have hrange : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := by decide
@@ -141,8 +141,8 @@ theorem verifyRecursive_eq_one_of_src_run {front : Recheck.FrontFir} {cid : Src.
     {ctors : SourceCtors}
     (hsat : RecursiveRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat} {kb cb pb : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors kb, srcBytes ctors cb, srcBytes ctors pb]
@@ -189,8 +189,8 @@ theorem aggrEnvelope_verify_eq_one_of_src_run {front : Recheck.FrontFir} {cid : 
     {ctors : SourceCtors}
     (hsat : AggrEnvelopeRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat} {bs : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc, srcBytes ctors bs]
       ((∃ k' v, Src.run front.src k' cid args = .ok v ∧ front.srcObs v = some (.nat 1)) ∨

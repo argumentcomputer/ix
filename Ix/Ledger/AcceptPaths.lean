@@ -215,7 +215,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -227,7 +227,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -238,7 +238,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -249,7 +249,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -260,7 +260,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -352,7 +352,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R17"
@@ -361,7 +361,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R18"
@@ -370,7 +370,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R19"
@@ -379,7 +379,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R20"
@@ -397,7 +397,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R22"
@@ -406,7 +406,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
       "Open translator-equivalence hypothesis `hRunTrans` and 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`." },
   { id := "R23"
@@ -415,7 +415,7 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/ClaimPolicy.lean:checkPinnedLiteralRoles"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards",
        "Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
@@ -456,7 +456,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 production schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and 128-bit PQ QROM-Q1 forgery bound (`exec_qrom_soundness_hop4_v7J_m23_transparent_128`); remaining Option D2 boundaries (`Hop3Rom` Phase 3 `hProgSound`, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, and queued Track B items: in-circuit `PcsFriExt5::assert_cdhz25_params`, framed `v7ClaimDigest64`, 512-bit `[Field; 16]` claim widening, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans`) remain open."
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 production schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), framed `v7ClaimDigest64`, in-circuit contractive `PcsFriExt5::assert_cdhz25_params`, 512-bit `[Field; 16]` claim widening across `ixvm-a`/`ixvm-c`/`aggregation-v7*`/`FixedHopV7Full`, and 128-bit PQ QROM-Q1 forgery bound (`exec_qrom_soundness_hop4_v7J_m23_transparent_128`); remaining Option D2 boundaries (`Hop3Rom` Phase 3 `hProgSound`, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -478,7 +478,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`, `verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`, and `exec_qrom_soundness_hop4_v7J_m23_transparent_128` (zero `¬ WhirVerDagPushOk` disjuncts across all 9 prod schedules), while remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, and queued Track B items) remain open; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
+      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`, `verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`, and `exec_qrom_soundness_hop4_v7J_m23_transparent_128` (zero `¬ WhirVerDagPushOk` disjuncts across all 9 prod schedules), with in-circuit `PcsFriExt5::assert_cdhz25_params`, framed `v7ClaimDigest64`, and 512-bit `[Field; 16]` claim widening landed; remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -502,7 +502,7 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have live `verifyWhirZkWithWeightWith` 128-bit PQ QROM-Q1 forgery bounds (`exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128`), Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 prod schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and `hwLo`-free shipped unindexed-leaf `Fp5Model + Salt64` ROM HVZK (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23`, `V7ZkRomHvzkGuarantee`); remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, Rust/CUDA prover hiding, and queued Track B items) remain open."
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have live `verifyWhirZkWithWeightWith` 128-bit PQ QROM-Q1 forgery bounds (`exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128`), Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 prod schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), framed `v7ClaimDigest64`, in-circuit contractive `PcsFriExt5::assert_cdhz25_params`, 512-bit `[Field; 16]` claim widening, and `hwLo`-free shipped unindexed-leaf `Fp5Model + Salt64` ROM HVZK (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23`, `V7ZkRomHvzkGuarantee`); remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, Rust/CUDA prover hiding, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk

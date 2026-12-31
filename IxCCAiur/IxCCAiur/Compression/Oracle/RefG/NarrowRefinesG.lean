@@ -3712,7 +3712,7 @@ private theorem narrow_stream_hash_packG {tag xidx xlen : F} {dig : Digest8}
       [.field tag, .field xidx, .field xlen] h bytesV m1 cs1)
     (evH : ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [bytesV] m1 dhV m2 cs2)
     (evP : ObsFn MultiStarkSource.Aggregate.W "Blake3::pack_digest"
-      [dhV] m2 (IxVM.Refinement.digestValue dig) m3 cs3)
+      [dhV] m2 (IxVM.Refinement.digest8Value dig) m3 cs3)
     (hfb : FieldArgsBounded cs1 callBound) :
     ∃ (ba : ByteArray) (dw : Digest32Words),
       Heap.Extends h m3 ∧
@@ -3744,7 +3744,7 @@ theorem verify_multi_stark_proof_narrow_refinesGF_heap {G : ByteOracleFn} {fuel 
     {a b : Digest8} {value : SourceValue Fp} {h₀ heap : Heap Fp}
     {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 W G MultiStark.StarkShrinkNarrow.recursionEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] h₀ value heap calls log)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] h₀ value heap calls log)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : RefineG.Transcript.SampleBoundG G fuel calls) :
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
@@ -3821,7 +3821,7 @@ theorem verify_multi_stark_proof_narrow_strict64G_heap {G : ByteOracleFn}
     {a b : Digest8} {value : SourceValue Fp} {h₀ heap : Heap Fp}
     {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 W G MultiStark.StarkShrinkNarrow.recursionEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] h₀ value heap calls log)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] h₀ value heap calls log)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),

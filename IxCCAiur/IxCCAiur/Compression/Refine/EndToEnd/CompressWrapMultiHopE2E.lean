@@ -104,7 +104,7 @@ open Ix.Cert.MultiStarkRefinement
   (packDigest8V05 packDigest8V05_inj addressV05_blake3Pure_size certifri_blake3_eq_address_blake3Pure)
 open WireBridge (digest8OfWords)
 open Ix.Cert.ProgramBridge
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor batchClaimsFp callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor batchClaimsFp callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth
@@ -119,7 +119,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields16B)
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion
@@ -426,7 +426,7 @@ structure StatementRootMirrorProvider (prog : Aiur.Modules.Program Fp)
     ∀ {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp}
       {calls : List (Call Fp)},
       prep.ObsFn extName
-        [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+        [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
         value heap calls →
       FieldArgsBoundedOn (· ∈ retained) calls (2 ^ 39) →
       CompressWrapMirrorLenient reserved stmtDig
@@ -438,7 +438,7 @@ theorem StatementRootMirrorProvider.ofByDigests {prog : Aiur.Modules.Program Fp}
     (h : ∀ {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp}
       {calls : List (Call Fp)},
       prep.ObsFn extName
-        [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+        [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
         value heap calls →
       FieldArgsBoundedOn (· ∈ retained) calls (2 ^ 39) →
       CompressWrapMirrorByDigests reserved stmtDig) :
@@ -516,7 +516,7 @@ def OuterTiling2CompressWrapMirrorLenientHolds (extName : String) (base : Tiling
     (pre : BatchPreamble Goldilocks Digest) : Prop :=
   ∀ (reserved stmtDig : Digest8) (R : Tiling2RootSpec base),
     R.name = extName →
-    R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] →
+    R.args = [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig] →
     batchClaimsFp pre = requestClaimRows base.S base.idOf R.root →
     CompressWrapMirrorLenient reserved stmtDig
 
@@ -583,7 +583,7 @@ def OuterTiling2CompressWrapMirrorFHolds (fuel : Nat) (extName : String) (base :
     (pre : BatchPreamble Goldilocks Digest) : Prop :=
   ∀ (reserved stmtDig : Digest8) (R : Tiling2RootSpec base),
     R.name = extName →
-    R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] →
+    R.args = [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig] →
     batchClaimsFp pre = requestClaimRows base.S base.idOf R.root →
     CompressWrapMirrorF fuel reserved stmtDig
 
@@ -735,8 +735,8 @@ theorem compressWrapMultiHopMirror_chain_lenient {k : ℕ}
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin k, (R i).name = extNames i)
     (hRargs : ∀ i : Fin k, (R i).args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest (vkDig i) (cb i))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
     (∀ i : Fin k,
@@ -776,8 +776,8 @@ theorem compressWrapMultiHopMirrorF_chain {k : ℕ}
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin k, (R i).name = extNames i)
     (hRargs : ∀ i : Fin k, (R i).args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest (vkDig i) (cb i))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
     (∀ i : Fin k,
@@ -827,8 +827,8 @@ theorem compressWrapMultiHopMirror_chain_of_hopPins {m : ℕ}
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin (m + 1), (R i).name = extNames i)
     (hRargs : ∀ i : Fin (m + 1), (R i).args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest (vkDig i) (cb i))])
     (hclaims : ∀ i : Fin (m + 1),
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
     chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
@@ -905,8 +905,8 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
     (hRname : ∀ i : Fin k, (R i).name = extNames i)
     (hRargs : ∀ i : Fin k, (R i).args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest (vkDig i) (cb i))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
     (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
@@ -973,8 +973,8 @@ theorem compressWrapMultiHopMirror_chain_innerRoot {k : ℕ} (hk : 0 < k)
     (R₀ : Tiling2RootSpec (bases ⟨0, hk⟩))
     (hRname : R₀.name = extNames ⟨0, hk⟩)
     (hRargs : R₀.args =
-      [IxVM.Refinement.digestValue zeroDigest8,
-       IxVM.Refinement.digestValue (compressWrapStmtDigest innerVk innerClaims)])
+      [IxVM.Refinement.digest8Value zeroDigest8,
+       IxVM.Refinement.digest8Value (compressWrapStmtDigest innerVk innerClaims)])
     (hclaims : batchClaimsFp (pres ⟨0, hk⟩) =
       requestClaimRows (bases ⟨0, hk⟩).S (bases ⟨0, hk⟩).idOf R₀.root) :
     CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest innerVk innerClaims) :=
@@ -2901,7 +2901,7 @@ def CompressWrapFourStageMultiHopTransparentPcdConclusion
               out.2 = true ∧
               (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
                   (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-                (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                   ¬ CompiledElabIxonLiteConclusion dF) ∨
                 JointFails (outF (out.1.1, out.1.2.1.2)).1 ch (rootI out.1) d l))
             (frontendMultiHopJointExp
@@ -3005,7 +3005,7 @@ def CompressWrapFourStageMultiHopHeterogeneousPcdConclusion
               out.2 = true ∧
               (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
                   (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-                (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                   ¬ CompiledElabIxonLiteConclusion dF) ∨
                 JointFails (outF (out.1.1, out.1.2.1.2)).1 ch (rootI out.1) d l))
             (frontendMultiHopJointExp
@@ -3105,7 +3105,7 @@ def CompressWrapFourStageMultiHopZkPcdConclusion
               out.2 = true ∧
               (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
                   (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-                (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+                (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
                   ¬ CompiledElabIxonLiteConclusion dF) ∨
                 JointFails (outF (out.1.1, out.1.2.1.2)).1 ch (rootI out.1) d l))
             (frontendMultiHopJointExp
@@ -3274,7 +3274,7 @@ theorem compressWrap_fourStage_multihop_transparent_pcd_compose
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
               (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3289,7 +3289,7 @@ theorem compressWrap_fourStage_multihop_transparent_pcd_compose
           out.2 = true ∧
           ((∃ i : Fin (m + 1),
               ¬ (specs i).OuterStmt (out.1.2.1.1.2 i) (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3323,7 +3323,7 @@ theorem compressWrap_fourStage_multihop_transparent_pcd_compose
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
               (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3505,7 +3505,7 @@ theorem compressWrap_fourStage_multihop_heterogeneous_pcd_compose
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
               (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3520,7 +3520,7 @@ theorem compressWrap_fourStage_multihop_heterogeneous_pcd_compose
           out.2 = true ∧
           ((∃ i : Fin (m + 1),
               ¬ (specs i).OuterStmt (out.1.2.1.1.2 i) (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3554,7 +3554,7 @@ theorem compressWrap_fourStage_multihop_heterogeneous_pcd_compose
           out.2 = true ∧
           (¬ CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base)
               (fun i => (hops i).preambleOf (hopOut i (out.1.1, out.1.2.1.2))) ∨
-            (∃ dF : Digest8, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
+            (∃ dF : Digest16, ClaimsFor entryIdxF dF (outF (out.1.1, out.1.2.1.2)).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF) ∨
             FrontendComposeFails hΩ InnerFails entryIdxF (outF (out.1.1, out.1.2.1.2)).1
               kA kV idxV ch (rootI out.1) d l))
@@ -3637,11 +3637,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -3658,7 +3659,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hsV : kV.toPinnedSystem = some sysV)
   (hdecV : decodeKey vkV = some kV)
   (hfixedV : Pinned.noFixedOk kV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
   (hDepthCap :
     groupedCallDepth rowCap
@@ -5359,11 +5360,12 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
   (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+  (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
     ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
       [encVerifyParams transCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
   {bindSlope bindSlack maxDepth : Nat}
   (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
     l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -5380,7 +5382,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hsV : kV.toPinnedSystem = some sysV)
   (hdecV : decodeKey vkV = some kV)
   (hfixedV : Pinned.noFixedOk kV = false)
-  (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+  (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
   (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
   (hDepthCap :
     groupedCallDepth rowCap
@@ -5418,7 +5420,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   (hbaseF : Pinned.keyedBaseOk keyF = true)
   (hplainF : Pinned.keyedPlainOk keyF = true)
   (hfixedF : Pinned.noFixedOk keyF = false)
-  (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+  (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
   (hpinF : checkCompiledIxVMKeyPin certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF = true)
   (hTF : KeyChecks.fixedTraceOk sysF
     (FixedTables.fixedTrace sysF

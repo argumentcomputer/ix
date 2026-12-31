@@ -38,7 +38,7 @@ private theorem canon (d : Digest8) : WordsCanon (digest32OfDigest8 d) :=
    ZMod.val_lt (d 4), ZMod.val_lt (d 5), ZMod.val_lt (d 6), ZMod.val_lt (d 7)⟩
 
 private theorem words (d : Digest8) :
-    IxVM.Refinement.digestValue d = wordsV (digest32OfDigest8 d) := by
+    IxVM.Refinement.digest8Value d = wordsV (digest32OfDigest8 d) := by
   change Value.tuple [Value.field (d 0), .field (d 1), .field (d 2), .field (d 3),
     .field (d 4), .field (d 5), .field (d 6), .field (d 7)] = _
   simp only [wordsV, digest32OfDigest8, natV, ZMod.natCast_zmod_val]

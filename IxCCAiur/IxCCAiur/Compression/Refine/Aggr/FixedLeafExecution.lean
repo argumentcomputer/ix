@@ -25,7 +25,7 @@ open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 
 open Refine.StarkVerifier
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
@@ -77,8 +77,8 @@ theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
        (ProofDes.szBatch 1 B < 2 ^ 40 →
          FixedChild.accepts kb cb (FixedBatch.encoded B) = true ∧
          verifyBatchBytesPinnedWeak kb cb (FixedBatch.encoded B) = true ∧
-         ∃ digest : Digest8, ClaimsFor idx digest cb ∧ out = wordsV (digest32OfDigest8 digest) ∧
-           batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp idx digest])) := by
+         ∃ digest : Digest8, ClaimsFor8 idx digest cb ∧ out = wordsV (digest32OfDigest8 digest) ∧
+           batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp8 idx digest])) := by
   unfold programChecks at checks
   simp only [Bool.and_eq_true] at checks
   obtain ⟨⟨batch, shard⟩, evaluations⟩ := checks
@@ -125,8 +125,8 @@ theorem gates {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
       FixedBatch.ReadFacts cb B ∧ (FixedBatch.encoded B).size = ProofDes.szBatch 1 B ∧
       (ProofDes.szBatch 1 B < 2 ^ 40 →
         let pb := FixedBatch.encoded B
-        (∃ digest : Digest8, ClaimsFor idx digest cb ∧ out = wordsV (digest32OfDigest8 digest) ∧
-          batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp idx digest]) ∧
+        (∃ digest : Digest8, ClaimsFor8 idx digest cb ∧ out = wordsV (digest32OfDigest8 digest) ∧
+          batchClaimsFp (pinnedBatchOf pb).batch.preamble = [claimFp8 idx digest]) ∧
         ∃ k, decodeKey kb = some k ∧ kb = encodeKey k ∧ LeafClaim idx cb pb ∧
           batchPolicyOk k (proofMessagesBytes pb) pb = true ∧
           familyGateWeak (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true ∧

@@ -1105,10 +1105,12 @@ def verifyProtocolV7Bytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
 def verifyProtocolV7ZkBytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   verifyProtocolV7ZkBytesWith defaultV7RomPolicy vkBytes claimsBytes proofBytes
 
-/-- Canonical `BLAKE2b-512("ix/v7/vk/digest\0", flattened_claims)` 64-byte claim digest. -/
+/-- Canonical framed `BLAKE2b-512("ix/v7/claim/dig\0", encodeClaims claims)` 64-byte claim digest
+(`u64le(claims.size) || concat_{row} (u64le(row.size) || concat_{v} u64le(v))`),
+matching `Cryptix.CertiWHIR.Hop3Air.v7ClaimDigest64` and Rust
+`v7_wire::v7_claim_digest_64_from_claims` bit-for-bit. -/
 def v7ClaimDigest64 (claims : Array (Array Goldilocks)) : ByteArray :=
-  let flat := claims.foldl (fun acc row => row.foldl Goldilocks.pushBytes acc) ByteArray.empty
-  (Blake2bDomain.v7VerifyingKey.hashBytes flat).toBytes
+  (Blake2bDomain.v7Claim.hashBytes (encodeClaims claims)).toBytes
 
 /-- Compute the canonical 64-byte claim digest directly from bincode-encoded `claimsBytes`. -/
 def v7ClaimDigest64OfBytes (claimsBytes : ByteArray) : Except String ByteArray :=

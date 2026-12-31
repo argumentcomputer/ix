@@ -158,7 +158,7 @@ theorem compiled_package_unit_call_bound
     key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     (∃ L : DigestLink source entry key sys T entryIdx, L.result = .tuple []) ∧
     NativeBound key sys T entryIdx (fun a b => ∃ heap : Heap Fp, EvalFn source.world entry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) := by
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap) := by
   have hfacts := checkCompiledPackagePin_spec hpin
   obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
     ConsumerKeyCheck.consumerKeyCheck_spec hfacts.consumerChecked
@@ -185,7 +185,7 @@ theorem compiled_package_unit_call_bound
 
 /-- **Consumer-Parameterized Package-to-NativeBound Theorem for Two-Digest Entries:**
 Composes `compiled_package_unit_call_bound` with any compiler backward-soundness theorem
-`consume : (∃ heap, EvalFn source.world entry [digestValue a, digestValue b] [] (.tuple []) heap) → post a b`
+`consume : (∃ heap, EvalFn source.world entry [digest8Value a, digest8Value b] [] (.tuple []) heap) → post a b`
 to obtain `CompiledVerifierIngress.NativeBound key sys T entryIdx post` directly over the
 pinned serialized `.ixa` package and verifying key. -/
 theorem compiled_package_consumer_bound
@@ -207,7 +207,7 @@ theorem compiled_package_consumer_bound
     (post : Digest8 → Digest8 → Prop)
     (consume : ∀ {a b : Digest8} {heap : Heap Fp},
       EvalFn source.world entry
-        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap →
+        [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap →
       post a b) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     NativeBound key sys T entryIdx post := by

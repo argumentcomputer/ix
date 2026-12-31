@@ -158,7 +158,7 @@ public def run : IO UInt32 := do
   -- single-run result instead (`ClaimPolicy.theoremLine`, `compiledTypingScope`).
   for needle in ["kind: check-env",
       "theorem: none; standalone ix verify does not replay the offline linked program",
-      "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+      "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
       "~124b classical byte-ROM"] do
     ensure (has compDirectStmt needle)
       s!"compiled direct claim statement missing '{needle}':\n{compDirectStmt}"

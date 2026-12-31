@@ -20,7 +20,7 @@ open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract
 open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.ProgramBridge
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
@@ -44,8 +44,8 @@ def Child (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
       (ProofDes.szBatch 1 B < 2 ^ 40 →
         let p := FixedBatch.encoded B
         verifyBatchBytesPinnedWeak kb c p = true ∧
-        ∃ d : Digest8, ClaimsFor ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
-          batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp ap.verifyIdx d])
+        ∃ d : Digest8, ClaimsFor8 ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
+          batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp8 ap.verifyIdx d])
 
 def tag (recursive : Bool) : SourceValue F := .field (if recursive then 1 else 0)
 

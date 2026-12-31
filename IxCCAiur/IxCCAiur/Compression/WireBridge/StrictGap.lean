@@ -1464,7 +1464,7 @@ theorem twoKeyTightErr_add_sampleRomBad_bits_123_weak
 
 end TwoKeyWeakHeadroom
 
-/-! ## Section 5: Weak-Mirror-Free Child Bridge (`Row11BufferBound` + `ChildWeak` → `VmChildStatement`) -/
+/-! ## Section 5: Weak-Mirror-Free Child Bridge (`Row11BufferBound` + `ChildWeak` → `VmChildStatement16`) -/
 
 section WeakChildBridge
 
@@ -1473,7 +1473,7 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor claimFp batchClaimsFp)
 open Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
   Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -1566,9 +1566,32 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
     rw [hpb, Ix.Cert.IxVMBridge.batchClaimsFp_eq, hcl]
     simp [hcc]
 
+/-- **16-word (`512-bit B2M16`) leaf facts for a compiled IxVM child preamble:** exact
+`Digest16` / `claimFp` counterpart to `Ix.Cert.Aggr.RecursionConsumer.LeafFacts`. -/
+def LeafFacts16 (kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
+    (idx : ℕ) (d : Digest16) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+  BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds
+      pre ∧
+    Pinned.messagesOk kV pre.headers.size pre.messages = true ∧
+    Pinned.batchRowsOk kV pre = true ∧
+    (∀ q ∈ shardPairs pre, (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
+        (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+    (∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+    batchClaimsFp pre = [claimFp idx d]
+
+/-- **16-word (`512-bit B2M16`) IxVM child statement:** exact `Digest16` / `ClaimsFor`
+counterpart to `Ix.Cert.Aggr.RecursionPcdIx.VmChildStatement`. -/
+def VmChildStatement16 (kA kV : Key) (sysV : System Goldilocks Digest)
+    (TV : FixedTrace Goldilocks) (idx : ℕ) (c : ByteNode) : Prop :=
+  IsVmNode kA kV c → ∀ d : Digest16, ClaimsFor idx d c.2.1 →
+    LeafFacts16 kV sysV TV idx d (pinnedBatchOf c.2.2).batch.preamble
+
 /-- **Weak-verifier analogue of `NativeRootConsumer.vmChildStatement_of_pinned`:**
 a kind-0 IxVM child accepted by `Pinned.verifyBatchBytesPinnedWeak` with `VmChildHolds` directly
-satisfies `VmChildStatement` (all of `LeafFacts`: message policy, `MAX_BATCH_ROWS` bound,
+satisfies `VmChildStatement16` (all of `LeafFacts16`: message policy, `MAX_BATCH_ROWS` bound,
 preprocessed heights, two-adicity, lookup-row budget, and single claim). -/
 theorem vmChildStatement_of_pinnedWeak {kA kV : Key}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
@@ -1578,7 +1601,7 @@ theorem vmChildStatement_of_pinnedWeak {kA kV : Key}
     (hfixed : sysV.FixedOk) (hkey : Pinned.keyOk kV = true) {c : ByteNode}
     (hpin : ∀ k, decodeKey c.1 = some k → Pinned.keyOk k = true →
       Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true)
-    (hH : VmChildHolds kA kV sysV TV c) : VmChildStatement kA kV sysV TV idx c := by
+    (hH : VmChildHolds kA kV sysV TV c) : VmChildStatement16 kA kV sysV TV idx c := by
   intro hV d hcl
   obtain ⟨e, he⟩ := exists_root_of_isVmNode_sg hV
   have hk : decodeKey c.1 = some (keyWith kV e) := he ▸ hdecK e
@@ -1599,7 +1622,7 @@ theorem vmChildStatement_of_pinnedWeak {kA kV : Key}
 /-- **Weak-mirror-free child bridge (`Row11BufferBound` wire sizes `≤ 2^64` + `ChildWeak`):**
 composes `Row11.verifyBatchBytesPinnedWeak_of_childAccepted_wireSizes` (discharging all 4 Row-11
 challenger-buffer bounds AND all Row-5/Row-13 `restDerivedBQ` checks) directly into
-`Pinned.verifyBatchBytesPinnedWeak` and `VmChildStatement` — ZERO `MirrorRunnableFull` and ZERO
+`Pinned.verifyBatchBytesPinnedWeak` and `VmChildStatement16` — ZERO `MirrorRunnableFull` and ZERO
 `< 2^40` `streamsFit` guard required! -/
 theorem vmChildStatement_of_childAccepted_wireSizes {kA kV : Key}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
@@ -1624,7 +1647,7 @@ theorem vmChildStatement_of_childAccepted_wireSizes {kA kV : Key}
       Pinned.keyHasUnsegmentedRom k = false →
       WireBridge.keyRowWeightsMirrorOk k = true →
       Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-    VmChildStatement kA kV sysV TV idx c := by
+    VmChildStatement16 kA kV sysV TV idx c := by
   have hpin : ∀ k, decodeKey c.1 = some k → Pinned.keyOk k = true →
       Pinned.keyHasUnsegmentedRom k = false →
       WireBridge.keyRowWeightsMirrorOk k = true →
@@ -1645,7 +1668,7 @@ theorem vmChildStatement_of_childAccepted_wireSizes {kA kV : Key}
 
 /-- **Weak-mirror-free child bridge from Aiur batch row bounds (`rows ≤ MAX_BATCH_ROWS = 2^39`):**
 connects `StarkIO::read_byte_stream`'s `≤ 8 * rows + 7` byte bound (`rows ≤ 2^39`) directly to
-`Pinned.verifyBatchBytesPinnedWeak` and `VmChildStatement`. -/
+`Pinned.verifyBatchBytesPinnedWeak` and `VmChildStatement16`. -/
 theorem vmChildStatement_of_childAccepted_rowBound {kA kV : Key}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
     (hsV : kV.toPinnedSystem = some sysV)
@@ -1669,7 +1692,7 @@ theorem vmChildStatement_of_childAccepted_rowBound {kA kV : Key}
       Pinned.keyHasUnsegmentedRom k = false →
       WireBridge.keyRowWeightsMirrorOk k = true →
       Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-    VmChildStatement kA kV sysV TV idx c :=
+    VmChildStatement16 kA kV sysV TV idx c :=
   vmChildStatement_of_childAccepted_wireSizes hsV hrootV hdecK hfixed hkey hunsegV hwtV hacc
     (WireBridge.Row11.wireSize_of_batchRowBound hrowsK hkb)
     (WireBridge.Row11.wireSize_of_batchRowBound hrowsP hpb)
@@ -1677,7 +1700,7 @@ theorem vmChildStatement_of_childAccepted_rowBound {kA kV : Key}
 
 /-- **Weak-mirror-free child bridge from single-trace Goldilocks height (`logDegree ≤ 30`):**
 simultaneously derives `VerifierEntries.streamFits`, `Pinned.verifyBatchBytesPinnedWeak`, and
-`VmChildStatement`. -/
+`VmChildStatement16`. -/
 theorem vmChildStatement_of_childAccepted_traceHeight {kA kV : Key}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
     (hsV : kV.toPinnedSystem = some sysV)
@@ -1703,7 +1726,7 @@ theorem vmChildStatement_of_childAccepted_traceHeight {kA kV : Key}
       Pinned.keyHasUnsegmentedRom k = false →
       WireBridge.keyRowWeightsMirrorOk k = true →
       Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-    VmChildStatement kA kV sysV TV idx c := by
+    VmChildStatement16 kA kV sysV TV idx c := by
   have hfitK := WireBridge.Row11.streamFits_of_traceRows_le_2p30
     (Nat.pow_le_pow_right (by decide) hlogK) hkb
   have hfitP := WireBridge.Row11.streamFits_of_traceRows_le_2p30
@@ -1731,7 +1754,7 @@ open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest16 ClaimsFor callableIndexFast)
 open IxCC.AiurBackend.StructuredEntry (functionsOnly)
 open IxCC.AiurBackend.CertifiedBindings23 (CertifiedBindings23Cert)
 open IxCC.AiurBackend.CertifiedBuild
@@ -1744,8 +1767,8 @@ open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (CertifiedIxVMLinkedBelow effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
-  (VerifiedIxVMProgramBoundedArgs VerifiedIxVMProgramFields8Bounded IxVMCompiledConclusion
-   rootChecksFields8B rootFactsFields8_of_checks rootFactsFields8_of_checks_result
+  (VerifiedIxVMProgramBoundedArgs VerifiedIxVMProgramFields16Bounded IxVMCompiledConclusion
+   rootChecksFields16B rootFactsFields16_of_checks rootFactsFields16_of_checks_result
    compiledIxVMConclusion_of_fieldPlainBase_bounded)
 open IxCCAiur.IxVM.CompiledEndToEnd (verifiedIxVMProgramBoundedArgs_of_certifiedBelow_constFold)
 open IxCCAiur.IxVM.CompiledDriverBridge
@@ -1904,7 +1927,7 @@ private theorem programLink_of_cert_exact_sg
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
     {key : Key} {sys : System Goldilocks Digest}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
@@ -1962,7 +1985,7 @@ private theorem programLink_of_cert_exact_sg
 
 private theorem verifiedProg_cast_sg
     {source : Generic.Source Fp} {entry : String}
-    {argsOf : Digest8 → List (SourceValue Fp)}
+    {argsOf : Digest16 → List (SourceValue Fp)}
     {id₁ id₂ : String → Except String Nat}
     {c₁ : CompiledCertOf source entry id₁} {c₂ : CompiledCertOf source entry id₂}
     (hEq : (⟨id₁, c₁⟩ : Σ i, CompiledCertOf source entry i) = ⟨id₂, c₂⟩)
@@ -1973,7 +1996,7 @@ private theorem verifiedProg_cast_sg
 /-- Compiled-IxVM leaf validity predicate (`SetTheory V`). -/
 def CompiledIxVMLeafValid (V : Type w) [Ix.Kernel.SetTheory V]
     (kA kV : Key) (idxV : ℕ) (n : ByteNode) : Prop :=
-  IsVmNode kA kV n → ∀ dd : Digest8, ClaimsFor idxV dd n.2.1 → IxVMCompiledConclusion V dd
+  IsVmNode kA kV n → ∀ dd : Digest16, ClaimsFor idxV dd n.2.1 → IxVMCompiledConclusion V dd
 
 /-- Compiled-IxVM tree failure event at depth `≤ d`: some kind-0 compiled-IxVM leaf fails
 `IxVMCompiledConclusion V`. -/
@@ -1981,7 +2004,7 @@ def CompiledIxVMTreeFails (V : Type w) [Ix.Kernel.SetTheory V]
     (kA kV : Key) (idxV : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode) (n₀ : ByteNode) (d : ℕ)
     (l : Log ByteAns) : Prop :=
-  ∃ (p : List ℕ) (n : ByteNode) (dd : Digest8),
+  ∃ (p : List ℕ) (n : ByteNode) (dd : Digest16),
     p.length ≤ d ∧ nodeAt children l n₀ p = some n ∧
     IsVmNode kA kV n ∧ ClaimsFor idxV dd n.2.1 ∧ ¬ IxVMCompiledConclusion V dd
 
@@ -1990,23 +2013,23 @@ private theorem compiledIxVMLeafValid_of_vmChildStatement (V : Type w) [Ix.Kerne
     {idV : String → Except String Nat} {certV : CompiledCertOf sourceV entryV idV}
     {exV : Aiur.Execution.Export Fp} {idxV : ℕ}
     {kA kV : Key} {sysV : System Goldilocks Digest}
-    (hProg : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProg : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     {n : ByteNode}
-    (hStmt : VmChildStatement kA kV sysV
+    (hStmt : VmChildStatement16 kA kV sysV
       (FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf certV exV)).fixedTables)
       idxV n) :
     CompiledIxVMLeafValid V kA kV idxV n := by
   intro hV dd hcl
   rw [Ix.Cert.IxVMBridge.callableIndexFast_eq] at hrootV
   obtain ⟨_, L, hLres, hLcert⟩ :=
-    programLink_of_cert_exact_sg hbV hexV hkV hsV (rootFactsFields8_of_checks hrootV)
-  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields8_of_checks_result hrootV)
-  have hProgL : VerifiedIxVMProgramFields8Bounded sourceV entryV L.cert :=
+    programLink_of_cert_exact_sg hbV hexV hkV hsV (rootFactsFields16_of_checks hrootV)
+  have hLUnit : L.result = .tuple [] := hLres.trans (rootFactsFields16_of_checks_result hrootV)
+  have hProgL : VerifiedIxVMProgramFields16Bounded sourceV entryV L.cert :=
     verifiedProg_cast_sg hLcert hProg
   obtain ⟨hS, hm, hr, hh, ht, hl, hc⟩ := hStmt hV dd hcl
   exact compiledIxVMConclusion_of_fieldPlainBase_bounded V L hProgL hLUnit
@@ -2055,12 +2078,12 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
     {exV : Aiur.Execution.Export Fp} {idxV : ℕ}
     {vkA vkV : ByteArray} {kA kV : Key}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    (hProgV : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProgV : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -2093,7 +2116,7 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
         Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →
         Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-      VmChildStatement kA kV sysV TV idxV c) ∧
+      VmChildStatement16 kA kV sysV TV idxV c) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
         (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
@@ -2112,7 +2135,7 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idxV)
+          Class (IsVmNode kA kV) (VmChildStatement16 kA kV sysV TV idxV)
           (AggrWitnessedRel preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
@@ -2144,7 +2167,7 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
       hacc hkb hpb hone hlen hbounds hclaim hH
   · intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
     exact hmain preparedA argsOf execChildren children calls Class
-      (VmChildStatement kA kV sysV TV idxV) (CompiledIxVMLeafValid V kA kV idxV) κ hK
+      (VmChildStatement16 kA kV sysV TV idxV) (CompiledIxVMLeafValid V kA kV idxV) κ hK
       (fun _ _ hStmt =>
         compiledIxVMLeafValid_of_vmChildStatement V hProgV hbV hexV hkV hsV hrootV hStmt)
       (CompiledIxVMTreeFails V kA kV idxV) d
@@ -2161,12 +2184,12 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
     {vkA vkV : ByteArray} {kA kV : Key} {progA : Aiur.Modules.Program Fp}
     {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
     (hprog : MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
-    (hProgV : VerifiedIxVMProgramFields8Bounded sourceV entryV certV)
+    (hProgV : VerifiedIxVMProgramFields16Bounded sourceV entryV certV)
     (hbV : buildExportedOf sourceV entryV groupsV = .ok ⟨idV, certV⟩)
     (hexV : sourceV.exportExecution [entryV] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -2199,7 +2222,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
         Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →
         Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-      VmChildStatement kA kV sysV TV idxV c) ∧
+      VmChildStatement16 kA kV sysV TV idxV c) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
         (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
@@ -2218,7 +2241,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idxV)
+          Class (IsVmNode kA kV) (VmChildStatement16 kA kV sysV TV idxV)
           (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
@@ -2251,7 +2274,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
       hacc hkb hpb hone hlen hbounds hclaim hH
   · intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
     exact hmain preparedA argsOf execChildren children calls Class
-      (VmChildStatement kA kV sysV TV idxV) (CompiledIxVMLeafValid V kA kV idxV) κ hK
+      (VmChildStatement16 kA kV sysV TV idxV) (CompiledIxVMLeafValid V kA kV idxV) κ hK
       (fun _ _ hStmt =>
         compiledIxVMLeafValid_of_vmChildStatement V hProgV hbV hexV hkV hsV hrootV hStmt)
       (CompiledIxVMTreeFails V kA kV idxV) d
@@ -2289,11 +2312,13 @@ private theorem driver_strict_to_prog_and_artifact_sg
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+      (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2316,7 +2341,7 @@ private theorem driver_strict_to_prog_and_artifact_sg
           MAX_BATCH_ROWS)
         0 constFold = true) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
-    VerifiedIxVMProgramFields8Bounded l.prepared.environment.source l.entry certV := by
+    VerifiedIxVMProgramFields16Bounded l.prepared.environment.source l.entry certV := by
   obtain ⟨hMand, hPtr⟩ := strictOk_parts_sg hStrict
   have hCut := certifiedCutoverChecks_opt_implies_hyps l fuelEraseMin false rootIdx (some fr) constFold hMand
   obtain ⟨_, _, _, sel, hfind, hname⟩ := hCut.aliasSelected
@@ -2348,11 +2373,13 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+      (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2366,7 +2393,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
     (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hDepthCap :
       groupedCallDepth MAX_BATCH_ROWS
         certV.compiled.inlined.program.functions.length
@@ -2415,7 +2442,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
         Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →
         Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-      VmChildStatement kA kV sysV TV idxV c) ∧
+      VmChildStatement16 kA kV sysV TV idxV c) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
         (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
@@ -2434,7 +2461,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idxV)
+          Class (IsVmNode kA kV) (VmChildStatement16 kA kV sysV TV idxV)
           (AggrWitnessedRel preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
@@ -2479,11 +2506,13 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+      (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
       l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -2498,7 +2527,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
     (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
     (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+    (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
     (hDepthCap :
       groupedCallDepth MAX_BATCH_ROWS
         certV.compiled.inlined.program.functions.length
@@ -2547,7 +2576,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
         Pinned.keyHasUnsegmentedRom k = false →
         WireBridge.keyRowWeightsMirrorOk k = true →
         Pinned.verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true) ∧
-      VmChildStatement kA kV sysV TV idxV c) ∧
+      VmChildStatement16 kA kV sysV TV idxV c) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
         (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
@@ -2566,7 +2595,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
         ChildKnowledgeAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idxV)
+          Class (IsVmNode kA kV) (VmChildStatement16 kA kV sysV TV idxV)
           (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),

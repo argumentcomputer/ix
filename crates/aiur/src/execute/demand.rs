@@ -1336,7 +1336,7 @@ fn detect_intercept<B: FieldBackend>(
       }
       Some(DemandIntercept::B2M16Digest64ToAddr { addr_memory_type })
     },
-    "B2M16::pack_digest" if caps.u32_ok && in_w == 64 && out_w == 8 => {
+    "B2M16::pack_digest" if caps.u32_ok && in_w == 64 && out_w == 16 => {
       Some(DemandIntercept::B2M16PackDigest)
     },
     "B2M16::address64_eq"
@@ -1407,7 +1407,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_nil_tag: stream.nil_tag,
       })
     },
-    "IxVMIO::read_claim" if caps.u32_ok && in_w == 8 && out_w == 1 => {
+    "IxVMIO::read_claim" if caps.u32_ok && in_w == 16 && out_w == 1 => {
       let claim_site = io_sites.claim?;
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
@@ -4395,15 +4395,18 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       Ok(InterceptOutcome::Handled(1))
     },
     DemandIntercept::B2M16PackDigest => {
-      let mut bytes = [0u8; 32];
-      for (dst, &e) in bytes.iter_mut().zip(&args[..32]) {
+      let mut bytes = [0u8; 64];
+      for (dst, &e) in bytes.iter_mut().zip(&args[..64]) {
         let Some(b) = elem_to_u8(field, e) else {
           return Ok(InterceptOutcome::Fallback);
         };
         *dst = b;
       }
-      encode_digest_words(field, &bytes, &mut scratch.intercept_out[..8]);
-      Ok(InterceptOutcome::Handled(8))
+      for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let w = u32::from_le_bytes(*chunk);
+        scratch.intercept_out[i] = field.from_u64(u64::from(w));
+      }
+      Ok(InterceptOutcome::Handled(16))
     },
     DemandIntercept::B2M16Addr64Eq { start_byte } => {
       let Some(addr64_bucket) = scratch.addr64_bucket else {
@@ -4723,7 +4726,7 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         return Ok(InterceptOutcome::Fallback);
       };
       let mut out = [field.zero(); 2];
-      if site.evaluate(&args[..8], &mut out, field).is_err() {
+      if site.evaluate(&args[..16], &mut out, field).is_err() {
         return Ok(InterceptOutcome::Fallback);
       }
       read_byte_stream_impl(
@@ -9597,11 +9600,11 @@ mod tests {
           registers: 2,
           code: vec![Instruction::Fail { message: "addr64_eq fallback".into() }],
         },
-        // fn 5: B2M16::pack_digest (64 -> 8)
+        // fn 5: B2M16::pack_digest (64 -> 16)
         Function {
           name: "B2M16::pack_digest".into(),
           params: vec![addr64_ty.clone()],
-          result: u64_ty.clone(),
+          result: Type::Tuple { items: vec![Type::Field; 16] },
           registers: 64,
           code: vec![Instruction::Fail { message: "pack_digest fallback".into() }],
         },
@@ -9618,7 +9621,13 @@ mod tests {
         Function {
           name: "main_b2m16".into(),
           params: vec![],
-          result: Type::Tuple { items: vec![addr64_ty.clone(), Type::Field, u64_ty.clone()] },
+          result: Type::Tuple {
+            items: vec![
+              addr64_ty.clone(),
+              Type::Field,
+              Type::Tuple { items: vec![Type::Field; 16] },
+            ],
+          },
           registers: 96,
           code: vec![
             // nil at r0
@@ -9640,9 +9649,9 @@ mod tests {
             Instruction::Call { function: 3, args: vec![7], dest: vec![74] },
             // eq(r74, r74) in r75
             Instruction::Call { function: 4, args: vec![74, 74], dest: vec![75] },
-            // pack_digest(r10..r74) in r76..r84
-            Instruction::Call { function: 5, args: (10..74).collect(), dest: (76..84).collect() },
-            Instruction::Ret { value: (10..74).chain(std::iter::once(75)).chain(76..84).collect() },
+            // pack_digest(r10..r74) in r76..r92
+            Instruction::Call { function: 5, args: (10..74).collect(), dest: (76..92).collect() },
+            Instruction::Ret { value: (10..74).chain(std::iter::once(75)).chain(76..92).collect() },
           ],
         },
       ],
@@ -9669,7 +9678,13 @@ mod tests {
           name: "main_b2m16".into(),
           function: 7,
           inputs: vec![],
-          output: Some(IoType::Tuple { items: vec![io_addr64, IoType::Field, io_u64] }),
+          output: Some(IoType::Tuple {
+            items: vec![
+              io_addr64,
+              IoType::Field,
+              IoType::Tuple { items: vec![IoType::Field; 16] },
+            ],
+          }),
         },
       ],
     }
@@ -9740,7 +9755,8 @@ mod tests {
     let got_digest: Vec<u8> = b2m.output[..64].iter().map(|&x| x as u8).collect();
     assert_eq!(got_digest.as_slice(), &expected_b2m[..]);
     assert_eq!(b2m.output[64], 1);
-    for i in 0..8 {
+    assert_eq!(b2m.output.len(), 65 + 16);
+    for i in 0..16 {
       let expected_w = u32::from_le_bytes([
         expected_b2m[i * 4],
         expected_b2m[i * 4 + 1],

@@ -208,7 +208,7 @@ def ixAggrV7ExpectedDispatchTable : List (Nat × String) :=
 /-- Required calls inside `MultiStark::ix_aggr_v7` across all 21 shapes `0..20`. -/
 def ixAggrV7RequiredCalls : List String :=
   [ "StarkIO::read_byte_stream"
-  , "B2M16::pack_digest"
+  , "AggregationV7::aggr_pack_digest64"
   , "ChallengerV7::b2m16_hash_v7"
   , "AggregationV7::aggr_wrap"
   , "AggregationV7::aggr_pair"

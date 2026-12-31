@@ -16,13 +16,13 @@ directly into `IxCC.AiurBackend.IxVMCertChain.CD3RootAgreement`:
    `pureVerifyFirToP4CtorsOk`):**
    computable checks verifying that every constructor keeps all fields, is never unboxed, and
    maps to the exact `Fir.CtorInfo` of `ParamsEntry.ctorInfoAt P4 idx`, and that root `idx` has
-   declared arity `9`. Bridges the front-only check `pureVerifyFrontCtorsOk` (evaluated by
+   declared arity `17`. Bridges the front-only check `pureVerifyFrontCtorsOk` (evaluated by
    `CheckAll.lean.in`) directly into `pureVerifyCtorsMatch` via `firChain_ctors_eq` (`C1-3` / `A1b-10`).
 3. **Structured alignment & `CD3RootAgreement` theorems:**
    - `structuredVal_con_of_matches`: generic constructor alignment through `Lam.Erase`, `Anf`,
      and `Fir`;
    - `structuredArgs_encVerifyArgs`: aligns `encVerifyArgs cids (toPureVerifyParams p) d` with
-     `ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d`;
+     `ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d`;
    - `firChain_ctors_eq`, `pureVerifyCtorsMatch_of_frontCtorsOk`,
      `pureVerifyCtorsMatch_of_frontCtorsOk_firChain`: aligns `pureVerifyFrontCtorsOk` with
      `pureVerifyCtorsMatch` across `FirPassCompose.FirChain`;
@@ -105,11 +105,14 @@ def encVerifyParams (cids : PureVerifyCIds) (p : IxCCAiur.IxVM.VerifyParams) : I
      encHints p.hints,
      encPairs p.advice]
 
-/-- Canonical 9-argument `IxCC.Src.Value` list `(p, d0..d7)` for `IxCCAiur.IxVM.verify`. -/
+/-- Canonical 17-argument `IxCC.Src.Value` list `(p, d0..d15)` for `IxCCAiur.IxVM.verify`. -/
 def encVerifyArgs (cids : PureVerifyCIds) (p : IxCCAiur.IxVM.VerifyParams)
-    (d : IxCCAiur.IxVM.Wire.DigestWords) : List IxCC.Src.Value :=
+    (d : IxCCAiur.IxVM.Wire.Addr64) : List IxCC.Src.Value :=
   [encVerifyParams cids p,
-   .lit d.w0, .lit d.w1, .lit d.w2, .lit d.w3, .lit d.w4, .lit d.w5, .lit d.w6, .lit d.w7]
+   .lit d.lo.w0, .lit d.lo.w1, .lit d.lo.w2, .lit d.lo.w3,
+   .lit d.lo.w4, .lit d.lo.w5, .lit d.lo.w6, .lit d.lo.w7,
+   .lit d.hi.w0, .lit d.hi.w1, .lit d.hi.w2, .lit d.hi.w3,
+   .lit d.hi.w4, .lit d.hi.w5, .lit d.hi.w6, .lit d.hi.w7]
 
 /-! ## Section 2: Decidable Front-Half & Layout Checks -/
 
@@ -150,10 +153,10 @@ def pureVerifyCtorsMatch (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program)
   ctorMatchesStructured front P4 cids.listCons desc.tagsList.idxCons 2 &&
   ctorMatchesStructured front P4 cids.paramsMk desc.params.idxMk 7
 
-/-- Check that root `idx` in `src` is `srcRoot` and has declared parameter arity `9`. -/
+/-- Check that root `idx` in `src` is `srcRoot` and has declared parameter arity `17`. -/
 def pureVerifyRootArityOk (src : IxCC.Src.Program) (idx : Nat) (srcRoot : IxCC.Src.CId) : Bool :=
   match src.roots[idx]? with
-  | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams src srcRoot = some 9)
+  | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams src srcRoot = some 17)
   | none => false
 
 /-- Check a single constructor's front-half (`Src → Lam → Anf → Fir`) structured layout directly
@@ -296,10 +299,10 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
     | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => cases hm
 
-/-- Soundness of `pureVerifyRootArityOk`: root `idx` has exact declared arity `9`. -/
+/-- Soundness of `pureVerifyRootArityOk`: root `idx` has exact declared arity `17`. -/
 theorem exactDeclaredFO_of_rootArityOk {src : IxCC.Src.Program} {idx : Nat}
     {srcRoot : IxCC.Src.CId} (h : pureVerifyRootArityOk src idx srcRoot = true) :
-    IxCC.Recheck.ExactDeclaredFO src idx 9 := by
+    IxCC.Recheck.ExactDeclaredFO src idx 17 := by
   unfold pureVerifyRootArityOk at h
   cases hr : src.roots[idx]? with
   | none => rw [hr] at h; cases h
@@ -428,21 +431,21 @@ theorem structuredVal_verifyParams {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fi
                 (.cons (structuredVal_bytesList hBNil hBCons hDig hBPair hBLNil hBLCons p.advice)
                   (.nil front)))))))) rfl
 
-/-- Full 9-argument structured alignment for `IxCCAiur.IxVM.verify`:
-`encVerifyArgs cids (toPureVerifyParams p) d` ↔ `firEncParams P4 desc p :: firEncDigestArgs d`. -/
+/-- Full 17-argument structured alignment for `IxCCAiur.IxVM.verify`:
+`encVerifyArgs cids (toPureVerifyParams p) d` ↔ `firEncParams P4 desc p :: firEncAddr64Args d`. -/
 theorem structuredArgs_encVerifyArgs {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fir.Program}
     {desc : ParamsEntry.ParamsDesc} {cids : PureVerifyCIds}
     (hm : pureVerifyCtorsMatch front P4 desc cids = true)
-    (p : ParamsEntry.VerifyParams) (d : IxCCAiur.IxVM.Wire.DigestWords) :
+    (p : ParamsEntry.VerifyParams) (d : IxCCAiur.IxVM.Wire.Addr64) :
     IxCC.Recheck.StructuredArgs front
       (encVerifyArgs cids (IxVMCertChain.toPureVerifyParams p) d)
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) :=
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) :=
   .cons (structuredVal_verifyParams hm p)
-    (IxCC.Recheck.StructuredArgs.ofNats front (ParamsEntry.digestToNats d))
+    (IxCC.Recheck.StructuredArgs.ofNats front (ParamsEntry.addr64ToNats d))
 
 /-- **Headline CD3 Bridge (`cd3RootAgreement_of_pureVerifyRun`):**
 Instantiates `IxVMCertChain.CD3RootAgreement` directly from:
-1. `pureVerifyRootArityOk front.src idx srcRoot = true` (root `idx` is `srcRoot` of arity 9),
+1. `pureVerifyRootArityOk front.src idx srcRoot = true` (root `idx` is `srcRoot` of arity 17),
 2. `pureVerifyCtorsMatch front P4 desc cids = true` (the 7 `VerifyParams` constructors align), and
 3. the CD3 translator totality theorem `hRun` for `IxCCAiur.IxVM.verify`. -/
 theorem cd3RootAgreement_of_pureVerifyRun
@@ -451,19 +454,21 @@ theorem cd3RootAgreement_of_pureVerifyRun
     {desc : ParamsEntry.ParamsDesc} {P4 : IxCC.Fir.Program} {cids : PureVerifyCIds}
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hCtors : pureVerifyCtorsMatch front P4 desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4 where
   covered := Or.inl (exactDeclaredFO_of_rootArityOk hArity)
   agrees := fun p d _ _ _ => by
     obtain ⟨kSrc, hSrcRun⟩ := hRun (IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
     exact ⟨encVerifyArgs cids (IxVMCertChain.toPureVerifyParams p) d, kSrc,
       .lit (IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
-        d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7),
+        d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7),
       structuredArgs_encVerifyArgs hCtors p d,
       hSrcRun,
       IxCC.Recheck.srcReadbackAll_eq_nat_iff.2 rfl⟩
@@ -480,19 +485,20 @@ theorem verify_eq_one_of_pureVerifyRun
     (hexp : front.fir.exports[idx]? = some root)
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hCtors : pureVerifyCtorsMatch front P4 desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.digestAllLt32 d)
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
+    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.addr64AllLt32 d)
     {k : Nat}
     (hrun : IxCC.Fir.run front.fir k root
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) =
       .ok (.lit (.nat 1))) :
     IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
     (cd3RootAgreement_of_pureVerifyRun hArity hCtors hRun) hKeys hHints hdLt hrun
 
@@ -655,11 +661,11 @@ theorem cd3RootAgreement_of_frontCtorsOk
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
     (hFirToP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4 :=
   cd3RootAgreement_of_pureVerifyRun hArity
     (pureVerifyCtorsMatch_of_frontCtorsOk hFrontCtors hFirToP4) hRun
@@ -677,11 +683,11 @@ theorem cd3RootAgreement_of_frontCtorsOk_firChain
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
     (hFrontDesc : pureVerifyFrontDescOk front desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4 :=
   cd3RootAgreement_of_pureVerifyRun hArity
     (pureVerifyCtorsMatch_of_frontCtorsOk_firChain hc hFrontCtors hFrontDesc) hRun
@@ -698,19 +704,20 @@ theorem verify_eq_one_of_frontCtorsOk
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
     (hFirToP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.digestAllLt32 d)
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
+    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.addr64AllLt32 d)
     {k : Nat}
     (hrun : IxCC.Fir.run front.fir k root
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) =
       .ok (.lit (.nat 1))) :
     IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
     (cd3RootAgreement_of_frontCtorsOk hArity hFrontCtors hFirToP4 hRun) hKeys hHints hdLt hrun
 
@@ -730,19 +737,20 @@ theorem verify_eq_one_of_frontCtorsOk_firChain
     (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
     (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
     (hFrontDesc : pureVerifyFrontDescOk front desc cids = true)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run front.src k srcRoot
-        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
-    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.digestAllLt32 d)
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
+    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.Addr64}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.addr64AllLt32 d)
     {k : Nat}
     (hrun : IxCC.Fir.run front.fir k root
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) =
       .ok (.lit (.nat 1))) :
     IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
-      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 :=
   IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
     (cd3RootAgreement_of_frontCtorsOk_firChain hc hArity hFrontCtors hFrontDesc hRun)
     hKeys hHints hdLt hrun
@@ -832,11 +840,11 @@ theorem cd3RootAgreement_of_certifiedCutoverHyps
     (hDesc : l.paramsDesc? = some desc)
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
-        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx srcRoot desc
       l.firWork := by
   obtain ⟨hFirEq, _, rA, sR, c0, hRoot', hCIds', hArity, hCtors, hDescOk, _⟩ :=
@@ -895,11 +903,11 @@ theorem cd3RootAgreement_of_certifiedCutoverHyps_translator
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx (some fr))
     (hDesc : l.paramsDesc? = some desc)
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx manifestRoot
       desc l.firWork := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
@@ -920,11 +928,11 @@ theorem cd3RootAgreement_of_certifiedCutoverOptHyps
     (hDesc : l.paramsDesc? = some desc)
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
-        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx srcRoot desc
       l.firWork := by
   obtain ⟨_, _, rA, sR, c0, hRoot', hCIds', hArity, _, _, hP4Ok⟩ :=
@@ -949,11 +957,11 @@ theorem cd3RootAgreement_of_certifiedCutoverOptHyps_translator
       (some fr) constFoldEnabled expectedRootName)
     (hDesc : l.paramsDesc? = some desc)
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15))) :
     IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx manifestRoot
       desc l.firWork := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
@@ -1110,21 +1118,21 @@ def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lea
 /-- Live rotated v0.6 (`B2M16`) reference manifest matching every field of `tools/ixvm-c.pin.json`
 (`--preset ixvm --params-entry --certified-build --stream-elim`, fused `inline_fuse = true`,
 `byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 29 certified non-BLAKE3 bindings,
-`inlined_fn_count = 1710`, `max_expand_depth = 5`, `row_cap = 2^39`,
+`inlined_fn_count = 1706`, `max_expand_depth = 5`, `row_cap = 2^39`,
 `fuel_erase_min = 2^62 - 1 = 4611686018427387903`, `bind_slope = 63`, `bind_slack = 256`,
-`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 53288`,
-`rom_depth = 29295387810463744 = 2^39 * 53288`, `vk_blake3 = null` bound via
+`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 53260`,
+`rom_depth = 29279994647674880 = 2^39 * 53260`, `vk_blake3 = null` bound via
 `tools/formal-aiur.keys`). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := some "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"
-  closureDigestHex := "d3cb2b2ddbe4bd0caf7ae75659c4a7dc06eee6f8352fb739c875c11ca710930e"
+  rootAddrHex := some "d627660da9b40ceccd165ebc1166b89022579050f7e58fe812875d1b1eca5c2f01b499ffc0a0eb3e84e4b4d4665a3c2b19dfc9751241d1a3df6fb559178129ad"
+  closureDigestHex := "7c6ba3c274aa48e3f1d2577aa7925334736bf3b2c00dba216061c09436456a96"
   equationsDigestHex := none
-  programDigestHex := "e7eca825e6eb93404d3823663f1f6778654dc4ed8e421bbee431455b97996122"
-  packageDigestHex := "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
+  programDigestHex := "78e69bccbf1d40db9cd7862e701c3d39feea360e57bbf9faa6ded173f2775d5c"
+  packageDigestHex := "2db6c72bbee79273be1b3d7202fa952596e718e2254427d6bdb5b727c0c11f31"
   chosenMaxDegree := 4
-  inlinedFnCount := 1710
+  inlinedFnCount := 1706
   maxExpandDepth := 5
   fuelEraseMin := 4611686018427387903
   certifiedBuild := true
@@ -1138,14 +1146,14 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   staticHfuelOk? := some true
   ptrSlope? := some 1
   ptrSlack? := some 54
-  romDepth? := some 29295387810463744
-  romDepthPerRow? := some 53288
+  romDepth? := some 29279994647674880
+  romDepthPerRow? := some 53260
   u32D? := some 16
   certifiedBindingsAllowlistCount? := some 29
   certifiedBindingsAllowlistDigestHex? :=
     some "d1f4e8ce82eba4f3319554964f48d8bcb404b9a768bd26311bcfd94462fa9cc66248be5b9c5cf44308e66064f65812e6d64c122e01c59c9e689c105b21ec23bd"
-  programBytes? := some 8472255
-  packageBytes? := some 17957131
+  programBytes? := some 8472541
+  packageBytes? := some 17950347
   vectorized? := some true
   vkDigestHex? := none
 }
@@ -1157,8 +1165,8 @@ theorem s6PureVerifyCertManifest_fuelCap_ok :
   decide
 
 /-- The live reference manifest's pinned parameters (`inlineFuse = true`, `rowCap = 2^39`,
-`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 1710`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 29295387810463744`, `u32D = 16`,
+`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 1706`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 29279994647674880`, `u32D = 16`,
 `constFold = true`) satisfy `CertifiedBuild.checkStaticHfuelParametric` (accounting for
 `constFoldFuelSlack true = 1024`). -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
@@ -1167,20 +1175,20 @@ theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth
-      63 256 1 54 29295387810463744 16
+      63 256 1 54 29279994647674880 16
       s6PureVerifyCertManifest.constFold = true := by
   decide
 
-/-- The live reference manifest's `rom_depth = 29295387810463744` equals
-`row_cap * rom_depth_per_row = 2^39 * 53288`. -/
+/-- The live reference manifest's `rom_depth = 29279994647674880` equals
+`row_cap * rom_depth_per_row = 2^39 * 53260`. -/
 theorem s6PureVerifyCertManifest_romDepthPerRow_ok :
-    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29295387810463744 (some 53288) = true := by
+    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 29279994647674880 (some 53260) = true := by
   decide
 
 private def s6LiveRawPinJsonSample : Lean.Json :=
   Lean.Json.mkObj [
     ("vk_blake3", .null),
-    ("vectorized_count", .num 40),
+    ("vectorized_count", .num 41),
     ("vectorized", .bool true),
     ("u32_d", .num 16),
     ("static_hfuel_ok", .bool true),
@@ -1188,19 +1196,19 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("shape_canon_ok", .bool false),
     ("row_cap", .num 549755813888),
     ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
-    ("root_address", .str "7e9f70da9ce12add0fd833a64ebd1124b8958cf101a80dd24638752005f537456589bfa1b2d29472773033fd2fa57d72a56c26c0420db9757ec203cd3359232f"),
-    ("rom_depth_per_row", .num 53288),
-    ("rom_depth", .num 29295387810463744),
+    ("root_address", .str "d627660da9b40ceccd165ebc1166b89022579050f7e58fe812875d1b1eca5c2f01b499ffc0a0eb3e84e4b4d4665a3c2b19dfc9751241d1a3df6fb559178129ad"),
+    ("rom_depth_per_row", .num 53260),
+    ("rom_depth", .num 29279994647674880),
     ("ptr_slope", .num 1),
     ("ptr_slack", .num 54),
-    ("program_bytes", .num 8472255),
-    ("program_blake3", .str "e7eca825e6eb93404d3823663f1f6778654dc4ed8e421bbee431455b97996122"),
+    ("program_bytes", .num 8472541),
+    ("program_blake3", .str "78e69bccbf1d40db9cd7862e701c3d39feea360e57bbf9faa6ded173f2775d5c"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
-    ("package_bytes", .num 17957131),
-    ("package_blake3", .str "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"),
+    ("package_bytes", .num 17950347),
+    ("package_blake3", .str "2db6c72bbee79273be1b3d7202fa952596e718e2254427d6bdb5b727c0c11f31"),
     ("max_expand_depth", .num 5),
-    ("inlined_fn_count", .num 1710),
+    ("inlined_fn_count", .num 1706),
     ("inline_fuse", .bool true),
     ("fuel_erase_min", .num 4611686018427387903),
     ("format", .str "ixcc-aiur-pin/1"),
@@ -1209,7 +1217,7 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("entry_index", .num 0),
     ("entry", .str "IxVM::verify_claim"),
     ("const_fold", .bool true),
-    ("closure_blake3", .str "d3cb2b2ddbe4bd0caf7ae75659c4a7dc06eee6f8352fb739c875c11ca710930e"),
+    ("closure_blake3", .str "7c6ba3c274aa48e3f1d2577aa7925334736bf3b2c00dba216061c09436456a96"),
     ("chosen_max_degree", .num 4),
     ("certified_build", .bool true),
     ("certified_bindings_allowlist_count", .num 29),
@@ -1546,7 +1554,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : IxVMCertChain.CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
@@ -1558,7 +1566,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -1569,7 +1577,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
     ∃ p : ParamsEntry.VerifyParams,
       IxVMCertChain.IxVMKernelConclusion V p
-        (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+        (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   let P4Low : IxCC.Fir.Program := { P4 with exports := exportsLow }
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     BigNatChainBridge.prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
@@ -1593,7 +1601,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
   have hStep : ∃ k : Nat,
       k ≤ IxVMCertChain.ixvmGroupedClockBound compiled rom rows.length
         bindSlope bindSlack ptrSlope ptrSlack ∧
-      IxCC.Fir.run P4Low k root (ParamsEntry.firEncParams P4Low desc p :: ParamsEntry.firEncDigestArgs d) =
+      IxCC.Fir.run P4Low k root (ParamsEntry.firEncParams P4Low desc p :: ParamsEntry.firEncAddr64Args d) =
         .ok (.lit (.nat 1)) := by
     cases hemp : bigPlan.isEmpty with
     | false =>
@@ -1634,24 +1642,24 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
       exact ⟨k, by unfold IxVMCertChain.ixvmGroupedClockBound; omega, hrun4⟩
   obtain ⟨k, hk, hrun4Low⟩ := hStep
   have hrun4 : IxCC.Fir.run P4 k root
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) =
       .ok (.lit (.nat 1)) := by
     dsimp only [P4Low] at hrun4Low
     rw [firRun_withExports P4 exportsLow, firEncParams_withExports P4 exportsLow] at hrun4Low
     exact hrun4Low
   have hkMin : k ≤ minFuel := hk.trans hfuel
   have heval4 : IxCC.Fir.evalCall P4 k root
-      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncAddr64Args d) =
       .ok (.lit (.nat 1)) := by
     rwa [IxCC.Fir.run_eq] at hrun4
   obtain ⟨v0, h0, hrel⟩ := FirPassCompose.evalCall_firChain hc hkMin hplan hexp0 heval4
   have hv01 : v0 = .lit (.nat 1) := DeadFieldErase.ValRel.eq_of_lit hrel
   subst hv01
-  obtain ⟨hdEq, hdLt'⟩ := IxVMCertChain.digestWords_eq_goldilocks hds hdLt
+  obtain ⟨hdEq, hdLt'⟩ := IxVMCertChain.addr64_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
       (ParamsEntry.firEncParams P4 desc p ::
-        ParamsEntry.firEncDigestArgs (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+        ParamsEntry.firEncAddr64Args (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) =
       .ok (.lit (.nat 1)) := by
     rw [hP0, IxCC.Fir.run_eq]
     exact h0
@@ -1718,7 +1726,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : IxVMCertChain.CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
@@ -1730,7 +1738,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
     (hrows : rows.length ≤ 2 ^ 39)
     (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
@@ -1741,8 +1749,8 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -1761,10 +1769,11 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
     (hFalseConst : IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : ParamsEntry.VerifyParams,
       let p' := IxVMCertChain.toPureVerifyParams p
-      let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+      let d := IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-      IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+      IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+      IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
       @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -1802,11 +1811,11 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
     (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
-        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1826,7 +1835,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1846,7 +1855,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -1868,7 +1877,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
         IxVMCertChain.IxVMKernelConclusion V p
-          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+          (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨hValid, hEqOk⟩ := IxVMCertChain.compiledOfCertified_spec l.prepared compCfg
     perChipDegreeBudget logBlowup extDegree isZk hcomp
   obtain ⟨desc, hDesc⟩ := hCut.paramsActive
@@ -1936,11 +1945,11 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
     {cids : CertifiedBuild.FrontPureVerifyCIds}
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
-        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -1960,7 +1969,7 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1980,7 +1989,7 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2002,7 +2011,7 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
         IxVMCertChain.IxVMKernelConclusion V p
-          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+          (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   have hCut := CertifiedBuild.certifiedCutoverChecks_implies_hyps l fuelEraseMin false rootIdx (some fr) hGate
   have hFront := Driver.frontCertified_runFir hFrontDrv
   obtain ⟨_, lpOrig, hRaw, hlow⟩ := Driver.linkTypedWithEnv_certified_low hLinkDrv
@@ -2029,11 +2038,11 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2053,7 +2062,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2073,7 +2082,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2101,7 +2110,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
         IxVMCertChain.IxVMKernelConclusion V p
-          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+          (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
   have hfuel := ixvmGroupedClockBound_le_of_checkStaticHfuel55
     (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2129,11 +2138,11 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2153,7 +2162,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2174,7 +2183,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2202,7 +2211,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
           logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
       ∃ p : ParamsEntry.VerifyParams,
         IxVMCertChain.IxVMKernelConclusion V p
-          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+          (IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
   have hfuel := ixvmGroupedClockBound_le_of_checkStaticHfuelParametric
     (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2228,11 +2237,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
     (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
-    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k srcRoot
-        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2252,7 +2261,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2272,7 +2281,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2287,8 +2296,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
       rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ fuelEraseMin)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2311,10 +2320,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2355,11 +2365,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2379,7 +2389,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2399,7 +2409,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2420,8 +2430,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2444,10 +2454,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2487,11 +2498,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2511,7 +2522,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2532,7 +2543,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2553,8 +2564,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
             logBlowup extDegree isZk hcomp) rom)) 0 = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2577,10 +2588,11 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2622,11 +2634,11 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2646,7 +2658,7 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : IxVMCertChain.G}
     {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2666,7 +2678,7 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
     (arguments : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Aiur.Value.field)))
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2687,8 +2699,8 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
-      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hRef : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2706,10 +2718,11 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
         let p' := IxVMCertChain.toPureVerifyParams p
-        let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
+        let d := IxVMCertChain.goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
-        IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
+        IxCCAiur.IxVM.verify p' d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 p'.claim = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         ((∀ seeds,
@@ -2759,11 +2772,11 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -2790,7 +2803,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
         l.prepared.environment.source.world g chip bindSlope bindSlack)
     -- Run 1 (`Binding`)
     {romB : Aiur.WidthROM IxVMCertChain.G} (validB : romB.Valid)
-    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : IxVMCertChain.G}
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 : IxVMCertChain.G}
     {wiresB : List (Aiur.WireValue IxVMCertChain.G)} {outputB : Aiur.WireValue IxVMCertChain.G}
     (signedB : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2809,7 +2822,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     (argumentsB : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wiresB (Aiur.entryValues ([dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7].map Aiur.Value.field)))
+      wiresB (Aiur.entryValues ([dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7, dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15].map Aiur.Value.field)))
     (decodedB : outputB.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2825,7 +2838,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) romB)) = true)
     -- Run 2 (`Check`)
     {romT : Aiur.WidthROM IxVMCertChain.G} (validT : romT.Valid)
-    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : IxVMCertChain.G}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 : IxVMCertChain.G}
     {wiresT : List (Aiur.WireValue IxVMCertChain.G)} {outputT : Aiur.WireValue IxVMCertChain.G}
     (signedT : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -2844,7 +2857,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     (argumentsT : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wiresT (Aiur.entryValues ([dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7].map Aiur.Value.field)))
+      wiresT (Aiur.entryValues ([dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7, dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15].map Aiur.Value.field)))
     (decodedT : outputT.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -2861,12 +2874,12 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     -- Consumer reference bytes
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRefB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
-      IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
+    (hRefB : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+      IxVMCertChain.goldilocksAddr64 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15)
     (hKindB : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimB)).kind = .binding)
-    (hRefT : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
-      IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7)
+    (hRefT : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+      IxVMCertChain.goldilocksAddr64 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15)
     (hKindT : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -2902,16 +2915,18 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
       ∃ pB pT : ParamsEntry.VerifyParams,
         let pB' := IxVMCertChain.toPureVerifyParams pB
         let pT' := IxVMCertChain.toPureVerifyParams pT
-        let dB := IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7
-        let dT := IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7
+        let dB := IxVMCertChain.goldilocksAddr64 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15
+        let dT := IxVMCertChain.goldilocksAddr64 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pB' ∧
-        IxCCAiur.IxVM.verify pB' dB.w0 dB.w1 dB.w2 dB.w3 dB.w4 dB.w5 dB.w6 dB.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim).lo = dB ∧
+        IxCCAiur.IxVM.verify pB' dB.lo.w0 dB.lo.w1 dB.lo.w2 dB.lo.w3 dB.lo.w4 dB.lo.w5 dB.lo.w6 dB.lo.w7
+          dB.hi.w0 dB.hi.w1 dB.hi.w2 dB.hi.w3 dB.hi.w4 dB.hi.w5 dB.hi.w6 dB.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim = dB ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pB dB ∧
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pT' ∧
-        IxCCAiur.IxVM.verify pT' dT.w0 dT.w1 dT.w2 dT.w3 dT.w4 dT.w5 dT.w6 dT.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim).lo = dT ∧
+        IxCCAiur.IxVM.verify pT' dT.lo.w0 dT.lo.w1 dT.lo.w2 dT.lo.w3 dT.lo.w4 dT.lo.w5 dT.lo.w6 dT.lo.w7
+          dT.hi.w0 dT.hi.w1 dT.hi.w2 dT.hi.w3 dT.hi.w4 dT.hi.w5 dT.hi.w6 dT.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim = dT ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pT dT ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision pB' refClaimB ∨
@@ -2974,11 +2989,11 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
-         .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
@@ -3005,7 +3020,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
         l.prepared.environment.source.world g chip bindSlope bindSlack)
     -- Run 1 (`Binding`)
     {romB : Aiur.WidthROM IxVMCertChain.G} (validB : romB.Valid)
-    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : IxVMCertChain.G}
+    {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15 : IxVMCertChain.G}
     {wiresB : List (Aiur.WireValue IxVMCertChain.G)} {outputB : Aiur.WireValue IxVMCertChain.G}
     (signedB : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -3024,7 +3039,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     (argumentsB : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wiresB (Aiur.entryValues ([dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7].map Aiur.Value.field)))
+      wiresB (Aiur.entryValues ([dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7, dB8, dB9, dB10, dB11, dB12, dB13, dB14, dB15].map Aiur.Value.field)))
     (decodedB : outputB.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -3040,7 +3055,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) romB)) = true)
     -- Run 2 (`CheckEnv`)
     {romT : Aiur.WidthROM IxVMCertChain.G} (validT : romT.Valid)
-    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : IxVMCertChain.G}
+    {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15 : IxVMCertChain.G}
     {wiresT : List (Aiur.WireValue IxVMCertChain.G)} {outputT : Aiur.WireValue IxVMCertChain.G}
     (signedT : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -3059,7 +3074,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     (argumentsT : Aiur.DecodesValues
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums
-      wiresT (Aiur.entryValues ([dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7].map Aiur.Value.field)))
+      wiresT (Aiur.entryValues ([dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7, dT8, dT9, dT10, dT11, dT12, dT13, dT14, dT15].map Aiur.Value.field)))
     (decodedT : outputT.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
@@ -3076,12 +3091,12 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     -- Consumer reference bytes
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
     {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
-    (hRefB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
-      IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
+    (hRefB : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimB) =
+      IxVMCertChain.goldilocksAddr64 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15)
     (hKindB : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimB)).kind = .binding)
-    (hRefT : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimT) =
-      IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7)
+    (hRefT : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refClaimT) =
+      IxVMCertChain.goldilocksAddr64 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15)
     (hKindT : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
@@ -3112,16 +3127,18 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
       ∃ pB pT : ParamsEntry.VerifyParams,
         let pB' := IxVMCertChain.toPureVerifyParams pB
         let pT' := IxVMCertChain.toPureVerifyParams pT
-        let dB := IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7
-        let dT := IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7
+        let dB := IxVMCertChain.goldilocksAddr64 dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 dB8 dB9 dB10 dB11 dB12 dB13 dB14 dB15
+        let dT := IxVMCertChain.goldilocksAddr64 dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 dT8 dT9 dT10 dT11 dT12 dT13 dT14 dT15
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pB' ∧
-        IxCCAiur.IxVM.verify pB' dB.w0 dB.w1 dB.w2 dB.w3 dB.w4 dB.w5 dB.w6 dB.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim).lo = dB ∧
+        IxCCAiur.IxVM.verify pB' dB.lo.w0 dB.lo.w1 dB.lo.w2 dB.lo.w3 dB.lo.w4 dB.lo.w5 dB.lo.w6 dB.lo.w7
+          dB.hi.w0 dB.hi.w1 dB.hi.w2 dB.hi.w3 dB.hi.w4 dB.hi.w5 dB.hi.w6 dB.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim = dB ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pB dB ∧
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pT' ∧
-        IxCCAiur.IxVM.verify pT' dT.w0 dT.w1 dT.w2 dT.w3 dT.w4 dT.w5 dT.w6 dT.w7 = 1 ∧
-        (IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim).lo = dT ∧
+        IxCCAiur.IxVM.verify pT' dT.lo.w0 dT.lo.w1 dT.lo.w2 dT.lo.w3 dT.lo.w4 dT.lo.w5 dT.lo.w6 dT.lo.w7
+          dT.hi.w0 dT.hi.w1 dT.hi.w2 dT.hi.w3 dT.hi.w4 dT.hi.w5 dT.hi.w6 dT.hi.w7 = 1 ∧
+        IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim = dT ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pT dT ∧
         ((∀ seeds,

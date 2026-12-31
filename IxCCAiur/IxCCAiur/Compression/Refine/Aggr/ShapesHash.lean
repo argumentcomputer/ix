@@ -153,9 +153,9 @@ theorem packDigest_agree :
 
 /-- Word `k` of the packed digest of the bytes of a chaining value is that word's value. -/
 theorem packDigest_cvBytes (cv : _root_.Blake3.Pure.CV) (k : Fin 8) :
-    IxVM.Refinement.packDigest ⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ k =
+    IxVM.Refinement.packDigest8 ⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ k =
       ((cv[k.val]).toNat : F) := by
-  unfold IxVM.Refinement.packDigest
+  unfold IxVM.Refinement.packDigest8
   dsimp only
   have getD_cv : ∀ m (hm : m < 32),
       ((⟨⟨(_root_.Blake3.Pure.cvBytes cv).toArray⟩⟩ : _root_.Address).hash.data.getD m 0) =

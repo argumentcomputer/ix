@@ -28,8 +28,9 @@ def allowedBlob (ixvmVkBytes : ByteArray) (verifyClaimIdx : Nat)
   allowedOfDigests (Address.b2m16 ixvmVkBytes).hash verifyClaimIdx
     (Address.b2m16 selfVkBytes).hash aggrIdx
 
-/-- Public input of `ix_aggr`: the packed `B2M16[..32]` digest of the 144-byte identity blob
-followed by the packed `B2M16[..32]` digest of the output claim bytes. -/
+/-- Public input of `ix_aggr_v7`: the 16-word packed 512-bit `B2M16` digest of the 144-byte
+identity blob followed by the 16-word packed 512-bit `B2M16` digest of the output claim bytes
+(`16 + 16 = 32` Goldilocks field elements total). -/
 def pubInput (allowed outClaimBytes : ByteArray) : Array Aiur.G :=
   MultiStark.digestGs allowed ++ MultiStark.digestGs outClaimBytes
 
@@ -153,7 +154,8 @@ def pathsBlob
 def byteGs (bytes : ByteArray) : Array Aiur.G :=
   bytes.data.map .ofUInt8
 
-/-- Channel 4: a `CheckEnv` claim preimage, keyed by its packed digest. -/
+/-- Channel 4: a `CheckEnv` claim preimage, keyed by its 16-word packed 512-bit `B2M16` digest
+(`MultiStark.digestGs`). -/
 def extendPreimage (io : Aiur.IOBuffer) (bytes : ByteArray) : Aiur.IOBuffer :=
   io.extend 4 (MultiStark.digestGs bytes) (byteGs bytes)
 

@@ -106,15 +106,17 @@ theorem rel_encVerifyParams (P : Program) (p : VerifyParams) :
                     (And.intro (rel_encPairs P advice) True.intro)))))))))))
 
 /-- Under the decided manifest check `IxccAll.manifest.agrees P = true`, running `@ROOT@` on the
-canonical encoding of `(p, d0..d7)` terminates with `.ok (.lit (@ROOT@ p d0..d7))` — exact `hRunTrans`. -/
+canonical encoding of `(p, d0..d15)` terminates with `.ok (.lit (@ROOT@ p d0..d15))` — exact `hRunTrans`. -/
 theorem frontend_root_runTrans_instantiated (P : Program) (hag : IxccAll.manifest.agrees P = true)
-    (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    (p : VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat) :
     ∃ k, run P k IxccAll.manifest.root
       [encVerifyParams pureVerifyCIds p,
-       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-      .ok (.lit (@ROOT@ p d0 d1 d2 d3 d4 d5 d6 d7)) :=
+       .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+       .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+      .ok (.lit (@ROOT@ p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)) :=
   IxccAll.verify_run P (Manifest.agrees_sound hag) p
-    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p) d0 d1 d2 d3 d4 d5 d6 d7
+    (encVerifyParams pureVerifyCIds p) (rel_encVerifyParams P p)
+    d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
 
 /-- Concrete `FrontFrontendAgreement` instantiation for `@ROOT@`. -/
 theorem frontFrontendAgreement_instantiated
@@ -138,12 +140,13 @@ theorem frontFrontendAgreement_instantiated
 leaving only run-evaluable driver/gate equations, `hag : IxccAll.manifest.agrees fr.levels.src = true`,
 `hBind`, and the semantic implication `hSem`. -/
 theorem frontend_link_gate_single_run_instantiated
-    {Concl : Ix.Cert.IxVMBridge.Digest8 → Prop}
-    (hSem : ∀ (p : VerifyParams) (d8 : Ix.Cert.IxVMBridge.Digest8),
-      let d := IxCCAiur.IxVM.CompiledChain.digestWordsOfDigest8 d8
+    {Concl : Ix.Cert.IxVMBridge.Digest16 → Prop}
+    (hSem : ∀ (p : VerifyParams) (d16 : Ix.Cert.IxVMBridge.Digest16),
+      let d := IxCCAiur.IxVM.CompiledChain.addr64OfDigest16 d16
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
-      @ROOT@ p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
-      Concl d8)
+      @ROOT@ p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 →
+      Concl d16)
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
     {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs}
@@ -182,12 +185,13 @@ takes the kernel-checked `hFront`, `hLink`, `hBind`, `hag` (`Manifest.agrees`), 
 `emit-frontend-chain-certs` and produces the closed single-run theorem with zero residual
 `hRunTrans`, `hBound`, or native-trust binders (replayed under `Scripts/KernelReplay.lean`). -/
 theorem frontend_link_gate_chain_certs_discharged
-    {Concl : Ix.Cert.IxVMBridge.Digest8 → Prop}
-    (hSem : ∀ (p : VerifyParams) (d8 : Ix.Cert.IxVMBridge.Digest8),
-      let d := IxCCAiur.IxVM.CompiledChain.digestWordsOfDigest8 d8
+    {Concl : Ix.Cert.IxVMBridge.Digest16 → Prop}
+    (hSem : ∀ (p : VerifyParams) (d16 : Ix.Cert.IxVMBridge.Digest16),
+      let d := IxCCAiur.IxVM.CompiledChain.addr64OfDigest16 d16
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
-      @ROOT@ p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
-      Concl d8)
+      @ROOT@ p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 →
+      Concl d16)
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
     {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs}

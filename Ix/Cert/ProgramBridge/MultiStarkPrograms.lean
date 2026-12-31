@@ -44,8 +44,8 @@ def digestPair (a b : Digest8) : TuplePub [8, 8] :=
 
 theorem tupleArgs_digestPair (a b : Digest8) :
     tupleArgs (digestPair a b) =
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] := by
-  simp [tupleArgs, digestPair, IxVM.Refinement.digestValue]
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] := by
+  simp [tupleArgs, digestPair, IxVM.Refinement.digest8Value]
 
 theorem tupleWords_digestPair (a b : Digest8) :
     tupleWords (digestPair a b) = List.ofFn a ++ List.ofFn b := by
@@ -172,7 +172,7 @@ theorem pair_consumer {source : Aiur.Generic.Source Fp} {entry : String}
     (P : List (Call Fp) → TuplePub [8, 8] → Prop)
     (hP : CircuitSoundOf source entry (tupleArgs (widths := [8, 8])) P) :
     ∃ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
-      ObsFn source.world entry [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] []
+      ObsFn source.world entry [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] []
         value heap calls ∧
       (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
         CallsInROM (L.cert.compiled.traceROM rom) calls) ∧

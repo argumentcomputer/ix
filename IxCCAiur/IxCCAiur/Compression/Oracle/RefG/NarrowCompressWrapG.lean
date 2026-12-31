@@ -472,7 +472,7 @@ theorem verify_root_compressWrap_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp}
     {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 W G MultiStark.StarkShrinkNarrow.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : RefineG.Transcript.SampleBoundG G fuel calls) :
@@ -550,12 +550,12 @@ theorem verify_root_compressWrap_narrow_refinesGF {G : ByteOracleFn} {fuel : Nat
   have hcbW64 : cbW.size < 2 ^ 64 := by simpa [cbW, ByteArray.size] using hcl64
   let aW : Digest8 := digest8OfWords (packDigest kdW)
   let bW : Digest8 := digest8OfWords (packDigest cdW)
-  have hpaW : Refine.Aggregation.digestWV (packDigest kdW) = IxVM.Refinement.digestValue aW := by
-    simp only [IxVM.Refinement.digestValue, aW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
+  have hpaW : Refine.Aggregation.digestWV (packDigest kdW) = IxVM.Refinement.digest8Value aW := by
+    simp only [IxVM.Refinement.digest8Value, aW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
       Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ, List.ofFn_zero]
     rfl
-  have hpbW : Refine.Aggregation.digestWV (packDigest cdW) = IxVM.Refinement.digestValue bW := by
-    simp only [IxVM.Refinement.digestValue, bW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
+  have hpbW : Refine.Aggregation.digestWV (packDigest cdW) = IxVM.Refinement.digest8Value bW := by
+    simp only [IxVM.Refinement.digest8Value, bW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
       Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ, List.ofFn_zero]
     rfl
   rw [hpaW, hpbW] at evMs
@@ -610,7 +610,7 @@ theorem verify_root_compressWrap_narrow_strict64G {G : ByteOracleFn}
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp}
     {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 W G MultiStark.StarkShrinkNarrow.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :
@@ -655,7 +655,7 @@ theorem verify_root_compressWrap_narrow_prepared_strict64G {G : ByteOracleFn}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)} {log : List V6Entry}
     (ob : ObsFnV6 prepared.environment.source.world G
       MultiStark.StarkShrinkNarrow.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls log)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (h64 : RefineG.Transcript.SampleBoundG G 64 calls) :

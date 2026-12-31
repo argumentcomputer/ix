@@ -67,7 +67,7 @@ def SegOuterSourceHolds {source : Aiur.Generic.Source Fp} {entry : String} {key 
   ∀ a b : Digest8,
     batchClaimsFp pre = [(1 : Fp) :: (idx : Fp) :: (List.ofFn a ++ List.ofFn b)] →
     ∃ (value : SourceValue Fp) (heap : Heap Fp) (calls : List (Call Fp)),
-      ObsFn source.world entry [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] []
+      ObsFn source.world entry [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] []
         value heap calls ∧
       (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
         CallsInROM (L.cert.compiled.traceROM rom) calls) ∧

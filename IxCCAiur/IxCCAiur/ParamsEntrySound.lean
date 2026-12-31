@@ -41,7 +41,7 @@ open IxCC.AiurBackend.WitnessIO
    ixvmIo_read_byte_stream_sound ixvmIo_read_tag_sound ixvmIo_read_tag64_sound streamToDataByteList_sound)
 open IxCC.AiurBackend.FirPassCompose
   (FirChain typed_backward_sound_firChain_bounded)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 
 open private isPlainExpr_wrapStore natDigits_no_colon_pe qualifyName_append_dataName qualifyName_checkU32 qualifyName_readDigest qualifyName_readKeyedBytes qualifyName_readKeyedBytesStream qualifyName_readKeyedTags qualifyName_readParams qualifyName_readParamsStream hasDoubleColon_streamToDataByteList qualifyName_streamToDataByteList checkFnBodyPE qualified_head_ne_dollar from IxCCAiur.ParamsEntryDefs
 open private tvr_of_boxed_data tvrDataFields_cons_boxed from IxCCAiur.ParamsEntryRel
@@ -197,63 +197,46 @@ private theorem evalExprN_call3_inv {world : World F} {d : Nat} {locals : Enviro
   cases t2
   exact ⟨d', _, _, _, _, _, _, hlt, ev0, ev1, ev2, hcal⟩
 
-private theorem evalExprN_call8_inv {world : World F} {d : Nat} {locals : Environment F Nat}
-    {name : String} {e0 e1 e2 e3 e4 e5 e6 e7 : Aiur.Generic.Expr F}
-    {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalExprN world d [] locals
-      (.call name (some []) [e0, e1, e2, e3, e4, e5, e6, e7]) h r h') :
-    ∃ d' v0 v1 v2 v3 v4 v5 v6 v7 h1 h2 h3 h4 h5 h6 h7 h8, d' < d ∧
-      EvalExprN world d [] locals e0 h v0 h1 ∧
-      EvalExprN world d [] locals e1 h1 v1 h2 ∧
-      EvalExprN world d [] locals e2 h2 v2 h3 ∧
-      EvalExprN world d [] locals e3 h3 v3 h4 ∧
-      EvalExprN world d [] locals e4 h4 v4 h5 ∧
-      EvalExprN world d [] locals e5 h5 v5 h6 ∧
-      EvalExprN world d [] locals e6 h6 v6 h7 ∧
-      EvalExprN world d [] locals e7 h7 v7 h8 ∧
-      EvalFnN world d' name [v0, v1, v2, v3, v4, v5, v6, v7] h8 r h' := by
-  obtain ⟨d', _, _, hlt, hargs, hcal⟩ := evalExprN_call_inv ev
-  cases hargs with | cons ev0 t0 =>
-  cases t0 with | cons ev1 t1 =>
-  cases t1 with | cons ev2 t2 =>
-  cases t2 with | cons ev3 t3 =>
-  cases t3 with | cons ev4 t4 =>
-  cases t4 with | cons ev5 t5 =>
-  cases t5 with | cons ev6 t6 =>
-  cases t6 with | cons ev7 t7 =>
-  cases t7
-  exact ⟨d', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hlt,
-    ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, hcal⟩
+private theorem evalArgsN_vars_eq {world : World F} {d : Nat} {types : Types}
+    {locals : Environment F Nat} :
+    ∀ {xs : List String} {vs0 vs : List (SourceValue F)} {h h' : Heap F},
+      List.Forall₂ (fun x v => locals.find? (·.1 == x) = some (x, v)) xs vs0 →
+      EvalArgsN world d types locals (xs.map Aiur.Generic.Expr.var) h vs h' →
+      vs = vs0 ∧ h' = h
+  | [], [], _, _, _, .nil, .nil => ⟨rfl, rfl⟩
+  | _ :: _, _ :: _, _, _, _, .cons hlook htl, .cons evh evt => by
+    obtain ⟨hl, rfl⟩ := evalExprN_var_inv evh
+    rw [hlook] at hl
+    injection hl with hp
+    injection hp with _ hvEq
+    subst hvEq
+    obtain ⟨rfl, rfl⟩ := evalArgsN_vars_eq htl evt
+    exact ⟨rfl, rfl⟩
 
-private theorem evalExprN_call9_inv {world : World F} {d : Nat} {locals : Environment F Nat}
-    {name : String} {e0 e1 e2 e3 e4 e5 e6 e7 e8 : Aiur.Generic.Expr F}
+private theorem evalExprN_call_vars_inv {world : World F} {d : Nat}
+    {locals : Environment F Nat} {name : String} {xs : List String} {vs0 : List (SourceValue F)}
     {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalExprN world d [] locals
-      (.call name (some []) [e0, e1, e2, e3, e4, e5, e6, e7, e8]) h r h') :
-    ∃ d' v0 v1 v2 v3 v4 v5 v6 v7 v8 h1 h2 h3 h4 h5 h6 h7 h8 h9, d' < d ∧
-      EvalExprN world d [] locals e0 h v0 h1 ∧
-      EvalExprN world d [] locals e1 h1 v1 h2 ∧
-      EvalExprN world d [] locals e2 h2 v2 h3 ∧
-      EvalExprN world d [] locals e3 h3 v3 h4 ∧
-      EvalExprN world d [] locals e4 h4 v4 h5 ∧
-      EvalExprN world d [] locals e5 h5 v5 h6 ∧
-      EvalExprN world d [] locals e6 h6 v6 h7 ∧
-      EvalExprN world d [] locals e7 h7 v7 h8 ∧
-      EvalExprN world d [] locals e8 h8 v8 h9 ∧
-      EvalFnN world d' name [v0, v1, v2, v3, v4, v5, v6, v7, v8] h9 r h' := by
+    (hlooks : List.Forall₂ (fun x v => locals.find? (·.1 == x) = some (x, v)) xs vs0)
+    (ev : EvalExprN world d [] locals (.call name (some []) (xs.map Aiur.Generic.Expr.var)) h r h') :
+    ∃ d', d' < d ∧ EvalFnN world d' name vs0 h r h' := by
   obtain ⟨d', vs, hm, hlt, hargs, hcal⟩ := evalExprN_call_inv ev
-  cases hargs with | cons ev0 t0 =>
-  cases t0 with | cons ev1 t1 =>
-  cases t1 with | cons ev2 t2 =>
-  cases t2 with | cons ev3 t3 =>
-  cases t3 with | cons ev4 t4 =>
-  cases t4 with | cons ev5 t5 =>
-  cases t5 with | cons ev6 t6 =>
-  cases t6 with | cons ev7 t7 =>
-  cases t7 with | cons ev8 t8 =>
-  cases t8
-  exact ⟨d', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hlt,
-    ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, ev8, hcal⟩
+  obtain ⟨rfl, rfl⟩ := evalArgsN_vars_eq hlooks hargs
+  exact ⟨d', hlt, hcal⟩
+
+omit [Field F] [DecidableEq F] in
+private theorem find?_zip_eq_some_of_nodup {α : Type} :
+    ∀ {xs : List String} {vs : List α},
+      xs.Nodup → xs.length = vs.length →
+      List.Forall₂ (fun x v => (xs.zip vs).find? (·.1 == x) = some (x, v)) xs vs
+  | [], [], _, _ => .nil
+  | x :: xs, v :: vs, hnd, hlen => by
+    rw [List.nodup_cons] at hnd
+    have htl := find?_zip_eq_some_of_nodup hnd.2 (Nat.succ.inj hlen)
+    refine .cons (by simp [List.zip_cons_cons]) ?_
+    refine List.Forall₂.imp (fun {y w} hy => ?_) htl
+    have hmem : y ∈ xs := (List.of_mem_zip (List.mem_of_find?_eq_some hy)).1
+    have hne : (x == y) = false := beq_false_of_ne (fun heq => hnd.1 (heq ▸ hmem))
+    simp [List.zip_cons_cons, hne, hy]
 
 private theorem evalExprN_wrapStore_inv {world : World F} {d : Nat}
     {locals : Environment F Nat} {boxed : Bool} {e : Lower.Expr}
@@ -365,6 +348,26 @@ theorem checkU32_sound_N {world : World F} (hix : IxVMIOWorld world)
     (ev : EvalFnN world d (qualified checkU32Name) [vx] h r h') :
     h' = h ∧ ∃ n : Nat, n < 2 ^ 32 ∧ vx = .field (n : F) ∧ r = .field (n : F) :=
   checkU32_sound_N_core hix hrw.checkU32 ev
+
+private theorem evalExprN_let_checkU32_inv {world : World F} (hix : IxVMIOWorld world)
+    (hU32 : WorldHasFn world (qualified checkU32Name) ["x"] (qualifyExprF F checkU32Body))
+    {d : Nat} {locals : Environment F Nat} {u x : String} {k : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN world d [] locals
+      (.letValue (.bind u) (.call (qualified checkU32Name) (some []) [.var x]) k) h r h')
+    {xv : F} (hFind : locals.find? (·.1 == x) = some (x, .field xv)) :
+    ∃ n : Nat, n < 2 ^ 32 ∧ xv = (n : F) ∧
+      EvalExprN world d [] ((u, .field (n : F)) :: locals) k h r h' := by
+  obtain ⟨vu, hm, evCall, body⟩ := evalExprN_let_bind_inv ev
+  obtain ⟨_, vArg, hm0, _, eArg, fc⟩ := evalExprN_call1_inv evCall
+  obtain ⟨hl, rfl⟩ := evalExprN_var_inv eArg
+  rw [hFind] at hl
+  injection hl with hp
+  injection hp with _ hvEq
+  subst hvEq
+  obtain ⟨rfl, n, hn, hx, rfl⟩ := checkU32_sound_N_core hix hU32 fc
+  injection hx with hxv
+  exact ⟨n, hn, hxv, body⟩
 
 /-! ### `readDigest` Soundness -/
 
@@ -1013,8 +1016,8 @@ theorem read_params_sound {world : World F} (hix : IxVMIOWorld world)
 /-! ### Section 7: Entry Wrapper Inversion & Headline `paramsEntry_backward` Theorems -/
 
 /-- **Entry inversion lemma (`paramsEntry_eval_root_N`)**: any accepted evaluation of
-`entryName` on `ds.map .field` reads a valid `VerifyParams`, validates `ds = d.toFields`
-with `digestAllLt32 d`, and evaluates `Prog::f<root>` at strictly smaller call depth
+`entryName` on `ds.map .field` reads a valid `VerifyParams`, validates `ds = addr64ToFields d`
+with `addr64AllLt32 d`, and evaluates `Prog::f<root>` at strictly smaller call depth
 `dRoot < depth` to `.field 1`. -/
 theorem paramsEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
     {desc : ParamsDesc} (hrw : ParamsReadersWorld world desc)
@@ -1023,20 +1026,29 @@ theorem paramsEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
       (qualifyExprF F (paramsEntryBody desc (funName root))))
     {depth : Nat} {ds : List F} {h' : Heap F}
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
       dRoot < depth ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       ParamsRel desc h1 p vp ∧
       EvalFnN world dRoot (qualified (funName root))
-        (vp :: (digestToFields (F := F) d).map .field) h1 (.field 1) h' := by
+        (vp :: (addr64ToFields (F := F) d).map .field) h1 (.field 1) h' := by
   have hPlain : isPlainExpr (qualifyExprF F (paramsEntryBody desc (funName root))) = true := by
     rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_paramsEntryBody desc (funName root)
   obtain ⟨hLen, body⟩ := evalFnN_plain_inv hentry hPlain ev
   simp only [paramsEntryParamNames, List.length_map, List.length_cons, List.length_nil] at hLen
-  rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
+  rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7,
+    _ | ⟨x8, _ | ⟨x9, _ | ⟨x10, _ | ⟨x11, _ | ⟨x12, _ | ⟨x13, _ | ⟨x14, _ | ⟨x15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
   · simp at hLen
   · simp at hLen
   · simp at hLen
@@ -1047,76 +1059,69 @@ theorem paramsEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
   · simp at hLen
   · simp only [paramsEntryBody, paramsEntryParamNames, letE, seqE, callE, vE, litE,
       qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      List.map, List.zip_cons_cons, List.zip_nil_right, qualifyName_readParams,
+      List.map, Option.map_some, List.zip_cons_cons, List.zip_nil_right, qualifyName_readParams,
       qualifyName_checkU32, qualifyName_funName, Nat.cast_one] at body
     -- 1. `p := readParams()`
     obtain ⟨vp, h1, evP, b0⟩ := evalExprN_let_bind_inv body
     obtain ⟨_, _, fcP⟩ := evalExprN_call0_inv evP
     obtain ⟨_, p, hKeys, hHints, hPRel⟩ := read_params_sound_N hix hrw fcP
-    -- 2. `u0..u7 := checkU32(d0..d7)`
-    obtain ⟨vu0, _, ev0, b1⟩ := evalExprN_let_bind_inv b0
-    obtain ⟨_, vArg0, _, _, e0, fc0⟩ := evalExprN_call1_inv ev0
-    obtain ⟨hl0, rfl⟩ := evalExprN_var_inv e0; simp at hl0; subst vArg0
-    obtain ⟨rfl, n0, hn0, hx0, rfl⟩ := checkU32_sound_N hix hrw fc0
-    injection hx0 with hx0; subst hx0
-    obtain ⟨vu1, _, ev1, b2⟩ := evalExprN_let_bind_inv b1
-    obtain ⟨_, vArg1, _, _, e1, fc1⟩ := evalExprN_call1_inv ev1
-    obtain ⟨hl1, rfl⟩ := evalExprN_var_inv e1; simp at hl1; subst vArg1
-    obtain ⟨rfl, n1, hn1, hx1, rfl⟩ := checkU32_sound_N hix hrw fc1
-    injection hx1 with hx1; subst hx1
-    obtain ⟨vu2, _, ev2, b3⟩ := evalExprN_let_bind_inv b2
-    obtain ⟨_, vArg2, _, _, e2, fc2⟩ := evalExprN_call1_inv ev2
-    obtain ⟨hl2, rfl⟩ := evalExprN_var_inv e2; simp at hl2; subst vArg2
-    obtain ⟨rfl, n2, hn2, hx2, rfl⟩ := checkU32_sound_N hix hrw fc2
-    injection hx2 with hx2; subst hx2
-    obtain ⟨vu3, _, ev3, b4⟩ := evalExprN_let_bind_inv b3
-    obtain ⟨_, vArg3, _, _, e3, fc3⟩ := evalExprN_call1_inv ev3
-    obtain ⟨hl3, rfl⟩ := evalExprN_var_inv e3; simp at hl3; subst vArg3
-    obtain ⟨rfl, n3, hn3, hx3, rfl⟩ := checkU32_sound_N hix hrw fc3
-    injection hx3 with hx3; subst hx3
-    obtain ⟨vu4, _, ev4, b5⟩ := evalExprN_let_bind_inv b4
-    obtain ⟨_, vArg4, _, _, e4, fc4⟩ := evalExprN_call1_inv ev4
-    obtain ⟨hl4, rfl⟩ := evalExprN_var_inv e4; simp at hl4; subst vArg4
-    obtain ⟨rfl, n4, hn4, hx4, rfl⟩ := checkU32_sound_N hix hrw fc4
-    injection hx4 with hx4; subst hx4
-    obtain ⟨vu5, _, ev5, b6⟩ := evalExprN_let_bind_inv b5
-    obtain ⟨_, vArg5, _, _, e5, fc5⟩ := evalExprN_call1_inv ev5
-    obtain ⟨hl5, rfl⟩ := evalExprN_var_inv e5; simp at hl5; subst vArg5
-    obtain ⟨rfl, n5, hn5, hx5, rfl⟩ := checkU32_sound_N hix hrw fc5
-    injection hx5 with hx5; subst hx5
-    obtain ⟨vu6, _, ev6, b7⟩ := evalExprN_let_bind_inv b6
-    obtain ⟨_, vArg6, _, _, e6, fc6⟩ := evalExprN_call1_inv ev6
-    obtain ⟨hl6, rfl⟩ := evalExprN_var_inv e6; simp at hl6; subst vArg6
-    obtain ⟨rfl, n6, hn6, hx6, rfl⟩ := checkU32_sound_N hix hrw fc6
-    injection hx6 with hx6; subst hx6
-    obtain ⟨vu7, _, ev7, b8⟩ := evalExprN_let_bind_inv b7
-    obtain ⟨_, vArg7, _, _, e7, fc7⟩ := evalExprN_call1_inv ev7
-    obtain ⟨hl7, rfl⟩ := evalExprN_var_inv e7; simp at hl7; subst vArg7
-    obtain ⟨rfl, n7, hn7, hx7, rfl⟩ := checkU32_sound_N hix hrw fc7
-    injection hx7 with hx7; subst hx7
-    -- 3. `r := f<root>(p, u0..u7)`
-    obtain ⟨vr, h2, evRoot, b9⟩ := evalExprN_let_bind_inv b8
-    obtain ⟨dRoot, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hlt,
-      erP, er0, er1, er2, er3, er4, er5, er6, er7, fcRoot⟩ := evalExprN_call9_inv evRoot
-    obtain ⟨kP, rfl⟩ := evalExprN_var_inv erP; simp at kP; subst kP
-    obtain ⟨k0, rfl⟩ := evalExprN_var_inv er0; simp at k0; subst k0
-    obtain ⟨k1, rfl⟩ := evalExprN_var_inv er1; simp at k1; subst k1
-    obtain ⟨k2, rfl⟩ := evalExprN_var_inv er2; simp at k2; subst k2
-    obtain ⟨k3, rfl⟩ := evalExprN_var_inv er3; simp at k3; subst k3
-    obtain ⟨k4, rfl⟩ := evalExprN_var_inv er4; simp at k4; subst k4
-    obtain ⟨k5, rfl⟩ := evalExprN_var_inv er5; simp at k5; subst k5
-    obtain ⟨k6, rfl⟩ := evalExprN_var_inv er6; simp at k6; subst k6
-    obtain ⟨k7, rfl⟩ := evalExprN_var_inv er7; simp at k7; subst k7
+    -- 2. `u0..u15 := checkU32(d0..d15)`
+    obtain ⟨n0, hn0, rfl, b1⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b0 rfl
+    obtain ⟨n1, hn1, rfl, b2⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b1 rfl
+    obtain ⟨n2, hn2, rfl, b3⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b2 rfl
+    obtain ⟨n3, hn3, rfl, b4⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b3 rfl
+    obtain ⟨n4, hn4, rfl, b5⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b4 rfl
+    obtain ⟨n5, hn5, rfl, b6⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b5 rfl
+    obtain ⟨n6, hn6, rfl, b7⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b6 rfl
+    obtain ⟨n7, hn7, rfl, b8⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b7 rfl
+    obtain ⟨n8, hn8, rfl, b9⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b8 rfl
+    obtain ⟨n9, hn9, rfl, b10⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b9 rfl
+    obtain ⟨n10, hn10, rfl, b11⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b10 rfl
+    obtain ⟨n11, hn11, rfl, b12⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b11 rfl
+    obtain ⟨n12, hn12, rfl, b13⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b12 rfl
+    obtain ⟨n13, hn13, rfl, b14⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b13 rfl
+    obtain ⟨n14, hn14, rfl, b15⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b14 rfl
+    obtain ⟨n15, hn15, rfl, b16⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b15 rfl
+    -- 3. `r := f<root>(p, u0..u15)`
+    obtain ⟨vr, h2, evRoot, b17⟩ := evalExprN_let_bind_inv b16
+    let dig : Addr64 :=
+      { lo := { w0 := n0, w1 := n1, w2 := n2, w3 := n3,
+                w4 := n4, w5 := n5, w6 := n6, w7 := n7 }
+        hi := { w0 := n8, w1 := n9, w2 := n10, w3 := n11,
+                w4 := n12, w5 := n13, w6 := n14, w7 := n15 } }
+    have hRootLooks : List.Forall₂ (fun x v =>
+        ([("u15", .field (n15 : F)), ("u14", .field (n14 : F)), ("u13", .field (n13 : F)),
+          ("u12", .field (n12 : F)), ("u11", .field (n11 : F)), ("u10", .field (n10 : F)),
+          ("u9", .field (n9 : F)), ("u8", .field (n8 : F)), ("u7", .field (n7 : F)),
+          ("u6", .field (n6 : F)), ("u5", .field (n5 : F)), ("u4", .field (n4 : F)),
+          ("u3", .field (n3 : F)), ("u2", .field (n2 : F)), ("u1", .field (n1 : F)),
+          ("u0", .field (n0 : F)), ("p", vp),
+          ("d0", .field (n0 : F)), ("d1", .field (n1 : F)), ("d2", .field (n2 : F)),
+          ("d3", .field (n3 : F)), ("d4", .field (n4 : F)), ("d5", .field (n5 : F)),
+          ("d6", .field (n6 : F)), ("d7", .field (n7 : F)), ("d8", .field (n8 : F)),
+          ("d9", .field (n9 : F)), ("d10", .field (n10 : F)), ("d11", .field (n11 : F)),
+          ("d12", .field (n12 : F)), ("d13", .field (n13 : F)), ("d14", .field (n14 : F)),
+          ("d15", .field (n15 : F))] : Environment F Nat).find? (·.1 == x) = some (x, v))
+        ["p", "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7",
+         "u8", "u9", "u10", "u11", "u12", "u13", "u14", "u15"]
+        (vp :: (addr64ToFields (F := F) dig).map .field) := by
+      simp only [addr64ToFields, addr64ToNats, List.map, dig]
+      exact .cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) .nil))))))))))))))))
+    obtain ⟨dRoot, hlt, fcRoot⟩ := evalExprN_call_vars_inv hRootLooks evRoot
     -- 4. `assertEq(r, 1); ()`
-    obtain ⟨_, h3, evAssert, evUnit⟩ := evalExprN_let_wildcard_inv b9
+    obtain ⟨_, h3, evAssert, evUnit⟩ := evalExprN_let_wildcard_inv b17
     obtain ⟨_, _, eR, eLit1, _⟩ := evalExprN_assertEq_inv evAssert
     obtain ⟨hlR, rfl⟩ := evalExprN_var_inv eR; simp at hlR; subst hlR
     obtain ⟨hVrEq, rfl⟩ := evalExprN_literal_inv eLit1
     subst hVrEq
     obtain ⟨_, rfl⟩ := evalExprN_tuple0_inv evUnit
-    let dig : DigestWords := { w0 := n0, w1 := n1, w2 := n2, w3 := n3,
-                               w4 := n4, w5 := n5, w6 := n6, w7 := n7 }
-    exact ⟨p, dig, vp, _, dRoot, hlt, rfl, ⟨hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩,
+    exact ⟨p, dig, vp, _, dRoot, hlt, rfl,
+      ⟨⟨hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩,
+       ⟨hn8, hn9, hn10, hn11, hn12, hn13, hn14, hn15⟩⟩,
       hKeys, hHints, hPRel, fcRoot⟩
   · simp at hLen
 
@@ -1136,8 +1141,8 @@ private theorem tvr_fieldNat_eq_one {P : Program} {cert : ShapeCert} {feat : Fea
 
 /-- **Clock-Bounded Structured-Parameter Entry Backward Soundness (General `PtrEqClockBudget`)**:
 every accepted `EvalFnN` derivation of `entryName` at call depth `depth` with `PtrEqClockBudget B`
-yields a finite `p : VerifyParams`, a `< 2^32` digest `d` matching `ds`, and a terminating
-`Fir.run P k root (firEncParams P desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`
+yields a finite `p : VerifyParams`, a `< 2^32` 64-byte address `d` matching `ds`, and a terminating
+`Fir.run P k root (firEncParams P desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1))`
 with `k ≤ depth + B` (hence `k ≤ depth + 1 + B`). -/
 theorem paramsEntry_backward_bounded
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -1153,13 +1158,13 @@ theorem paramsEntry_backward_bounded
     {depth B : Nat} {ds : List F} {h' : Heap F}
     (hbud : PtrEqClockBudget P cert sched h' (some B))
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (k : Nat),
       k ≤ depth + B ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P k root (firEncParams P desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P k root (firEncParams P desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
   obtain ⟨htvrs, hvsOk, hRetFn⟩ :=
@@ -1187,13 +1192,13 @@ theorem paramsEntry_backward_bounded_noPtrEq
     (hreaders : ParamsReadersWorld world desc)
     {depth : Nat} {ds : List F} {h' : Heap F}
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (k : Nat),
       k ≤ depth ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P k root (firEncParams P desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P k root (firEncParams P desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, k, hk, hds, hdLt, hKeys, hHints, hrun⟩ :=
     paramsEntry_backward_bounded fc lw hcore hix hfun hsz desc hdesc hentry hreaders
       (ptrEqClockBudget_of_wraps_nil h' hwraps) ev
@@ -1201,8 +1206,8 @@ theorem paramsEntry_backward_bounded_noPtrEq
 
 /-- **Unbounded Structured-Parameter Entry Backward Soundness (`paramsEntry_backward`)**:
 every accepted `EvalFn` derivation of `entryName` on `ds.map .field` yields finite
-prover parameters `p : VerifyParams`, a `< 2^32` digest `d` with `ds = d.toFields`,
-and a terminating `Fir.run P k root (firEncParams P desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`. -/
+prover parameters `p : VerifyParams`, a `< 2^32` 64-byte address `d` with `ds = addr64ToFields d`,
+and a terminating `Fir.run P k root (firEncParams P desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1))`. -/
 theorem paramsEntry_backward
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {world : World F}
@@ -1216,12 +1221,12 @@ theorem paramsEntry_backward
     (hreaders : ParamsReadersWorld world desc)
     {ds : List F} {h' : Heap F}
     (ev : EvalFn world entryName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (k : Nat),
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+    ∃ (p : VerifyParams) (d : Addr64) (k : Nat),
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P k root (firEncParams P desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P k root (firEncParams P desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨depth, evN⟩ := EvalFnN.ofEvalFn ev
   obtain ⟨p, d, vp, h1, _, _, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry evN
@@ -1237,7 +1242,7 @@ theorem paramsEntry_backward
 composes `paramsEntry_eval_root_N` directly with `FirPassCompose.typed_backward_sound_firChain_bounded`,
 discharging the `FuelErase` clock obligation `depth + B ≤ minFuel` and landing on an
 accepting run of the pre-pass Fir program `P0`:
-`evalCall P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`. -/
+`evalCall P0 minFuel root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1))`. -/
 theorem paramsEntry_backward_firChain_bounded
     {P0 P1 P2 P3 P4 : Program}
     {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
@@ -1258,15 +1263,15 @@ theorem paramsEntry_backward_firChain_bounded
     (hbud : PtrEqClockBudget P4 cert sched h' (some B))
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
     (hfuel : depth + B ≤ minFuel) :
-    ∃ (p : VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (k : Nat),
       k ≤ depth + B ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      evalCall P0 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      evalCall P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      evalCall P0 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      evalCall P0 minFuel root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hreaders hentry ev
   obtain ⟨htvrs, hvsOk, hRetFn⟩ :=
@@ -1283,7 +1288,7 @@ theorem paramsEntry_backward_firChain_bounded
 /-! ### Section 7b: External Entry Alias Bridge (`IxVM::verify_claim`) & Zero-Copy Stream Readers -/
 
 /-- **Depth-bounded alias wrapper inversion (`paramsAliasEntry_eval_inv`)**:
-any depth-`depth` evaluation of an external 8-word passthrough alias (e.g.
+any depth-`depth` evaluation of an external 16-word passthrough alias (e.g.
 `"IxVM::verify_claim"`) calling `targetQName` (e.g. `"Prog::main0"`) reduces at
 strictly smaller call depth `d' < depth` to `EvalFnN world d' targetQName`. -/
 theorem paramsAliasEntry_eval_inv {world : World F}
@@ -1294,30 +1299,9 @@ theorem paramsAliasEntry_eval_inv {world : World F}
     ∃ d' : Nat, d' < depth ∧
       EvalFnN world d' targetQName (ds.map .field) h r h' := by
   obtain ⟨hLen, body⟩ := evalFnN_plain_inv hAlias (isPlainExpr_paramsAliasBodyF F targetQName) ev
-  simp only [paramsEntryParamNames, List.length_map, List.length_cons, List.length_nil] at hLen
-  rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp at hLen
-  · simp only [paramsAliasBodyF, paramsEntryParamNames, List.map,
-      List.zip_cons_cons, List.zip_nil_right] at body
-    obtain ⟨d', _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hlt,
-      e0, e1, e2, e3, e4, e5, e6, e7, fc⟩ := evalExprN_call8_inv body
-    obtain ⟨k0, rfl⟩ := evalExprN_var_inv e0; simp at k0; subst k0
-    obtain ⟨k1, rfl⟩ := evalExprN_var_inv e1; simp at k1; subst k1
-    obtain ⟨k2, rfl⟩ := evalExprN_var_inv e2; simp at k2; subst k2
-    obtain ⟨k3, rfl⟩ := evalExprN_var_inv e3; simp at k3; subst k3
-    obtain ⟨k4, rfl⟩ := evalExprN_var_inv e4; simp at k4; subst k4
-    obtain ⟨k5, rfl⟩ := evalExprN_var_inv e5; simp at k5; subst k5
-    obtain ⟨k6, rfl⟩ := evalExprN_var_inv e6; simp at k6; subst k6
-    obtain ⟨k7, rfl⟩ := evalExprN_var_inv e7; simp at k7; subst k7
-    exact ⟨d', hlt, fc⟩
-  · simp at hLen
+  have hNd : paramsEntryParamNames.Nodup := by decide
+  have hLooks := find?_zip_eq_some_of_nodup hNd hLen.symm
+  exact evalExprN_call_vars_inv hLooks body
 
 /-- **Aliased entry inversion (`paramsAliasEntry_eval_root_N`)**: lifts an accepted evaluation of
 `aliasName` (e.g. `"IxVM::verify_claim"`) delegating to `entryName` (e.g. `"Prog::main0"`)
@@ -1330,15 +1314,15 @@ theorem paramsAliasEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
       (qualifyExprF F (paramsEntryBody desc (funName root))))
     {depth : Nat} {ds : List F} {h' : Heap F}
     (ev : EvalFnN world depth aliasName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
       dRoot < depth ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       ParamsRel desc h1 p vp ∧
       EvalFnN world dRoot (qualified (funName root))
-        (vp :: (digestToFields (F := F) d).map .field) h1 (.field 1) h' := by
+        (vp :: (addr64ToFields (F := F) d).map .field) h1 (.field 1) h' := by
   obtain ⟨dInner, hlt1, evInner⟩ := paramsAliasEntry_eval_inv hAlias ev
   obtain ⟨p, d, vp, h1, dRoot, hlt2, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
     paramsEntry_eval_root_N hix hrw hentry evInner
@@ -1368,15 +1352,15 @@ theorem paramsAliasEntry_backward_firChain_bounded
     (hbud : PtrEqClockBudget P4 cert sched h' (some B))
     (ev : EvalFnN world depth aliasName (ds.map .field) [] (.tuple []) h')
     (hfuel : depth + B ≤ minFuel) :
-    ∃ (p : VerifyParams) (d : DigestWords) (k : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (k : Nat),
       k ≤ depth + B ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
-      Fir.run P4 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      evalCall P0 k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) ∧
-      evalCall P0 minFuel root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1)) := by
+      Fir.run P4 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      evalCall P0 k root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) ∧
+      evalCall P0 minFuel root (firEncParams P4 desc p :: firEncAddr64Args d) = .ok (.lit (.nat 1)) := by
   obtain ⟨dInner, hlt, evInner⟩ := paramsAliasEntry_eval_inv hAlias ev
   obtain ⟨p, d, k, hk, hds, hdLt, hKeys, hHints, hrun4, h0k, h0Min⟩ :=
     paramsEntry_backward_firChain_bounded hc fc lw hcore hix hfun hsz hplan hexp desc hdesc
@@ -1686,7 +1670,7 @@ theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
     ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, hAdviceLt⟩, hHintsTag, hP.2⟩
 
 /-- **Zero-copy `Bytes::Stream` entry inversion (`paramsEntry_stream_eval_root_N`)**:
-extracts `p : VerifyParams` (`ParamsStreamRel`), `< 2^32` digest `d`, and a strictly smaller
+extracts `p : VerifyParams` (`ParamsStreamRel`), `< 2^32` 64-byte address `d`, and a strictly smaller
 call-depth derivation `EvalFnN world dRoot (qualified (funName root)) ... (.field 1) h'`. -/
 theorem paramsEntry_stream_eval_root_N {world : World F} (hix : IxVMIOWorld world)
     {desc : ParamsDesc} (hrw : ParamsStreamReadersWorld world desc)
@@ -1695,20 +1679,29 @@ theorem paramsEntry_stream_eval_root_N {world : World F} (hix : IxVMIOWorld worl
       (qualifyExprF F (paramsEntryStreamBody desc (funName root))))
     {depth : Nat} {ds : List F} {h' : Heap F}
     (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h') :
-    ∃ (p : VerifyParams) (d : DigestWords) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
+    ∃ (p : VerifyParams) (d : Addr64) (vp : SourceValue F) (h1 : Heap F) (dRoot : Nat),
       dRoot < depth ∧
-      ds = digestToFields d ∧
-      digestAllLt32 d ∧
+      ds = addr64ToFields d ∧
+      addr64AllLt32 d ∧
       p.allKeysLt32 ∧
       p.allHintsLt56 ∧
       ParamsStreamRel desc h1 p vp ∧
       EvalFnN world dRoot (qualified (funName root))
-        (vp :: (digestToFields (F := F) d).map .field) h1 (.field 1) h' := by
+        (vp :: (addr64ToFields (F := F) d).map .field) h1 (.field 1) h' := by
   have hPlain : isPlainExpr (qualifyExprF F (paramsEntryStreamBody desc (funName root))) = true := by
     rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_paramsEntryStreamBody desc (funName root)
   obtain ⟨hLen, body⟩ := evalFnN_plain_inv hentry hPlain ev
   simp only [paramsEntryParamNames, List.length_map, List.length_cons, List.length_nil] at hLen
-  rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
+  rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7,
+    _ | ⟨x8, _ | ⟨x9, _ | ⟨x10, _ | ⟨x11, _ | ⟨x12, _ | ⟨x13, _ | ⟨x14, _ | ⟨x15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
   · simp at hLen
   · simp at hLen
   · simp at hLen
@@ -1719,72 +1712,65 @@ theorem paramsEntry_stream_eval_root_N {world : World F} (hix : IxVMIOWorld worl
   · simp at hLen
   · simp only [paramsEntryStreamBody, paramsEntryParamNames, letE, seqE, callE, vE, litE,
       qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      List.map, List.zip_cons_cons, List.zip_nil_right, qualifyName_readParamsStream,
+      List.map, Option.map_some, List.zip_cons_cons, List.zip_nil_right, qualifyName_readParamsStream,
       qualifyName_checkU32, qualifyName_funName, Nat.cast_one] at body
     obtain ⟨vp, h1, evP, b0⟩ := evalExprN_let_bind_inv body
     obtain ⟨_, _, fcP⟩ := evalExprN_call0_inv evP
     obtain ⟨_, p, hKeys, hHints, hPRel⟩ := read_params_stream_sound_N hix hrw fcP
-    obtain ⟨vu0, _, ev0, b1⟩ := evalExprN_let_bind_inv b0
-    obtain ⟨_, vArg0, _, _, e0, fc0⟩ := evalExprN_call1_inv ev0
-    obtain ⟨hl0, rfl⟩ := evalExprN_var_inv e0; simp at hl0; subst vArg0
-    obtain ⟨rfl, n0, hn0, hx0, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc0
-    injection hx0 with hx0; subst hx0
-    obtain ⟨vu1, _, ev1, b2⟩ := evalExprN_let_bind_inv b1
-    obtain ⟨_, vArg1, _, _, e1, fc1⟩ := evalExprN_call1_inv ev1
-    obtain ⟨hl1, rfl⟩ := evalExprN_var_inv e1; simp at hl1; subst vArg1
-    obtain ⟨rfl, n1, hn1, hx1, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc1
-    injection hx1 with hx1; subst hx1
-    obtain ⟨vu2, _, ev2, b3⟩ := evalExprN_let_bind_inv b2
-    obtain ⟨_, vArg2, _, _, e2, fc2⟩ := evalExprN_call1_inv ev2
-    obtain ⟨hl2, rfl⟩ := evalExprN_var_inv e2; simp at hl2; subst vArg2
-    obtain ⟨rfl, n2, hn2, hx2, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc2
-    injection hx2 with hx2; subst hx2
-    obtain ⟨vu3, _, ev3, b4⟩ := evalExprN_let_bind_inv b3
-    obtain ⟨_, vArg3, _, _, e3, fc3⟩ := evalExprN_call1_inv ev3
-    obtain ⟨hl3, rfl⟩ := evalExprN_var_inv e3; simp at hl3; subst vArg3
-    obtain ⟨rfl, n3, hn3, hx3, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc3
-    injection hx3 with hx3; subst hx3
-    obtain ⟨vu4, _, ev4, b5⟩ := evalExprN_let_bind_inv b4
-    obtain ⟨_, vArg4, _, _, e4, fc4⟩ := evalExprN_call1_inv ev4
-    obtain ⟨hl4, rfl⟩ := evalExprN_var_inv e4; simp at hl4; subst vArg4
-    obtain ⟨rfl, n4, hn4, hx4, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc4
-    injection hx4 with hx4; subst hx4
-    obtain ⟨vu5, _, ev5, b6⟩ := evalExprN_let_bind_inv b5
-    obtain ⟨_, vArg5, _, _, e5, fc5⟩ := evalExprN_call1_inv ev5
-    obtain ⟨hl5, rfl⟩ := evalExprN_var_inv e5; simp at hl5; subst vArg5
-    obtain ⟨rfl, n5, hn5, hx5, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc5
-    injection hx5 with hx5; subst hx5
-    obtain ⟨vu6, _, ev6, b7⟩ := evalExprN_let_bind_inv b6
-    obtain ⟨_, vArg6, _, _, e6, fc6⟩ := evalExprN_call1_inv ev6
-    obtain ⟨hl6, rfl⟩ := evalExprN_var_inv e6; simp at hl6; subst vArg6
-    obtain ⟨rfl, n6, hn6, hx6, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc6
-    injection hx6 with hx6; subst hx6
-    obtain ⟨vu7, _, ev7, b8⟩ := evalExprN_let_bind_inv b7
-    obtain ⟨_, vArg7, _, _, e7, fc7⟩ := evalExprN_call1_inv ev7
-    obtain ⟨hl7, rfl⟩ := evalExprN_var_inv e7; simp at hl7; subst vArg7
-    obtain ⟨rfl, n7, hn7, hx7, rfl⟩ := checkU32_sound_N_core hix hrw.checkU32 fc7
-    injection hx7 with hx7; subst hx7
-    obtain ⟨vr, h2, evRoot, b9⟩ := evalExprN_let_bind_inv b8
-    obtain ⟨dRoot, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hlt,
-      erP, er0, er1, er2, er3, er4, er5, er6, er7, fcRoot⟩ := evalExprN_call9_inv evRoot
-    obtain ⟨kP, rfl⟩ := evalExprN_var_inv erP; simp at kP; subst kP
-    obtain ⟨k0, rfl⟩ := evalExprN_var_inv er0; simp at k0; subst k0
-    obtain ⟨k1, rfl⟩ := evalExprN_var_inv er1; simp at k1; subst k1
-    obtain ⟨k2, rfl⟩ := evalExprN_var_inv er2; simp at k2; subst k2
-    obtain ⟨k3, rfl⟩ := evalExprN_var_inv er3; simp at k3; subst k3
-    obtain ⟨k4, rfl⟩ := evalExprN_var_inv er4; simp at k4; subst k4
-    obtain ⟨k5, rfl⟩ := evalExprN_var_inv er5; simp at k5; subst k5
-    obtain ⟨k6, rfl⟩ := evalExprN_var_inv er6; simp at k6; subst k6
-    obtain ⟨k7, rfl⟩ := evalExprN_var_inv er7; simp at k7; subst k7
-    obtain ⟨_, h3, evAssert, evUnit⟩ := evalExprN_let_wildcard_inv b9
+    obtain ⟨n0, hn0, rfl, b1⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b0 rfl
+    obtain ⟨n1, hn1, rfl, b2⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b1 rfl
+    obtain ⟨n2, hn2, rfl, b3⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b2 rfl
+    obtain ⟨n3, hn3, rfl, b4⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b3 rfl
+    obtain ⟨n4, hn4, rfl, b5⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b4 rfl
+    obtain ⟨n5, hn5, rfl, b6⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b5 rfl
+    obtain ⟨n6, hn6, rfl, b7⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b6 rfl
+    obtain ⟨n7, hn7, rfl, b8⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b7 rfl
+    obtain ⟨n8, hn8, rfl, b9⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b8 rfl
+    obtain ⟨n9, hn9, rfl, b10⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b9 rfl
+    obtain ⟨n10, hn10, rfl, b11⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b10 rfl
+    obtain ⟨n11, hn11, rfl, b12⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b11 rfl
+    obtain ⟨n12, hn12, rfl, b13⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b12 rfl
+    obtain ⟨n13, hn13, rfl, b14⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b13 rfl
+    obtain ⟨n14, hn14, rfl, b15⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b14 rfl
+    obtain ⟨n15, hn15, rfl, b16⟩ := evalExprN_let_checkU32_inv hix hrw.checkU32 b15 rfl
+    obtain ⟨vr, h2, evRoot, b17⟩ := evalExprN_let_bind_inv b16
+    let dig : Addr64 :=
+      { lo := { w0 := n0, w1 := n1, w2 := n2, w3 := n3,
+                w4 := n4, w5 := n5, w6 := n6, w7 := n7 }
+        hi := { w0 := n8, w1 := n9, w2 := n10, w3 := n11,
+                w4 := n12, w5 := n13, w6 := n14, w7 := n15 } }
+    have hRootLooks : List.Forall₂ (fun x v =>
+        ([("u15", .field (n15 : F)), ("u14", .field (n14 : F)), ("u13", .field (n13 : F)),
+          ("u12", .field (n12 : F)), ("u11", .field (n11 : F)), ("u10", .field (n10 : F)),
+          ("u9", .field (n9 : F)), ("u8", .field (n8 : F)), ("u7", .field (n7 : F)),
+          ("u6", .field (n6 : F)), ("u5", .field (n5 : F)), ("u4", .field (n4 : F)),
+          ("u3", .field (n3 : F)), ("u2", .field (n2 : F)), ("u1", .field (n1 : F)),
+          ("u0", .field (n0 : F)), ("p", vp),
+          ("d0", .field (n0 : F)), ("d1", .field (n1 : F)), ("d2", .field (n2 : F)),
+          ("d3", .field (n3 : F)), ("d4", .field (n4 : F)), ("d5", .field (n5 : F)),
+          ("d6", .field (n6 : F)), ("d7", .field (n7 : F)), ("d8", .field (n8 : F)),
+          ("d9", .field (n9 : F)), ("d10", .field (n10 : F)), ("d11", .field (n11 : F)),
+          ("d12", .field (n12 : F)), ("d13", .field (n13 : F)), ("d14", .field (n14 : F)),
+          ("d15", .field (n15 : F))] : Environment F Nat).find? (·.1 == x) = some (x, v))
+        ["p", "u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7",
+         "u8", "u9", "u10", "u11", "u12", "u13", "u14", "u15"]
+        (vp :: (addr64ToFields (F := F) dig).map .field) := by
+      simp only [addr64ToFields, addr64ToNats, List.map, dig]
+      exact .cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) (.cons (by simp) (.cons (by simp) (.cons (by simp)
+        (.cons (by simp) .nil))))))))))))))))
+    obtain ⟨dRoot, hlt, fcRoot⟩ := evalExprN_call_vars_inv hRootLooks evRoot
+    obtain ⟨_, h3, evAssert, evUnit⟩ := evalExprN_let_wildcard_inv b17
     obtain ⟨_, _, eR, eLit1, _⟩ := evalExprN_assertEq_inv evAssert
     obtain ⟨hlR, rfl⟩ := evalExprN_var_inv eR; simp at hlR; subst hlR
     obtain ⟨hVrEq, rfl⟩ := evalExprN_literal_inv eLit1
     subst hVrEq
     obtain ⟨_, rfl⟩ := evalExprN_tuple0_inv evUnit
-    let dig : DigestWords := { w0 := n0, w1 := n1, w2 := n2, w3 := n3,
-                               w4 := n4, w5 := n5, w6 := n6, w7 := n7 }
-    exact ⟨p, dig, vp, _, dRoot, hlt, rfl, ⟨hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩,
+    exact ⟨p, dig, vp, _, dRoot, hlt, rfl,
+      ⟨⟨hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩,
+       ⟨hn8, hn9, hn10, hn11, hn12, hn13, hn14, hn15⟩⟩,
       hKeys, hHints, hPRel, fcRoot⟩
   · simp at hLen
 
@@ -1798,7 +1784,10 @@ end ReaderSoundness
 #guard (paramsStreamReaderFns default).length == 5
 #guard digestToNats { w0 := 0, w1 := 1, w2 := 2, w3 := 3, w4 := 4, w5 := 5, w6 := 6, w7 := 7 } ==
   [0, 1, 2, 3, 4, 5, 6, 7]
-#guard paramsEntryParamNames.length == 8
+#guard paramsEntryParamNames.length == 16
+#guard (addr64ToNats { lo := { w0 := 0, w1 := 1, w2 := 2, w3 := 3, w4 := 4, w5 := 5, w6 := 6, w7 := 7 },
+                       hi := { w0 := 8, w1 := 9, w2 := 10, w3 := 11, w4 := 12, w5 := 13, w6 := 14, w7 := 15 } }) ==
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.read_keyed_bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

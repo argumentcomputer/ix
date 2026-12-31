@@ -64,7 +64,7 @@ open Refine.Lenient
 open Refine.Range (Collision64)
 open Refine.Aggr.FixedChildBridge Refine.Aggr.FixedTraversal
 open Refine.EndToEnd.CompiledIxVM128
-  (verifiedFields8_of_checkLinked
+  (verifiedFields16_of_checkLinked
    compiled_ixvm_driver_certified_single_run_bits_124_withCap_fused_stream_fromExport_perChip
    compiled_ixvm_driver_certified_two_run_bits_123_withCap_fused_stream_fromExport_perChip)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
@@ -88,20 +88,23 @@ open Refine.EndToEnd.CompiledIxVMOuterE2E
    outerTiling2SingleSourceObsHolds_to_narrow_lenient
    outerTiling2MixedSourceObsHolds_to_narrow_lenient)
 open Refine.Aggr.FixedTraversalRooted
+open Refine.EndToEnd.CompiledIxVMAggrExtract (LeafFacts8WithCap VmChildStatement8WithCap)
 open Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
   (fixed_aggr_vset_of_treeClosed_rooted fixed_outer_aggr_of_known_target_rooted)
-open Refine.EndToEnd.StreamDriverFixedE2E (verifiedFields8_of_checkLinked_pinned)
+open Refine.EndToEnd.StreamDriverFixedE2E (verifiedFields16_of_checkLinked_pinned)
 
 universe u
 
 /-- Rooted twin of `StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked`. -/
 theorem fixed_aggr_vset_of_treeClosed_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysV : System Goldilocks Digest}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks}
     {rootA rootV : Digest} {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     {rowCap : Nat}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -116,24 +119,17 @@ theorem fixed_aggr_vset_of_treeClosed_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
+    {idV : String → Except String Nat}
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
@@ -161,23 +157,22 @@ theorem fixed_aggr_vset_of_treeClosed_of_checkLinked_rooted
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-           VmChildStatementWithCap rowCap kA kV sysV
-             (FixedTables.fixedTrace sysV
-               (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-             idxV lf.2 →
-           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd)) := by
-  obtain ⟨hentries, hProg⟩ := verifiedFields8_of_checkLinked
+           VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd)) := by
+  obtain ⟨hentries, _⟩ := verifiedFields16_of_checkLinked
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
   exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩,
-    fixed_aggr_vset_of_treeClosed_rooted hΩ P hProg hbV hkV hsV hfixedV hrootV hpinV hclosed⟩
+    fixed_aggr_vset_of_treeClosed_rooted LeafConcl P hLeaf8 hclosed⟩
 
 /-- Rooted twin of `StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked`. -/
 theorem fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysV : System Goldilocks Digest}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks}
     {rootA rootV : Digest} {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap (2 ^ 39) kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -192,32 +187,23 @@ theorem fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
-    {groupsV : List (String × List String)} {pCfg : PerChipConfig}
     {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {exV : Aiur.Execution.Export Fp}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildExportedOfPerChip l.prepared.environment.source l.entry groupsV pCfg = .ok ⟨idV, pcV⟩)
-    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -228,22 +214,16 @@ theorem fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-           VmChildStatementWithCap (2 ^ 39) kA kV sysV
-             (FixedTables.fixedTrace sysV
-               (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-             idxV lf.2 →
-           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd)) := by
-  obtain ⟨hMod, hProg⟩ := verifiedFields8_of_checkLinked_pinned
+           VmChildStatement8WithCap (2 ^ 39) kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd)) := by
+  obtain ⟨hMod, _⟩ := verifiedFields16_of_checkLinked_pinned
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked pcV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
-  exact ⟨hMod,
-    fixed_aggr_vset_of_treeClosed_rooted hΩ P hProg
-      (buildFromExportPerChip_of_buildExportedOfPerChip hbV hexV)
-      hkV hsV hfixedV hrootV hpinV hclosed⟩
+  exact ⟨hMod, fixed_aggr_vset_of_treeClosed_rooted LeafConcl P hLeaf8 hclosed⟩
 
 /-- Rooted twin of `StreamDriverFixedE2E.fixed_aggr_vset_of_deployed_of_checkLinked`. -/
 theorem fixed_aggr_vset_of_deployed_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
     {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     {TA TV : FixedTrace Goldilocks} {NA NV : Nat}
@@ -258,6 +238,8 @@ theorem fixed_aggr_vset_of_deployed_of_checkLinked_rooted
     (hsA : kA.toPinnedSystem = some sysA)
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     {rowCap : Nat}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -272,24 +254,17 @@ theorem fixed_aggr_vset_of_deployed_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
+    {idV : String → Except String Nat}
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
@@ -325,27 +300,26 @@ theorem fixed_aggr_vset_of_deployed_of_checkLinked_rooted
             (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
              TreeCovered (kb := kb) read vkA blob sum d n od ∧
              ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-               VmChildStatementWithCap rowCap kA kV sysV
-                 (FixedTables.fixedTrace sysV
-                   (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-                 idxV lf.2 →
-               ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) := by
-  obtain ⟨hentries, hProg⟩ := verifiedFields8_of_checkLinked
+               VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+               ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) := by
+  obtain ⟨hentries, _⟩ := verifiedFields16_of_checkLinked
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
   obtain ⟨read, traceOf, hSome, hVer, -⟩ :=
     observations_of_deployed_fixed hvA hvV P hchkA hsA linkA log
   exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩,
     read, traceOf, hSome, hVer, fun hcl =>
-      fixed_aggr_vset_of_treeClosed_rooted hΩ P hProg hbV hkV hsV hfixedV hrootV hpinV hcl⟩
+      fixed_aggr_vset_of_treeClosed_rooted LeafConcl P hLeaf8 hcl⟩
 
 /-- Rooted twin of `StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_of_checkLinked`. -/
 theorem fixed_outer_aggr_of_known_target_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysV : System Goldilocks Digest}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks}
     {rootA rootV : Digest} {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     {rowCap : Nat}
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap rowCap kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -360,24 +334,17 @@ theorem fixed_outer_aggr_of_known_target_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {bindSlope bindSlack maxDepth : Nat}
     (hLinked : checkLinked l = true)
     (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
-    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
-    {pCfg : PerChipConfig} {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
+    {idV : String → Except String Nat}
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
     (hDepthCap :
       IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
         IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
@@ -414,26 +381,24 @@ theorem fixed_outer_aggr_of_known_target_of_checkLinked_rooted
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            TreeCovered (kb := kb) read vkA blob sum d m od ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-             VmChildStatementWithCap rowCap kA kV sysV
-               (FixedTables.fixedTrace sysV
-                 (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-               idxV lf.2 →
-             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
+             VmChildStatement8WithCap rowCap kA kV sysV TV idxV lf.2 →
+             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) ∨
      (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
      (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb)) := by
-  obtain ⟨hentries, hProg⟩ := verifiedFields8_of_checkLinked
+  obtain ⟨hentries, _⟩ := verifiedFields16_of_checkLinked
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
   exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩,
-    fixed_outer_aggr_of_known_target_rooted hΩ P hProg hbV hkV hsV hfixedV hrootV hpinV
-      hstep hlen hcl hclosed⟩
+    fixed_outer_aggr_of_known_target_rooted LeafConcl P hLeaf8 hstep hlen hcl hclosed⟩
 
 /-- Rooted twin of `StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked`. -/
 theorem fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl : Digest8 → Prop)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysV : System Goldilocks Digest}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks}
     {rootA rootV : Digest} {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap (2 ^ 39) kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -448,32 +413,23 @@ theorem fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
-    {groupsV : List (String × List String)} {pCfg : PerChipConfig}
     {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {exV : Aiur.Execution.Export Fp}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildExportedOfPerChip l.prepared.environment.source l.entry groupsV pCfg = .ok ⟨idV, pcV⟩)
-    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
     {cp : ByteArray × ByteArray} {m : ByteNode} {cb : ByteArray}
     (hstep : Refine.EndToEnd.CompiledIxVMOuterExtract.OuterCompactStepWitnessed pre cp m)
@@ -493,31 +449,29 @@ theorem fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            TreeCovered (kb := kb) read vkA blob sum d m od ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-             VmChildStatementWithCap (2 ^ 39) kA kV sysV
-               (FixedTables.fixedTrace sysV
-                 (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-               idxV lf.2 →
-             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
+             VmChildStatement8WithCap (2 ^ 39) kA kV sysV TV idxV lf.2 →
+             ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ LeafConcl dd))) ∨
      (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
      (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb)) := by
-  obtain ⟨hMod, hProg⟩ := verifiedFields8_of_checkLinked_pinned
+  obtain ⟨hMod, _⟩ := verifiedFields16_of_checkLinked_pinned
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked pcV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
-  exact ⟨hMod,
-    fixed_outer_aggr_of_known_target_rooted hΩ P hProg
-      (buildFromExportPerChip_of_buildExportedOfPerChip hbV hexV)
-      hkV hsV hfixedV hrootV hpinV hstep hlen hcl hclosed⟩
+  exact ⟨hMod, fixed_outer_aggr_of_known_target_rooted LeafConcl P hLeaf8 hstep hlen hcl hclosed⟩
 
-/-- **IX-19 Content-Fidelity Rooted Twin of `fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted`:**
-upgrades every reached leaf of the rooted 19-shape fixed aggregation summary directly into
-`IxVMVSetFullFidelityLeafConclusion hΩ dd` (`OwnedPublicFidelity` + all-declaration `no-False`
-across mutual defs and uniform inductive blocks). -/
+/-- **Monotonic Postcondition Upgrade Twin of `fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted`:**
+lifts any retired-v6 8-word leaf conclusion `LeafConcl` to any implied `FidelityConcl` across every
+reached leaf of the rooted 19-shape fixed aggregation summary. (Active 0.6 18-word IX-19 fidelity
+for `ixvm-c` lives in `StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_fidelity_bits_124_pinned_of_checkLinked_auto`
+and `compiled_ixvm_v7_vectorized_b2m16_29_fidelity_VSet`.) -/
 theorem fixed_aggr_vset_full_fidelity_of_treeClosed_pinned_of_checkLinked_rooted
-    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (LeafConcl FidelityConcl : Digest8 → Prop)
+    (hFid : ∀ d : Digest8, LeafConcl d → FidelityConcl d)
     {s : Generic.Source MultiStark.F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysV : System Goldilocks Digest}
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks}
     {rootA rootV : Digest} {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hLeaf8 : ∀ {pre : BatchPreamble Goldilocks Digest} {d : Digest8},
+      LeafFacts8WithCap (2 ^ 39) kV sysV TV idxV d pre → LeafConcl d)
     {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {frontOpts : FrontOptions} {fr : Front}
@@ -532,32 +486,23 @@ theorem fixed_aggr_vset_full_fidelity_of_treeClosed_pinned_of_checkLinked_rooted
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     (hLinked : checkLinked l = true)
-    {groupsV : List (String × List String)} {pCfg : PerChipConfig}
     {idV : String → Except String Nat}
-    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-    {exV : Aiur.Execution.Export Fp}
-    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-    (hbV : buildExportedOfPerChip l.prepared.environment.source l.entry groupsV pCfg = .ok ⟨idV, pcV⟩)
-    (hexV : l.prepared.environment.source.exportExecution [l.entry] = .ok exV)
-    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hfixedV : Pinned.noFixedOk kV = false)
-    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
-    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true)
-    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1710)
+    (pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV)
+    (hCount : pcV.cert.compiled.inlined.program.functions.length = 1706)
     (hExpand : pcV.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : effectiveRomDepthBound pcV.cert.compiled.system
-      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744)
+      pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29279994647674880)
     {read : StepMap s kb tbl idxA} {d : Nat} {n : ByteNode} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -568,22 +513,16 @@ theorem fixed_aggr_vset_full_fidelity_of_treeClosed_pinned_of_checkLinked_rooted
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          TreeCovered (kb := kb) read vkA blob sum d n od ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-           VmChildStatementWithCap (2 ^ 39) kA kV sysV
-             (FixedTables.fixedTrace sysV
-               (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
-             idxV lf.2 →
-           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧
-             Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ dd)) := by
+           VmChildStatement8WithCap (2 ^ 39) kA kV sysV TV idxV lf.2 →
+           ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ FidelityConcl dd)) := by
   obtain ⟨hMod, sum, hTr, hRoot, hOr⟩ :=
-    fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted hΩ P
-      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hbV hexV hkV hsV hfixedV hrootV hpinV
+    fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted LeafConcl P hLeaf8
+      hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked pcV
       hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom hclosed
   refine ⟨hMod, sum, hTr, hRoot, hOr.imp_right fun ⟨hVal, hCov, hLeaves⟩ => ⟨hVal, hCov, ?_⟩⟩
   intro lf hlf hsz hstmt
   obtain ⟨dd, hEq, hLeaf⟩ := hLeaves lf hlf hsz hstmt
-  exact ⟨dd, hEq,
-    Refine.EndToEnd.CompiledIxVMAggrE2E.ixvmVSetFullFidelityLeafConclusion_of_compiledConclusion
-      hΩ hLeaf.1.1⟩
+  exact ⟨dd, hEq, hFid dd hLeaf⟩
 
 /-- info: 'Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked_rooted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

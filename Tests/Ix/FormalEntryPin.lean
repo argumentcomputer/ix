@@ -545,7 +545,7 @@ def run : IO UInt32 := do
         Aiur.Ixon.nat numInputs
         for _ in [0:numInputs] do putTyField
         putTyUnit
-        Aiur.Ixon.nat 16 -- registers
+        Aiur.Ixon.nat 24 -- registers
         -- instructions: one hint per channel + ret []
         Aiur.Ixon.nat (hintChannels.length + 1)
         for ch in hintChannels do
@@ -554,7 +554,7 @@ def run : IO UInt32 := do
           putTyField
           putTyField
           Aiur.Ixon.nats [0]
-          Aiur.Ixon.nats [8]
+          Aiur.Ixon.nats [16]
         Aiur.Ixon.u8 12
         Aiur.Ixon.nats []
         -- enums, row pool, tables, maps (all empty)
@@ -586,8 +586,8 @@ def run : IO UInt32 := do
       "ixvm.params.span",
       "ixvm.params.tagkey"
     ]
-    let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
-    let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params true
+    let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 all5Params false
+    let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 all5Params true
     let goodProgDigest := AddressV05.blake3 goodProgOnly
     let goodPkgDigest := AddressV05.blake3 goodPkg
     let attackerVk := "attacker-vk-bytes".toUTF8
@@ -1000,7 +1000,7 @@ def run : IO UInt32 := do
     expectPinErr "wrong program_blake3" "program_blake3" (mkPinJson [("program_blake3", Lean.toJson fakeHex)])
     expectPinErr "wrong entry_index" "disagrees with pin entry_index" (mkPinJson [("entry_index", Lean.toJson (3 : Nat))])
 
-    let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params.drop 1) false
+    let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 (all5Params.drop 1) false
     let missingParamPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 missingParamPkg))),
       ("package_bytes", Lean.toJson missingParamPkg.size),
@@ -1009,7 +1009,7 @@ def run : IO UInt32 := do
     ]
     expectPinErr "missing ixvm.params channel" "missing --params-entry hint channel" missingParamPin missingParamPkg
 
-    let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params ++ ["ixcc.guess.foo"]) false
+    let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 16 (all5Params ++ ["ixcc.guess.foo"]) false
     let guessPin := mkPinJson [
       ("package_blake3", Lean.toJson (toString (AddressV05.blake3 guessPkg))),
       ("package_bytes", Lean.toJson guessPkg.size),
@@ -1025,7 +1025,15 @@ def run : IO UInt32 := do
       ("program_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("program_bytes", Lean.toJson badAbiPkg.size)
     ]
-    expectPinErr "wrong entry arity (7 instead of 8)" "must take 8 Field inputs" badAbiPin badAbiPkg
+    expectPinErr "wrong entry arity (7 instead of 16)" "must take 16 Field inputs" badAbiPin badAbiPkg
+    let old8AbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
+    let old8AbiPin := mkPinJson [
+      ("package_blake3", Lean.toJson (toString (AddressV05.blake3 old8AbiPkg))),
+      ("package_bytes", Lean.toJson old8AbiPkg.size),
+      ("program_blake3", Lean.toJson (toString (AddressV05.blake3 old8AbiPkg))),
+      ("program_bytes", Lean.toJson old8AbiPkg.size)
+    ]
+    expectPinErr "retired entry arity (8 instead of 16)" "must take 16 Field inputs" old8AbiPin old8AbiPkg
 
     -- P1 #1 proof-side C6-weighted shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
     let u8b (n : Nat) : ByteArray := ByteArray.mk #[UInt8.ofNat (n % 256)]

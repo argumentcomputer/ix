@@ -135,7 +135,7 @@ theorem hyps_of_ok
       Pinned.keyedBaseOk key = true ∧
       Pinned.keyedPlainOk key = true ∧
       Pinned.noFixedOk key = false ∧
-      rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+      rootChecksFields16B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
       checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
       checkCompiledIxVMKeyPinPerChip pc ex pins.packageBytes (encodeKey key)
         (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest = true ∧
@@ -199,14 +199,15 @@ theorem hyps_of_ok
 
 /-- **Generic per-chip single-run frontend soundness from the gate's verdict:**
 composes `FrontendLinkGate.ok = true` with `FrontendDriverBridge`'s per-chip driver headline for
-any 9-argument frontend verifier `verFn` and semantic conclusion `Concl`. -/
+any 17-argument frontend verifier `verFn` and semantic conclusion `Concl`. -/
 theorem frontend_link_gate_single_run
-    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
-    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
-      let d := digestWordsOfDigest8 d8
+    {verFn : PureFrontendFn} {Concl : Digest16 → Prop}
+    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d16 : Digest16),
+      let d := addr64OfDigest16 d16
       ParamsByteListOk p →
-      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
-      Concl d8)
+      verFn p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+        d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 →
+      Concl d16)
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
     {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
@@ -214,11 +215,13 @@ theorem frontend_link_gate_single_run
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -246,7 +249,7 @@ theorem frontend_link_gate_single_run
   have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
     c pc.cert hPtrEq hDepthCap hHfuel
   exact ⟨sys, hsys,
-    compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip hSem hProg
+    compiled_frontend_package_fields16_single_run_soundness_bounded_withCap_perChip hSem hProg
       hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **`verifyParsePure` per-chip single-run headline from the frontend gate's verdict.** -/
@@ -258,11 +261,13 @@ theorem frontend_link_gate_parse_single_run
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -291,11 +296,13 @@ theorem frontend_link_gate_elab_single_run
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -324,11 +331,13 @@ theorem frontend_link_gate_elab_stx_single_run
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -357,11 +366,13 @@ theorem frontend_link_gate_elab_ixon_lite_single_run
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -390,11 +401,13 @@ theorem frontend_link_gate_elab_ixon_lite_bits_124
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {groups : List (String × List String)}
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
@@ -424,7 +437,7 @@ theorem frontend_link_gate_elab_ixon_lite_bits_124
           let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
           let p := prob (fun r l =>
               AcceptedBatchInWithCap cfg.rowCap key l r.1.1 (out r.1.2) ∧
-              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+              ∃ d : Digest16, ClaimsFor 0 d (out r.1.2).1 ∧
                 ¬ CompiledElabIxonLiteConclusion d)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
@@ -480,7 +493,7 @@ theorem v7Hyps_of_okV7
       l.bigNatPlan = cfg.ptrSlope ∧
     activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
       l.bigNatPlan = cfg.ptrSlack ∧
-    rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+    rootChecksFields16B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
     checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
     IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.pkgB2m16Hex) =
       some (_root_.Address.b2m16Pure pins.packageBytes).hash ∧
@@ -551,9 +564,9 @@ Composes `FrontendLinkGate.okV7 cfg fr l pc ex pins false false 0 = true` with
 `FrontendBindings.checkFrontendLinkedB2M16_sound`, `FrontendLinkGate.checkV7KeyDecodedPin_sound`,
 and `FrontendDriverBridge.certifiedFrontendLinkedBelow_of_driverAutoCertified` /
 `verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq` to discharge:
-1. Full `VerifiedFrontendProgramFields8BoundedWithCap cfg.rowCap verFn` (any bounded accepting
+1. Full `VerifiedFrontendProgramFields16BoundedWithCap cfg.rowCap verFn` (any bounded accepting
    execution of the compiled frontend Aiur circuit guarantees `∃ p, ParamsByteListOk p ∧
-   verFn p d0..d7 = 1`),
+   verFn p d0..d15 = 1`),
 2. Zero retired `blake3.*` bindings (`noRetiredBlake3Bindings l = true`) + `BigBoundHookBelow`
    for all live `B2M16` / `BytesPrim` frontend intrinsics (`b2m16.compress64`,
    `ixvm.bytes.pack16_mod`, `ixvm.bytes.digest_words_eq`),
@@ -572,11 +585,13 @@ theorem frontendLinkGate_okV7_sound
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
-    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams)
+        (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
       ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
         [encVerifyParams transCIds p,
-         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
     {id : String → Except String Nat}
     {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
     {ex : Aiur.Execution.Export Fp}
@@ -586,7 +601,7 @@ theorem frontendLinkGate_okV7_sound
       IxCC.AiurBackend.FrontendBindings.FrontendBindingB2M16FirOk
         (functionsOnly l.firWork) cfg.bindSlack c) :
     IxCC.AiurBackend.FrontendBindings.noRetiredBlake3Bindings l = true ∧
-    rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+    rootChecksFields16B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
     checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
     IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.pkgB2m16Hex) =
       some (_root_.Address.b2m16Pure pins.packageBytes).hash ∧
@@ -605,7 +620,7 @@ theorem frontendLinkGate_okV7_sound
         some (_root_.Address.b2m16Pure pins.vkV7Bytes).hash ∧
       IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.vk64B2m16Hex) =
         some k.vkDigest64.toBytes) ∧
-    VerifiedFrontendProgramFields8BoundedWithCap cfg.rowCap verFn
+    VerifiedFrontendProgramFields16BoundedWithCap cfg.rowCap verFn
       l.prepared.environment.source l.entry pc.cert := by
   obtain ⟨_hNoTmp, _hRootHex, _hRootEq, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack,
     hroot, hPkgBytes, hPkgB2m16, hDepthCapB, hHfuel, hBoundChk, hNoB3, hSlack1,

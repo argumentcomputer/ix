@@ -51,8 +51,8 @@ abbrev DigestLink (source : Generic.Source Fp) (entry : String) (key : Key)
 on the public digests claimed by the byte verifier. -/
 theorem unit_call (link : DigestLink source entry key sys T index)
     (unit : link.result = .tuple []) (batch : CheckedBatch key sys T index a b bytes) :
-    ∃ heap : Heap Fp, EvalFn source.world entry [IxVM.Refinement.digestValue a,
-      IxVM.Refinement.digestValue b] [] (.tuple []) heap := by
+    ∃ heap : Heap Fp, EvalFn source.world entry [IxVM.Refinement.digest8Value a,
+      IxVM.Refinement.digest8Value b] [] (.tuple []) heap := by
   obtain ⟨G, d, acc⟩ := batch.accepted
   have roundTrip := VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec batch.wire)
     batch.template
@@ -85,8 +85,8 @@ theorem aggregation (link : DigestLink source AggrStreamABI.Entry.envelope.publi
     (checkedAlias : CompressionIntrinsics.checkAliasEntry source spec = true)
     (name : spec.entry = AggrStreamABI.Entry.envelope.publicName)
     (target : spec.targetEntry = Lower.qualified (Lower.entryName i)) (pass : spec.assertOk = false) :
-    ∃ heap : Heap Fp, AggrStreamABI.EnvelopeAcceptedCall source.world layout root (IxVM.Refinement.digestValue a)
-      (IxVM.Refinement.digestValue b) [] heap := by
+    ∃ heap : Heap Fp, AggrStreamABI.EnvelopeAcceptedCall source.world layout root (IxVM.Refinement.digest8Value a)
+      (IxVM.Refinement.digest8Value b) [] heap := by
   obtain ⟨heap, ev⟩ := unit_call link unit batch
   exact ⟨heap, AggrStreamABI.envelope_alias_calls_selected checks
     TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
@@ -159,7 +159,7 @@ theorem unit_call_bound {source : Generic.Source Fp} {entry : String} {vk : Byte
     (imported : (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true)
     (link : DigestLink source entry key sys T index) (unit : link.result = .tuple []) :
     NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, EvalFn source.world entry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) :=
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap) :=
   imported_consumer_bound decoded system imported _ (unit_call link unit)
 
 /-- For an actual compiler certificate, the verified key and the runnable root-message
@@ -178,7 +178,7 @@ theorem unit_call_bound_of_checks {source : Generic.Source Fp} {entry : String}
       (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true →
       NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, EvalFn source.world entry
-        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) := by
+        [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap) := by
   intro T imported
   obtain ⟨_, link, unit⟩ := programLink_unit_of_checks compiled exported derived system root
   exact unit_call_bound decoded system imported link unit
@@ -197,8 +197,8 @@ theorem recursive_bound {source : Generic.Source Fp} {vk : ByteArray} {key : Key
     (kernel : KernelPrimSpec.checkKernelPrimWorld source = true)
     (blake : Blake3Spec.checkBlake3World source = true) (io : WitnessIO.checkIxvmIOFunctions source = true) :
     NativeBound key sys T index (fun a b => ∃ heap : Heap Fp,
-      RecursiveFirInput.AcceptedFirCall P cert plan program source.world i (IxVM.Refinement.digestValue a)
-        (IxVM.Refinement.digestValue b) [] heap) := by
+      RecursiveFirInput.AcceptedFirCall P cert plan program source.world i (IxVM.Refinement.digest8Value a)
+        (IxVM.Refinement.digest8Value b) [] heap) := by
   refine imported_consumer_bound decoded system imported _ fun batch => ?_
   obtain ⟨heap, call⟩ := unit_call link unit batch
   exact ⟨heap, RecursiveFirInput.publicEntryOk_goldilocks entry kernel blake io call⟩
@@ -225,7 +225,7 @@ theorem aggregation_bound {source : Generic.Source Fp} {vk : ByteArray} {key : K
     NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, ∃ digest bytes,
       RecursiveFirInput.resolveLayouts P cert root layout.core = some (digest, bytes) ∧
       AggrStreamABI.EnvelopeFirCall source.world P cert plan i root digest bytes
-        (IxVM.Refinement.digestValue a) (IxVM.Refinement.digestValue b) [] heap) := by
+        (IxVM.Refinement.digest8Value a) (IxVM.Refinement.digest8Value b) [] heap) := by
   refine imported_consumer_bound decoded system imported _ fun batch => ?_
   obtain ⟨heap, body⟩ := aggregation link unit batch ingress kernel
     (WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check blake) io)

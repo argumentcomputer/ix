@@ -23,7 +23,7 @@ open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 callableIndexFast)
-open IxVM.Refinement (digestValue)
+open IxVM.Refinement (digest8Value)
 open IxCC.AiurBackend.CertifiedPassChain
 open IxCC.AiurBackend.CompiledSourceLink
 open IxCC.AiurBackend.CompiledPackageBinding
@@ -39,7 +39,7 @@ theorem compiled_recursive_eval_sound_len {front : Driver.Front} {i : Nat}
     (hsat : RecursiveRootSat c.levels.src c.sourceId c.ctors)
     {a b : Digest8} {h h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      "MultiStark::verify_multi_stark_proof" [digestValue a, digestValue b] h (.tuple []) h') :
+      "MultiStark::verify_multi_stark_proof" [digest8Value a, digest8Value b] h (.tuple []) h') :
     ∃ (kb cb pb : List UInt8),
       kb.length < 2 ^ 32 ∧ cb.length < 2 ^ 32 ∧ pb.length < 2 ^ 32 ∧
       VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
@@ -55,7 +55,7 @@ theorem compiled_recursive_eval_sound {front : Driver.Front} {i : Nat}
     (hsat : RecursiveRootSat c.levels.src c.sourceId c.ctors)
     {a b : Digest8} {h h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      "MultiStark::verify_multi_stark_proof" [digestValue a, digestValue b] h (.tuple []) h') :
+      "MultiStark::verify_multi_stark_proof" [digest8Value a, digest8Value b] h (.tuple []) h') :
     ∃ (kb cb pb : List UInt8),
       VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
         (WireBridge.ofBytes kb) (WireBridge.ofBytes cb) (WireBridge.ofBytes pb) = 1 := by
@@ -87,7 +87,7 @@ theorem compiled_recursive_eval_sound_bounded {front : Driver.Front} {i : Nat}
     (hsat : RecursiveRootSat c.levels.src c.sourceId c.ctors)
     {a b : Digest8} {h h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      "MultiStark::verify_multi_stark_proof" [digestValue a, digestValue b] h (.tuple []) h') :
+      "MultiStark::verify_multi_stark_proof" [digest8Value a, digest8Value b] h (.tuple []) h') :
     ∃ (kb cb pb : List UInt8),
       VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
         (WireBridge.ofBytes kb) (WireBridge.ofBytes cb) (WireBridge.ofBytes pb) = 1 := by
@@ -141,7 +141,7 @@ theorem compiled_aggregation_eval_sound {front : Driver.Front} {i : Nat}
     (hsat : AggrEnvelopeRootSat c.levels.src c.sourceId c.ctors)
     {a b : Digest8} {h h' : Heap Fp}
     (ev : EvalFn c.linked.prepared.environment.source.world
-      AggrStreamABI.Entry.envelope.publicName [digestValue a, digestValue b] h (.tuple []) h') :
+      AggrStreamABI.Entry.envelope.publicName [digest8Value a, digest8Value b] h (.tuple []) h') :
     ∃ (bs : List UInt8),
       AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b) (WireBridge.ofBytes bs) = 1 := by
   obtain ⟨ns, nc, bs, _, _, _, _, _, pubA, pubB, hsrc⟩ :=

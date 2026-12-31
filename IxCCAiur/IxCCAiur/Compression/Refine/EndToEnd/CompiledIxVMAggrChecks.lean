@@ -204,7 +204,7 @@ theorem extract_of_checks {source : Generic.Source Fp} {entry : String}
     (exec : ∀ m s, read m = some s → ∃ od, LocalExecution source entry idxA m ad od s)
     (log : Log ByteAns) :
     ∃ od t, BoundClaim idxA n ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-      SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV (children read) n d log ad t := by
+      SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV (children read) n d log ad t := by
   have ha := aggr_of_key pins root
   have hd : Complete kA kV (children read) log n d :=
     complete_of_frontier pins (graph_frontier h)
@@ -229,17 +229,17 @@ universe u
 /-- Apply the finite frontier check to the actual child list in the
 single-outer-proof result. This consumes the completion implication and
 returns a checked tree with all of its IxVM leaf conclusions. -/
-theorem outer_of_frontier {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
+theorem outer_of_frontier {LeafConcl : Ix.Cert.IxVMBridge.Digest8 → Prop}
     {pre : ByteArray × ByteArray → BatchPreamble Goldilocks Digest}
     {Valid : Log ByteAns → OuterExtractNode → Prop}
     {ch : Log ByteAns → OuterExtractNode → List OuterExtractNode}
     {ko : Digest} {cp : ByteArray × ByteArray}
-    (result : CompiledIxVMOuterAggrExtract.Result hΩ pre kA kV idxA idxV Valid ch ko cp d l)
+    (result : CompiledIxVMOuterAggrExtract.Result LeafConcl pre kA kV idxA idxV Valid ch ko cp d l)
     (pins : checkKeys kA kV = true)
     (observed : ch l (.outer ko cp) = [.inner n]) (root : n.1 = encodeKey kA)
     (h : checkFrontier (encodeKey kV) (projectInnerCh ch l) d n = true) :
     OuterCompactStepWitnessed pre cp n ∧
-      Extracted hΩ kA kV idxA idxV (projectInnerCh ch) l n d := by
+      Extracted LeafConcl kA kV idxA idxV (projectInnerCh ch) l n d := by
   obtain ⟨m, hm, _, hw, he⟩ := result
   cases hm.symm.trans observed
   exact ⟨hw, (he (aggr_of_key pins root)).2 (complete_of_frontier pins h)⟩

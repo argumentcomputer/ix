@@ -764,7 +764,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       lookup_group_policy,
     )?;
     let key = backend.verifying_key_bytes()?;
-    let claim = backend.claim(entry, &program.field().decode(&[0; 8])?, &[])?;
+    let claim = backend.claim(entry, &program.field().decode(&[0; 16])?, &[])?;
     let dir = std::path::Path::new(&cli[3]);
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("key.bin"), &key)?;
@@ -948,7 +948,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     return Ok(());
   }
   let input = if cli[3] == "-" {
-    let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w7")?;
+    let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w15")?;
     Invocation {
       entry: ixvm::resolve_entry(&program)?.to_owned(),
       args,
@@ -962,11 +962,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     inv
   };
   let args = program.field().decode(&input.args)?;
-  // A production claim has precisely eight public digest words and no result.
-  if !ixvm::is_ixvm_entry(&input.entry) || args.len() != 8 {
+  // A production claim has precisely sixteen public digest words and no result.
+  if !ixvm::is_ixvm_entry(&input.entry) || args.len() != 16 {
     return Err(
       format!(
-        "expected {} (or {}) and eight digest words",
+        "expected {} (or {}) and sixteen digest words",
         ixvm::IXVM_ENTRY,
         ixvm::PARAMS_ENTRY,
       )

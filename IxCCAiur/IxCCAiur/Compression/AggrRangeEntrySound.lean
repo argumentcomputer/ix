@@ -702,8 +702,8 @@ theorem rangeLeaf_compiled_sound {program : Generic.Program Nat}
       {bsA bsS bsK bsO bsP bsSh : List UInt8}
       {sd cd aVal shVal kVal oVal pVal sVal : SourceValue Ix.Cert.MultiStark.Fp}
       {mid h' : Heap Ix.Cert.MultiStark.Fp},
-      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digestValue a) sd →
-      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digestValue b) cd →
+      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digest8Value a) sd →
+      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digest8Value b) cd →
       LayoutInputBytes d mid bsA aVal → LayoutInputBytes d mid bsS shVal →
       LayoutInputBytes d mid bsK kVal → LayoutInputBytes d mid bsO oVal →
       LayoutInputBytes d mid bsP pVal → LayoutInputBytes d mid bsSh sVal →
@@ -715,7 +715,7 @@ theorem rangeLeaf_compiled_sound {program : Generic.Program Nat}
         (WireBridge.ofBytes bsO) (WireBridge.ofBytes bsP) (WireBridge.ofBytes bsSh) = 1)
     {a b : Ix.Cert.IxVMBridge.Digest8} {h h' : Heap Ix.Cert.MultiStark.Fp}
     (ev : EvalFn s.world Entry.rangeLeaf.publicName
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] h (.tuple []) h') :
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] h (.tuple []) h') :
     ∃ (bsA bsS bsK bsO bsP bsSh : List UInt8),
       WireBridge.ofBytes bsS = .cons 10 .nil ∧
       VerifierEntries.verifyAggregation

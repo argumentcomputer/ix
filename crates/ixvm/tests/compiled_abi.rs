@@ -26,153 +26,154 @@ fn u64_le_fields(x: u64) -> Vec<u64> {
   x.to_le_bytes().into_iter().map(u64::from).collect()
 }
 
-/// Program exercising `IxVM::verify_claim` (8 field args, unit return),
+/// Program exercising `IxVM::verify_claim` (16 field args, unit return),
 /// `ixvm.io.{claim,info,read,tag}`, `ixcc.divmod`, `ixcc.divmod64`, and
 /// `ixcc.guess.helper`.
 fn compiled_ixvm_probe_program() -> Program {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let word8 = Type::Tuple { items: vec![Type::Field; 8] };
-  let dm64_key = Type::Tuple { items: vec![word8.clone(), word8.clone()] };
+  let word16 = Type::Tuple { items: vec![Type::Field; 16] };
+  let dm64_key = Type::Tuple { items: vec![word8.clone(), word8] };
   let dm64_out = Type::Tuple { items: vec![Type::Field; 4] };
   let addr64 = Type::Tuple { items: vec![Type::Field; 64] };
   let addr_key = Type::Tuple { items: vec![Type::Field, addr64] };
 
   // Registers for `IxVM::verify_claim`:
-  // 0..8   : input claim digest words
-  // 8, 9   : (claim_off, claim_len) from ixvm.io.claim
-  // 10     : literal 0 (claim channel)
-  // 11     : first claim byte from ixvm.io.read(0, claim_off)
-  // 12, 13 : (q, r) from ixcc.divmod(arg0, arg1)
-  // 14     : expected q = arg0 / arg1 = 5 (we check q == 5)
-  // 15..31 : divmod64 key (25, 7 in LE bytes)
-  // 31..35 : divmod64 out (q_lo, q_hi, r_lo, r_hi)
-  // 35     : literal 3 (expected q_lo of 25 / 7)
-  // 36     : literal 4 (expected r_lo of 25 % 7)
-  // 37     : guess output from ixcc.guess.helper(first_claim_byte)
-  // 38     : literal 7
-  // 39     : first_claim_byte + 7 (checker expected value)
-  // 40     : literal 2 (constant channel)
-  // 41..105: 64-byte address [1, 0, ..., 0]
-  // 105, 106: (const_off, const_len) from ixvm.io.info(2, addr)
-  // 107    : literal 3 (tag channel)
-  // 108    : tag from ixvm.io.tag(3, addr)
-  // 109    : expected tag = 99
-  // 110    : first constant byte from ixvm.io.read(2, const_off)
-  // 111    : expected first constant byte = 0xAB
+  // 0..16  : input claim digest words (512-bit B2M16)
+  // 16, 17 : (claim_off, claim_len) from ixvm.io.claim
+  // 18     : literal 0 (claim channel)
+  // 19     : first claim byte from ixvm.io.read(0, claim_off)
+  // 20, 21 : (q, r) from ixcc.divmod(arg0, arg1)
+  // 22     : expected q = arg0 / arg1 = 5 (we check q == 5)
+  // 23..39 : divmod64 key (25, 7 in LE bytes)
+  // 39..43 : divmod64 out (q_lo, q_hi, r_lo, r_hi)
+  // 43     : literal 3 (expected q_lo of 25 / 7)
+  // 44     : literal 4 (expected r_lo of 25 % 7)
+  // 45     : guess output from ixcc.guess.helper(first_claim_byte)
+  // 46     : literal 7
+  // 47     : first_claim_byte + 7 (checker expected value)
+  // 48     : literal 2 (constant channel)
+  // 49..113: 64-byte address [1, 0, ..., 0]
+  // 113,114: (const_off, const_len) from ixvm.io.info(2, addr)
+  // 115    : literal 3 (tag channel)
+  // 116    : tag from ixvm.io.tag(3, addr)
+  // 117    : expected tag = 99
+  // 118    : first constant byte from ixvm.io.read(2, const_off)
+  // 119    : expected first constant byte = 0xAB
   let mut code = vec![
-    // 1. ixvm.io.claim(digest[0..8]) -> (8, 9)
+    // 1. ixvm.io.claim(digest[0..16]) -> (16, 17)
     Instruction::Hint {
       channel: "ixvm.io.claim".into(),
-      key_type: word8,
+      key_type: word16,
       r#type: pair.clone(),
-      key: (0..8).collect(),
-      dest: vec![8, 9],
+      key: (0..16).collect(),
+      dest: vec![16, 17],
     },
-    Instruction::Literal { dest: 10, value: 0 },
-    // 2. ixvm.io.read(0, claim_off) -> 11
+    Instruction::Literal { dest: 18, value: 0 },
+    // 2. ixvm.io.read(0, claim_off) -> 19
     Instruction::Hint {
       channel: "ixvm.io.read".into(),
       key_type: pair.clone(),
       r#type: Type::Field,
-      key: vec![10, 8],
-      dest: vec![11],
+      key: vec![18, 16],
+      dest: vec![19],
     },
-    // 3. ixcc.divmod(arg0, arg1) -> (12, 13); assert q == 5
+    // 3. ixcc.divmod(arg0, arg1) -> (20, 21); assert q == 5
     Instruction::Hint {
       channel: "ixcc.divmod".into(),
       key_type: pair.clone(),
       r#type: pair.clone(),
       key: vec![0, 1],
-      dest: vec![12, 13],
+      dest: vec![20, 21],
     },
-    Instruction::Literal { dest: 14, value: 5 },
+    Instruction::Literal { dest: 22, value: 5 },
     Instruction::AssertEq {
-      left: vec![12],
-      right: vec![14],
+      left: vec![20],
+      right: vec![22],
       message: Some("divmod quotient mismatch".into()),
       runtime_check: true,
     },
   ];
-  // 4. ixcc.divmod64(25, 7) -> (31..35); assert q_lo == 3, r_lo == 4
+  // 4. ixcc.divmod64(25, 7) -> (39..43); assert q_lo == 3, r_lo == 4
   let mut dm_inputs = u64_le_fields(25);
   dm_inputs.extend(u64_le_fields(7));
   for (i, byte) in dm_inputs.into_iter().enumerate() {
-    code.push(Instruction::Literal { dest: 15 + i, value: byte });
+    code.push(Instruction::Literal { dest: 23 + i, value: byte });
   }
   code.extend([
     Instruction::Hint {
       channel: "ixcc.divmod64".into(),
       key_type: dm64_key,
       r#type: dm64_out,
-      key: (15..31).collect(),
-      dest: vec![31, 32, 33, 34],
+      key: (23..39).collect(),
+      dest: vec![39, 40, 41, 42],
     },
-    Instruction::Literal { dest: 35, value: 3 },
-    Instruction::Literal { dest: 36, value: 4 },
+    Instruction::Literal { dest: 43, value: 3 },
+    Instruction::Literal { dest: 44, value: 4 },
     Instruction::AssertEq {
-      left: vec![31],
-      right: vec![35],
+      left: vec![39],
+      right: vec![43],
       message: Some("divmod64 quotient mismatch".into()),
       runtime_check: true,
     },
     Instruction::AssertEq {
-      left: vec![33],
-      right: vec![36],
+      left: vec![41],
+      right: vec![44],
       message: Some("divmod64 remainder mismatch".into()),
       runtime_check: true,
     },
-    // 5. ixcc.guess.helper(first_claim_byte) -> 37; assert == first_claim_byte + 7
+    // 5. ixcc.guess.helper(first_claim_byte) -> 45; assert == first_claim_byte + 7
     Instruction::Hint {
       channel: "ixcc.guess.helper".into(),
       key_type: Type::Field,
       r#type: Type::Field,
-      key: vec![11],
-      dest: vec![37],
+      key: vec![19],
+      dest: vec![45],
     },
-    Instruction::Literal { dest: 38, value: 7 },
+    Instruction::Literal { dest: 46, value: 7 },
     Instruction::Binary {
-      dest: 39,
+      dest: 47,
       operator: Binary::Add,
-      left: 11,
-      right: 38,
+      left: 19,
+      right: 46,
     },
     Instruction::AssertEq {
-      left: vec![37],
-      right: vec![39],
+      left: vec![45],
+      right: vec![47],
       message: Some("guess checker mismatch".into()),
       runtime_check: true,
     },
     // 6. ixvm.io.info(2, addr) & ixvm.io.tag(3, addr) & ixvm.io.read(2, const_off)
-    Instruction::Literal { dest: 40, value: 2 },
-    Instruction::Literal { dest: 41, value: 1 },
+    Instruction::Literal { dest: 48, value: 2 },
+    Instruction::Literal { dest: 49, value: 1 },
   ]);
   for i in 1..64 {
-    code.push(Instruction::Literal { dest: 41 + i, value: 0 });
+    code.push(Instruction::Literal { dest: 49 + i, value: 0 });
   }
-  let mut info_key = vec![40];
-  info_key.extend(41..105);
-  let mut tag_key = vec![107];
-  tag_key.extend(41..105);
+  let mut info_key = vec![48];
+  info_key.extend(49..113);
+  let mut tag_key = vec![115];
+  tag_key.extend(49..113);
   code.extend([
     Instruction::Hint {
       channel: "ixvm.io.info".into(),
       key_type: addr_key.clone(),
       r#type: pair.clone(),
       key: info_key,
-      dest: vec![105, 106],
+      dest: vec![113, 114],
     },
-    Instruction::Literal { dest: 107, value: 3 },
+    Instruction::Literal { dest: 115, value: 3 },
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key,
       r#type: Type::Field,
       key: tag_key,
-      dest: vec![108],
+      dest: vec![116],
     },
-    Instruction::Literal { dest: 109, value: 99 },
+    Instruction::Literal { dest: 117, value: 99 },
     Instruction::AssertEq {
-      left: vec![108],
-      right: vec![109],
+      left: vec![116],
+      right: vec![117],
       message: Some("tag mismatch".into()),
       runtime_check: true,
     },
@@ -180,13 +181,13 @@ fn compiled_ixvm_probe_program() -> Program {
       channel: "ixvm.io.read".into(),
       key_type: pair,
       r#type: Type::Field,
-      key: vec![40, 105],
-      dest: vec![110],
+      key: vec![48, 113],
+      dest: vec![118],
     },
-    Instruction::Literal { dest: 111, value: 0xAB },
+    Instruction::Literal { dest: 119, value: 0xAB },
     Instruction::AssertEq {
-      left: vec![110],
-      right: vec![111],
+      left: vec![118],
+      right: vec![119],
       message: Some("constant byte mismatch".into()),
       runtime_check: true,
     },
@@ -198,9 +199,9 @@ fn compiled_ixvm_probe_program() -> Program {
     modulus: GOLDILOCKS,
     functions: vec![Function {
       name: "IxVM::verify_claim".into(),
-      params: vec![Type::Field; 8],
+      params: vec![Type::Field; 16],
       result: Type::Tuple { items: vec![] },
-      registers: 112,
+      registers: 120,
       code,
     }],
     enums: vec![],
@@ -209,7 +210,7 @@ fn compiled_ixvm_probe_program() -> Program {
     entries: vec![Entry {
       name: "IxVM::verify_claim".into(),
       function: 0,
-      inputs: vec![IoType::Field; 8],
+      inputs: vec![IoType::Field; 16],
       output: None,
     }],
   }
@@ -270,7 +271,7 @@ fn compiled_ixvm_hints_execute_and_reject_tampered_advice_and_streams() {
   let adv_bytes = Package { program: adv_raw, trace: None }.encode();
   let decoded_adv = ixvm::decode_advice_program(&adv_bytes).unwrap();
 
-  let args_u64 = [35u64, 7, 0, 0, 0, 0, 0, 0];
+  let args_u64 = [35u64, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   let args = field.decode(&args_u64).unwrap();
   let streams = sample_streams(&args_u64);
 
@@ -567,21 +568,21 @@ fn certified_params_entry_program() -> Program {
   let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
   let mut code = vec![
-    Instruction::Literal { dest: 8, value: 0 },
-    Instruction::Literal { dest: 9, value: 2 },
-    Instruction::Literal { dest: 10, value: 3 },
+    Instruction::Literal { dest: 16, value: 0 },
+    Instruction::Literal { dest: 17, value: 2 },
+    Instruction::Literal { dest: 18, value: 3 },
     // 1. ixvm.params.claim_len(0) == 3
     Instruction::Hint {
       channel: ixvm::PARAMS_CLAIM_LEN_CHANNEL.into(),
       key_type: Type::Field,
       r#type: Type::Field,
-      key: vec![8],
-      dest: vec![11],
+      key: vec![16],
+      dest: vec![19],
     },
-    Instruction::Literal { dest: 12, value: 3 },
+    Instruction::Literal { dest: 20, value: 3 },
     Instruction::AssertEq {
-      left: vec![11],
-      right: vec![12],
+      left: vec![19],
+      right: vec![20],
       message: Some("claim_len mismatch".into()),
       runtime_check: true,
     },
@@ -590,62 +591,62 @@ fn certified_params_entry_program() -> Program {
       channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
       key_type: Type::Field,
       r#type: Type::Field,
-      key: vec![9],
-      dest: vec![13],
+      key: vec![17],
+      dest: vec![21],
     },
-    Instruction::Literal { dest: 14, value: 1 },
+    Instruction::Literal { dest: 22, value: 1 },
     Instruction::AssertEq {
-      left: vec![13],
-      right: vec![14],
+      left: vec![21],
+      right: vec![22],
       message: Some("count mismatch".into()),
       runtime_check: true,
     },
-    // 3. ixvm.params.key(2, 0) -> 15..23
+    // 3. ixvm.params.key(2, 0) -> 23..31
     Instruction::Hint {
       channel: ixvm::PARAMS_KEY_CHANNEL.into(),
       key_type: pair.clone(),
       r#type: words8,
-      key: vec![9, 8],
-      dest: (15..23).collect(),
+      key: vec![17, 16],
+      dest: (23..31).collect(),
     },
-    // 4. ixvm.params.span(2, 0) -> (23, 24) == (0, 2)
+    // 4. ixvm.params.span(2, 0) -> (31, 32) == (0, 2)
     Instruction::Hint {
       channel: ixvm::PARAMS_SPAN_CHANNEL.into(),
       key_type: pair.clone(),
       r#type: pair.clone(),
-      key: vec![9, 8],
-      dest: vec![23, 24],
+      key: vec![17, 16],
+      dest: vec![31, 32],
     },
-    Instruction::Literal { dest: 25, value: 2 },
+    Instruction::Literal { dest: 33, value: 2 },
     Instruction::AssertEq {
-      left: vec![24],
-      right: vec![25],
+      left: vec![32],
+      right: vec![33],
       message: Some("span len mismatch".into()),
       runtime_check: true,
     },
-    // 5. ixvm.params.tagkey(3, 0) -> 26..90; ixvm.io.tag(3, tagkey) == 99
+    // 5. ixvm.params.tagkey(3, 0) -> 34..98; ixvm.io.tag(3, tagkey) == 99
     Instruction::Hint {
       channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
       key_type: pair,
       r#type: bytes64,
-      key: vec![10, 8],
-      dest: (26..90).collect(),
+      key: vec![18, 16],
+      dest: (34..98).collect(),
     },
   ];
-  let mut tag_in = vec![10];
-  tag_in.extend(26..90);
+  let mut tag_in = vec![18];
+  tag_in.extend(34..98);
   code.extend([
     Instruction::Hint {
       channel: "ixvm.io.tag".into(),
       key_type: addr_key,
       r#type: Type::Field,
       key: tag_in,
-      dest: vec![90],
+      dest: vec![98],
     },
-    Instruction::Literal { dest: 91, value: 99 },
+    Instruction::Literal { dest: 99, value: 99 },
     Instruction::AssertEq {
-      left: vec![90],
-      right: vec![91],
+      left: vec![98],
+      right: vec![99],
       message: Some("tag mismatch".into()),
       runtime_check: true,
     },
@@ -657,9 +658,9 @@ fn certified_params_entry_program() -> Program {
     modulus: GOLDILOCKS,
     functions: vec![Function {
       name: ixvm::IXVM_ENTRY.into(),
-      params: vec![Type::Field; 8],
+      params: vec![Type::Field; 16],
       result: Type::Tuple { items: vec![] },
-      registers: 92,
+      registers: 100,
       code,
     }],
     enums: vec![],
@@ -668,7 +669,7 @@ fn certified_params_entry_program() -> Program {
     entries: vec![Entry {
       name: ixvm::IXVM_ENTRY.into(),
       function: 0,
-      inputs: vec![IoType::Field; 8],
+      inputs: vec![IoType::Field; 16],
       output: None,
     }],
   }
@@ -791,7 +792,9 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
   // Execution over certified --params-entry channels succeeds on honest witness.
   let checked = prog.check_field::<Val>().unwrap();
   let field = NativeField::<Val>::new();
-  let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let args_u64 = [
+    1u64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+  ];
   let args = field.decode(&args_u64).unwrap();
   let mut addr = vec![0u64; 64];
   addr[0] = 7;
@@ -859,16 +862,16 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
     chips: vec![
       Chip {
         name: ixvm::IXVM_ENTRY.into(),
-        width: 10,
-        activation: 9,
-        inputs: (0..8).collect(),
+        width: 18,
+        activation: 17,
+        inputs: (0..16).collect(),
         output: vec![],
         constraints: vec![],
         sends: vec![Send {
           channel: "helper".into(),
           args: vec![Polynomial::Var(0)],
-          result: vec![8],
-          enable: Polynomial::Var(9),
+          result: vec![16],
+          enable: Polynomial::Var(17),
         }],
         memory: vec![],
         depth: ChipDepth::default(),
@@ -889,18 +892,18 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
       FunctionPlan {
         name: ixvm::IXVM_ENTRY.into(),
         chip: ixvm::IXVM_ENTRY.into(),
-        witnesses: 9,
-        inputs: (0..8).collect(),
+        witnesses: 17,
+        inputs: (0..16).collect(),
         output: vec![],
         steps: vec![PopulationStep {
           guard: Polynomial::Const(1),
           action: Action::Call {
             name: "helper".into(),
             args: vec![Polynomial::Var(0)],
-            dest: vec![8],
+            dest: vec![16],
           },
         }],
-        writes: (0..9)
+        writes: (0..17)
           .map(|col| ColumnWrite {
             column: col,
             source: col,
@@ -948,7 +951,9 @@ fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
 
   std::fs::write(&ixa_path, &pkg_bytes).unwrap();
 
-  let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let args_u64 = [
+    1u64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+  ];
   let mut addr = vec![0u64; 64];
   addr[0] = 7;
   let inv = Invocation {

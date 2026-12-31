@@ -60,7 +60,7 @@ namespace Ix.Cert.Aggr.RecursionPcdDepth
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Digest16 Consumer2)
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
   Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
@@ -460,7 +460,7 @@ theorem not_consumerFails_of_valid {kA kV : Key} {sysV : System Goldilocks Diges
     (hall : ∀ p : List ℕ, p.length ≤ d → ∀ m,
       nodeAt (pruneLeaves (IsVmNode kA kV) children) l n₀ p = some m → Valid l m) :
     ¬ ConsumerFails kA kV idx (pruneLeaves (IsVmNode kA kV) children) n₀ d l := by
-  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest8), p.length ≤ d →
+  have facts : ∀ (p : List ℕ) (n : ByteNode) (dd : Digest16), p.length ≤ d →
       nodeAt (pruneLeaves (IsVmNode kA kV) children) l n₀ p = some n → IsVmNode kA kV n →
       ClaimsFor idx dd n.2.1 →
       LeafFacts kV sysV TV idx dd (pinnedBatchOf n.2.2).batch.preamble :=
@@ -1133,10 +1133,10 @@ def aggrClaimPairOf (idxA : ℕ) (n : ByteNode) : Option (Digest8 × Digest8) :=
     else none
   | _ => none
 
-/-- Source arguments `[digestValue a, digestValue b]` decoded from a node's entry-claim preamble. -/
+/-- Source arguments `[digest8Value a, digest8Value b]` decoded from a node's entry-claim preamble. -/
 def aggrArgsOfPreamble (idxA : ℕ) (n : ByteNode) : List (Aiur.SourceValue Ix.Cert.MultiStark.Fp) :=
   match aggrClaimPairOf idxA n with
-  | some (a, b) => [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b]
+  | some (a, b) => [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b]
   | none => []
 
 theorem aggrClaimPairOf_of_entryClaimOk {idxA : ℕ} {n : ByteNode} (h : entryClaimOk idxA n = true) :
@@ -1146,7 +1146,7 @@ theorem aggrClaimPairOf_of_entryClaimOk {idxA : ℕ} {n : ByteNode} (h : entryCl
         [(1 : Ix.Cert.MultiStark.Fp) :: (idxA : Ix.Cert.MultiStark.Fp) ::
           (List.ofFn a ++ List.ofFn b)] ∧
       aggrArgsOfPreamble idxA n =
-        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] := by
+        [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] := by
   obtain ⟨a, b, hcl⟩ := entryClaimOk_iff_exists_pair.mp h
   have hlen : (List.ofFn a ++ List.ofFn b).length = 16 := by simp
   have h1 : splitDigestPair (List.ofFn a ++ List.ofFn b) = (a, b) := by

@@ -78,8 +78,8 @@ private theorem ite_nat_eq_one_elim {c : Bool} {t e : Nat}
 
 /-- Pure semantic conclusion of an accepted `verifyParsePure` run at public claim digest `d`. -/
 def ParseClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
-    (d : IxCCAiur.IxVM.Wire.DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (d : IxCCAiur.IxVM.Wire.Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   let claim := parseElabClaim (ofIxvmByteList p.claim)
   claim.ok = true ∧
   claim.kind = 0 ∧
@@ -96,8 +96,8 @@ def ParseClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
 
 /-- Pure semantic conclusion of an accepted `verifyElabPure` run at public claim digest `d`. -/
 def ElabClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
-    (d : IxCCAiur.IxVM.Wire.DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (d : IxCCAiur.IxVM.Wire.Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   let claim := parseElabClaim (ofIxvmByteList p.claim)
   claim.ok = true ∧
   claim.hasImports = false ∧
@@ -124,8 +124,8 @@ def ElabClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
 
 /-- Pure semantic conclusion of an accepted `verifyElabStxPure` run at public claim digest `d`. -/
 def ElabStxClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
-    (d : IxCCAiur.IxVM.Wire.DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (d : IxCCAiur.IxVM.Wire.Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   let claim := parseElabClaim (ofIxvmByteList p.claim)
   claim.ok = true ∧
   claim.kind = 1 ∧
@@ -149,8 +149,8 @@ def ElabStxClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
     addresses composable with `IxVM` `CheckEnv` (`kind = 2`, canonical `AssumptionTree` Merkle
     root) and `Check` (`kind = 3`, final named declaration's `Ixon.Constant` content address). -/
 def ElabIxonLiteClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
-    (d : IxCCAiur.IxVM.Wire.DigestWords) : Prop :=
-  (b2m16PureAddr64 p.claim).lo = d ∧
+    (d : IxCCAiur.IxVM.Wire.Addr64) : Prop :=
+  b2m16PureAddr64 p.claim = d ∧
   let claim := parseElabClaim (ofIxvmByteList p.claim)
   claim.ok = true ∧
   claim.hasImports = false ∧
@@ -180,12 +180,12 @@ def ElabIxonLiteClaimSemantic (p : IxCCAiur.IxVM.VerifyParams)
 /-! ## Section 3: Pure Soundness Theorems (`verify*Pure = 1 → *Semantic`) -/
 
 theorem verifyParsePure_sound {p : IxCCAiur.IxVM.VerifyParams}
-    {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (h : verifyParsePure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    {d : IxCCAiur.IxVM.Wire.Addr64}
+    (h : verifyParsePure p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
     ParseClaimSemantic p d := by
   unfold verifyParsePure at h
   dsimp only at h
-  cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
     rw [hrc] at h
@@ -193,9 +193,7 @@ theorem verifyParsePure_sound {p : IxCCAiur.IxVM.VerifyParams}
     obtain ⟨hClaimEq, hClaimHash⟩ := readClaim_sound hrc
     have hClaimEq' : claimIxvm = p.claim := hClaimEq
     subst hClaimEq'
-    have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : IxCCAiur.IxVM.Wire.DigestWords) = d := by
-      cases d; rfl
-    rw [hdEq] at hClaimHash
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_eta] at hClaimHash
     set claim := parseElabClaim (ofIxvmByteList p.claim)
     rcases ite_nat_eq_one_elim h with ⟨_, h0⟩ | ⟨hFlags, hBody⟩
     · cases h0
@@ -225,12 +223,12 @@ theorem verifyParsePure_sound {p : IxCCAiur.IxVM.VerifyParams}
             · cases h0
 
 theorem verifyElabPure_sound {p : IxCCAiur.IxVM.VerifyParams}
-    {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (h : verifyElabPure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    {d : IxCCAiur.IxVM.Wire.Addr64}
+    (h : verifyElabPure p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
     ElabClaimSemantic p d := by
   unfold verifyElabPure at h
   dsimp only at h
-  cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
     rw [hrc] at h
@@ -238,9 +236,7 @@ theorem verifyElabPure_sound {p : IxCCAiur.IxVM.VerifyParams}
     obtain ⟨hClaimEq, hClaimHash⟩ := readClaim_sound hrc
     have hClaimEq' : claimIxvm = p.claim := hClaimEq
     subst hClaimEq'
-    have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : IxCCAiur.IxVM.Wire.DigestWords) = d := by
-      cases d; rfl
-    rw [hdEq] at hClaimHash
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_eta] at hClaimHash
     set claim := parseElabClaim (ofIxvmByteList p.claim)
     rcases ite_nat_eq_one_elim h with ⟨_, h0⟩ | ⟨hFlags, hBody⟩
     · cases h0
@@ -317,12 +313,12 @@ theorem verifyElabPure_sound {p : IxCCAiur.IxVM.VerifyParams}
               · cases h0
 
 theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
-    {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (h : verifyElabStxPure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    {d : IxCCAiur.IxVM.Wire.Addr64}
+    (h : verifyElabStxPure p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
     ElabStxClaimSemantic p d := by
   unfold verifyElabStxPure at h
   dsimp only at h
-  cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
     rw [hrc] at h
@@ -330,9 +326,7 @@ theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
     obtain ⟨hClaimEq, hClaimHash⟩ := readClaim_sound hrc
     have hClaimEq' : claimIxvm = p.claim := hClaimEq
     subst hClaimEq'
-    have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : IxCCAiur.IxVM.Wire.DigestWords) = d := by
-      cases d; rfl
-    rw [hdEq] at hClaimHash
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_eta] at hClaimHash
     set claim := parseElabClaim (ofIxvmByteList p.claim)
     rcases ite_nat_eq_one_elim h with ⟨_, h0⟩ | ⟨hFlags, hBody⟩
     · cases h0
@@ -384,12 +378,12 @@ theorem verifyElabStxPure_sound {p : IxCCAiur.IxVM.VerifyParams}
                   stxIxvm, stx, elabEnv, alphaBytes, hBlobMem, hStxHash, hdec, he, ha, hOutEq, hExpSound⟩
 
 theorem verifyElabIxonLitePure_sound {p : IxCCAiur.IxVM.VerifyParams}
-    {d : IxCCAiur.IxVM.Wire.DigestWords}
-    (h : verifyElabIxonLitePure p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
+    {d : IxCCAiur.IxVM.Wire.Addr64}
+    (h : verifyElabIxonLitePure p d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
     ElabIxonLiteClaimSemantic p d := by
   unfold verifyElabIxonLitePure at h
   dsimp only at h
-  cases hrc : p.index.readClaim ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ with
+  cases hrc : p.index.readClaim (IxCCAiur.IxVM.Wire.addr64OfWords16 d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7 d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7) with
   | none => rw [hrc] at h; cases h
   | some claimIxvm =>
     rw [hrc] at h
@@ -397,9 +391,7 @@ theorem verifyElabIxonLitePure_sound {p : IxCCAiur.IxVM.VerifyParams}
     obtain ⟨hClaimEq, hClaimHash⟩ := readClaim_sound hrc
     have hClaimEq' : claimIxvm = p.claim := hClaimEq
     subst hClaimEq'
-    have hdEq : (⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩ : IxCCAiur.IxVM.Wire.DigestWords) = d := by
-      cases d; rfl
-    rw [hdEq] at hClaimHash
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_eta] at hClaimHash
     set claim := parseElabClaim (ofIxvmByteList p.claim)
     rcases ite_nat_eq_one_elim h with ⟨_, h0⟩ | ⟨hFlags1, hRest1⟩
     · cases h0
@@ -536,7 +528,7 @@ theorem alphaEnv_output_unique_modulo_blake3 {e₁ e₂ : IxElabEnv}
     the exact stream decoded by `decodeSyntax` and elaborated by `elabModuleSyntaxCorePure`
     into `elabEnv` matching `claimE.outputAddr`. -/
 theorem compositional_parse_then_elab_sound
-    {pP pE : IxCCAiur.IxVM.VerifyParams} {dP dE : IxCCAiur.IxVM.Wire.DigestWords}
+    {pP pE : IxCCAiur.IxVM.VerifyParams} {dP dE : IxCCAiur.IxVM.Wire.Addr64}
     (hP : ParseClaimSemantic pP dP)
     (hE : ElabStxClaimSemantic pE dE)
     (hLink : (parseElabClaim (ofIxvmByteList pP.claim)).outputAddr =
@@ -603,8 +595,8 @@ private def feFixtureParseClaim : IxCCAiur.IxVM.Wire.ByteList :=
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureSrcAddr)
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureStxAddr))
 
-private def feFixtureParseDigest : IxCCAiur.IxVM.Wire.DigestWords :=
-  (b2m16PureAddr64 feFixtureParseClaim).lo
+private def feFixtureParseDigest : IxCCAiur.IxVM.Wire.Addr64 :=
+  b2m16PureAddr64 feFixtureParseClaim
 
 private def feFixtureParseParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureParseClaim
@@ -619,8 +611,8 @@ private def feFixtureElabClaim : IxCCAiur.IxVM.Wire.ByteList :=
         (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureAlphaAddr)
         (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureStxAddr)))
 
-private def feFixtureElabDigest : IxCCAiur.IxVM.Wire.DigestWords :=
-  (b2m16PureAddr64 feFixtureElabClaim).lo
+private def feFixtureElabDigest : IxCCAiur.IxVM.Wire.Addr64 :=
+  b2m16PureAddr64 feFixtureElabClaim
 
 private def feFixtureElabParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureElabClaim
@@ -635,8 +627,8 @@ private def feFixtureElabStxClaim : IxCCAiur.IxVM.Wire.ByteList :=
         (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureAlphaAddr)
         (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureStxAddr)))
 
-private def feFixtureElabStxDigest : IxCCAiur.IxVM.Wire.DigestWords :=
-  (b2m16PureAddr64 feFixtureElabStxClaim).lo
+private def feFixtureElabStxDigest : IxCCAiur.IxVM.Wire.Addr64 :=
+  b2m16PureAddr64 feFixtureElabStxClaim
 
 private def feFixtureElabStxParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureElabStxClaim
@@ -664,8 +656,8 @@ private def feFixtureIxonEnvClaim : IxCCAiur.IxVM.Wire.ByteList :=
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureSrcAddr)
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureIxonRootAddr))
 
-private def feFixtureIxonEnvDigest : IxCCAiur.IxVM.Wire.DigestWords :=
-  (b2m16PureAddr64 feFixtureIxonEnvClaim).lo
+private def feFixtureIxonEnvDigest : IxCCAiur.IxVM.Wire.Addr64 :=
+  b2m16PureAddr64 feFixtureIxonEnvClaim
 
 private def feFixtureIxonEnvParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureIxonEnvClaim
@@ -678,8 +670,8 @@ private def feFixtureSingleConstClaim : IxCCAiur.IxVM.Wire.ByteList :=
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureSrcAddr)
       (IxCCAiur.IxVM.Wire.addr64ToByteList feFixtureSingleConstAddr))
 
-private def feFixtureSingleConstDigest : IxCCAiur.IxVM.Wire.DigestWords :=
-  (b2m16PureAddr64 feFixtureSingleConstClaim).lo
+private def feFixtureSingleConstDigest : IxCCAiur.IxVM.Wire.Addr64 :=
+  b2m16PureAddr64 feFixtureSingleConstClaim
 
 private def feFixtureSingleConstParams : IxCCAiur.IxVM.VerifyParams :=
   { claim := feFixtureSingleConstClaim
@@ -687,44 +679,94 @@ private def feFixtureSingleConstParams : IxCCAiur.IxVM.VerifyParams :=
 
 -- Positive & negative controls on `verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`
 #guard verifyParsePure feFixtureParseParams
-  feFixtureParseDigest.w0 feFixtureParseDigest.w1 feFixtureParseDigest.w2 feFixtureParseDigest.w3
-  feFixtureParseDigest.w4 feFixtureParseDigest.w5 feFixtureParseDigest.w6 feFixtureParseDigest.w7 == 1
+  feFixtureParseDigest.lo.w0 feFixtureParseDigest.lo.w1 feFixtureParseDigest.lo.w2 feFixtureParseDigest.lo.w3
+  feFixtureParseDigest.lo.w4 feFixtureParseDigest.lo.w5 feFixtureParseDigest.lo.w6 feFixtureParseDigest.lo.w7
+  feFixtureParseDigest.hi.w0 feFixtureParseDigest.hi.w1 feFixtureParseDigest.hi.w2 feFixtureParseDigest.hi.w3
+  feFixtureParseDigest.hi.w4 feFixtureParseDigest.hi.w5 feFixtureParseDigest.hi.w6 feFixtureParseDigest.hi.w7 == 1
 
 #guard verifyParsePure feFixtureParseParams
-  (feFixtureParseDigest.w0 + 1) feFixtureParseDigest.w1 feFixtureParseDigest.w2 feFixtureParseDigest.w3
-  feFixtureParseDigest.w4 feFixtureParseDigest.w5 feFixtureParseDigest.w6 feFixtureParseDigest.w7 == 0
+  (feFixtureParseDigest.lo.w0 + 1) feFixtureParseDigest.lo.w1 feFixtureParseDigest.lo.w2 feFixtureParseDigest.lo.w3
+  feFixtureParseDigest.lo.w4 feFixtureParseDigest.lo.w5 feFixtureParseDigest.lo.w6 feFixtureParseDigest.lo.w7
+  feFixtureParseDigest.hi.w0 feFixtureParseDigest.hi.w1 feFixtureParseDigest.hi.w2 feFixtureParseDigest.hi.w3
+  feFixtureParseDigest.hi.w4 feFixtureParseDigest.hi.w5 feFixtureParseDigest.hi.w6 feFixtureParseDigest.hi.w7 == 0
+
+#guard verifyParsePure feFixtureParseParams
+  feFixtureParseDigest.lo.w0 feFixtureParseDigest.lo.w1 feFixtureParseDigest.lo.w2 feFixtureParseDigest.lo.w3
+  feFixtureParseDigest.lo.w4 feFixtureParseDigest.lo.w5 feFixtureParseDigest.lo.w6 feFixtureParseDigest.lo.w7
+  (feFixtureParseDigest.hi.w0 + 1) feFixtureParseDigest.hi.w1 feFixtureParseDigest.hi.w2 feFixtureParseDigest.hi.w3
+  feFixtureParseDigest.hi.w4 feFixtureParseDigest.hi.w5 feFixtureParseDigest.hi.w6 feFixtureParseDigest.hi.w7 == 0
 
 #guard verifyElabPure feFixtureElabParams
-  feFixtureElabDigest.w0 feFixtureElabDigest.w1 feFixtureElabDigest.w2 feFixtureElabDigest.w3
-  feFixtureElabDigest.w4 feFixtureElabDigest.w5 feFixtureElabDigest.w6 feFixtureElabDigest.w7 == 1
+  feFixtureElabDigest.lo.w0 feFixtureElabDigest.lo.w1 feFixtureElabDigest.lo.w2 feFixtureElabDigest.lo.w3
+  feFixtureElabDigest.lo.w4 feFixtureElabDigest.lo.w5 feFixtureElabDigest.lo.w6 feFixtureElabDigest.lo.w7
+  feFixtureElabDigest.hi.w0 feFixtureElabDigest.hi.w1 feFixtureElabDigest.hi.w2 feFixtureElabDigest.hi.w3
+  feFixtureElabDigest.hi.w4 feFixtureElabDigest.hi.w5 feFixtureElabDigest.hi.w6 feFixtureElabDigest.hi.w7 == 1
 
 #guard verifyElabPure feFixtureElabParams
-  (feFixtureElabDigest.w0 + 1) feFixtureElabDigest.w1 feFixtureElabDigest.w2 feFixtureElabDigest.w3
-  feFixtureElabDigest.w4 feFixtureElabDigest.w5 feFixtureElabDigest.w6 feFixtureElabDigest.w7 == 0
+  (feFixtureElabDigest.lo.w0 + 1) feFixtureElabDigest.lo.w1 feFixtureElabDigest.lo.w2 feFixtureElabDigest.lo.w3
+  feFixtureElabDigest.lo.w4 feFixtureElabDigest.lo.w5 feFixtureElabDigest.lo.w6 feFixtureElabDigest.lo.w7
+  feFixtureElabDigest.hi.w0 feFixtureElabDigest.hi.w1 feFixtureElabDigest.hi.w2 feFixtureElabDigest.hi.w3
+  feFixtureElabDigest.hi.w4 feFixtureElabDigest.hi.w5 feFixtureElabDigest.hi.w6 feFixtureElabDigest.hi.w7 == 0
+
+#guard verifyElabPure feFixtureElabParams
+  feFixtureElabDigest.lo.w0 feFixtureElabDigest.lo.w1 feFixtureElabDigest.lo.w2 feFixtureElabDigest.lo.w3
+  feFixtureElabDigest.lo.w4 feFixtureElabDigest.lo.w5 feFixtureElabDigest.lo.w6 feFixtureElabDigest.lo.w7
+  (feFixtureElabDigest.hi.w0 + 1) feFixtureElabDigest.hi.w1 feFixtureElabDigest.hi.w2 feFixtureElabDigest.hi.w3
+  feFixtureElabDigest.hi.w4 feFixtureElabDigest.hi.w5 feFixtureElabDigest.hi.w6 feFixtureElabDigest.hi.w7 == 0
 
 #guard verifyElabStxPure feFixtureElabStxParams
-  feFixtureElabStxDigest.w0 feFixtureElabStxDigest.w1 feFixtureElabStxDigest.w2 feFixtureElabStxDigest.w3
-  feFixtureElabStxDigest.w4 feFixtureElabStxDigest.w5 feFixtureElabStxDigest.w6 feFixtureElabStxDigest.w7 == 1
+  feFixtureElabStxDigest.lo.w0 feFixtureElabStxDigest.lo.w1 feFixtureElabStxDigest.lo.w2 feFixtureElabStxDigest.lo.w3
+  feFixtureElabStxDigest.lo.w4 feFixtureElabStxDigest.lo.w5 feFixtureElabStxDigest.lo.w6 feFixtureElabStxDigest.lo.w7
+  feFixtureElabStxDigest.hi.w0 feFixtureElabStxDigest.hi.w1 feFixtureElabStxDigest.hi.w2 feFixtureElabStxDigest.hi.w3
+  feFixtureElabStxDigest.hi.w4 feFixtureElabStxDigest.hi.w5 feFixtureElabStxDigest.hi.w6 feFixtureElabStxDigest.hi.w7 == 1
 
 #guard verifyElabStxPure feFixtureElabStxParams
-  (feFixtureElabStxDigest.w0 + 1) feFixtureElabStxDigest.w1 feFixtureElabStxDigest.w2 feFixtureElabStxDigest.w3
-  feFixtureElabStxDigest.w4 feFixtureElabStxDigest.w5 feFixtureElabStxDigest.w6 feFixtureElabStxDigest.w7 == 0
+  (feFixtureElabStxDigest.lo.w0 + 1) feFixtureElabStxDigest.lo.w1 feFixtureElabStxDigest.lo.w2 feFixtureElabStxDigest.lo.w3
+  feFixtureElabStxDigest.lo.w4 feFixtureElabStxDigest.lo.w5 feFixtureElabStxDigest.lo.w6 feFixtureElabStxDigest.lo.w7
+  feFixtureElabStxDigest.hi.w0 feFixtureElabStxDigest.hi.w1 feFixtureElabStxDigest.hi.w2 feFixtureElabStxDigest.hi.w3
+  feFixtureElabStxDigest.hi.w4 feFixtureElabStxDigest.hi.w5 feFixtureElabStxDigest.hi.w6 feFixtureElabStxDigest.hi.w7 == 0
+
+#guard verifyElabStxPure feFixtureElabStxParams
+  feFixtureElabStxDigest.lo.w0 feFixtureElabStxDigest.lo.w1 feFixtureElabStxDigest.lo.w2 feFixtureElabStxDigest.lo.w3
+  feFixtureElabStxDigest.lo.w4 feFixtureElabStxDigest.lo.w5 feFixtureElabStxDigest.lo.w6 feFixtureElabStxDigest.lo.w7
+  (feFixtureElabStxDigest.hi.w0 + 1) feFixtureElabStxDigest.hi.w1 feFixtureElabStxDigest.hi.w2 feFixtureElabStxDigest.hi.w3
+  feFixtureElabStxDigest.hi.w4 feFixtureElabStxDigest.hi.w5 feFixtureElabStxDigest.hi.w6 feFixtureElabStxDigest.hi.w7 == 0
 
 #guard verifyElabIxonLitePure feFixtureIxonEnvParams
-  feFixtureIxonEnvDigest.w0 feFixtureIxonEnvDigest.w1 feFixtureIxonEnvDigest.w2 feFixtureIxonEnvDigest.w3
-  feFixtureIxonEnvDigest.w4 feFixtureIxonEnvDigest.w5 feFixtureIxonEnvDigest.w6 feFixtureIxonEnvDigest.w7 == 1
+  feFixtureIxonEnvDigest.lo.w0 feFixtureIxonEnvDigest.lo.w1 feFixtureIxonEnvDigest.lo.w2 feFixtureIxonEnvDigest.lo.w3
+  feFixtureIxonEnvDigest.lo.w4 feFixtureIxonEnvDigest.lo.w5 feFixtureIxonEnvDigest.lo.w6 feFixtureIxonEnvDigest.lo.w7
+  feFixtureIxonEnvDigest.hi.w0 feFixtureIxonEnvDigest.hi.w1 feFixtureIxonEnvDigest.hi.w2 feFixtureIxonEnvDigest.hi.w3
+  feFixtureIxonEnvDigest.hi.w4 feFixtureIxonEnvDigest.hi.w5 feFixtureIxonEnvDigest.hi.w6 feFixtureIxonEnvDigest.hi.w7 == 1
 
 #guard verifyElabIxonLitePure feFixtureIxonEnvParams
-  (feFixtureIxonEnvDigest.w0 + 1) feFixtureIxonEnvDigest.w1 feFixtureIxonEnvDigest.w2 feFixtureIxonEnvDigest.w3
-  feFixtureIxonEnvDigest.w4 feFixtureIxonEnvDigest.w5 feFixtureIxonEnvDigest.w6 feFixtureIxonEnvDigest.w7 == 0
+  (feFixtureIxonEnvDigest.lo.w0 + 1) feFixtureIxonEnvDigest.lo.w1 feFixtureIxonEnvDigest.lo.w2 feFixtureIxonEnvDigest.lo.w3
+  feFixtureIxonEnvDigest.lo.w4 feFixtureIxonEnvDigest.lo.w5 feFixtureIxonEnvDigest.lo.w6 feFixtureIxonEnvDigest.lo.w7
+  feFixtureIxonEnvDigest.hi.w0 feFixtureIxonEnvDigest.hi.w1 feFixtureIxonEnvDigest.hi.w2 feFixtureIxonEnvDigest.hi.w3
+  feFixtureIxonEnvDigest.hi.w4 feFixtureIxonEnvDigest.hi.w5 feFixtureIxonEnvDigest.hi.w6 feFixtureIxonEnvDigest.hi.w7 == 0
+
+#guard verifyElabIxonLitePure feFixtureIxonEnvParams
+  feFixtureIxonEnvDigest.lo.w0 feFixtureIxonEnvDigest.lo.w1 feFixtureIxonEnvDigest.lo.w2 feFixtureIxonEnvDigest.lo.w3
+  feFixtureIxonEnvDigest.lo.w4 feFixtureIxonEnvDigest.lo.w5 feFixtureIxonEnvDigest.lo.w6 feFixtureIxonEnvDigest.lo.w7
+  (feFixtureIxonEnvDigest.hi.w0 + 1) feFixtureIxonEnvDigest.hi.w1 feFixtureIxonEnvDigest.hi.w2 feFixtureIxonEnvDigest.hi.w3
+  feFixtureIxonEnvDigest.hi.w4 feFixtureIxonEnvDigest.hi.w5 feFixtureIxonEnvDigest.hi.w6 feFixtureIxonEnvDigest.hi.w7 == 0
 
 #guard verifyElabIxonLitePure feFixtureSingleConstParams
-  feFixtureSingleConstDigest.w0 feFixtureSingleConstDigest.w1 feFixtureSingleConstDigest.w2 feFixtureSingleConstDigest.w3
-  feFixtureSingleConstDigest.w4 feFixtureSingleConstDigest.w5 feFixtureSingleConstDigest.w6 feFixtureSingleConstDigest.w7 == 1
+  feFixtureSingleConstDigest.lo.w0 feFixtureSingleConstDigest.lo.w1 feFixtureSingleConstDigest.lo.w2 feFixtureSingleConstDigest.lo.w3
+  feFixtureSingleConstDigest.lo.w4 feFixtureSingleConstDigest.lo.w5 feFixtureSingleConstDigest.lo.w6 feFixtureSingleConstDigest.lo.w7
+  feFixtureSingleConstDigest.hi.w0 feFixtureSingleConstDigest.hi.w1 feFixtureSingleConstDigest.hi.w2 feFixtureSingleConstDigest.hi.w3
+  feFixtureSingleConstDigest.hi.w4 feFixtureSingleConstDigest.hi.w5 feFixtureSingleConstDigest.hi.w6 feFixtureSingleConstDigest.hi.w7 == 1
 
 #guard verifyElabIxonLitePure feFixtureSingleConstParams
-  (feFixtureSingleConstDigest.w0 + 1) feFixtureSingleConstDigest.w1 feFixtureSingleConstDigest.w2 feFixtureSingleConstDigest.w3
-  feFixtureSingleConstDigest.w4 feFixtureSingleConstDigest.w5 feFixtureSingleConstDigest.w6 feFixtureSingleConstDigest.w7 == 0
+  (feFixtureSingleConstDigest.lo.w0 + 1) feFixtureSingleConstDigest.lo.w1 feFixtureSingleConstDigest.lo.w2 feFixtureSingleConstDigest.lo.w3
+  feFixtureSingleConstDigest.lo.w4 feFixtureSingleConstDigest.lo.w5 feFixtureSingleConstDigest.lo.w6 feFixtureSingleConstDigest.lo.w7
+  feFixtureSingleConstDigest.hi.w0 feFixtureSingleConstDigest.hi.w1 feFixtureSingleConstDigest.hi.w2 feFixtureSingleConstDigest.hi.w3
+  feFixtureSingleConstDigest.hi.w4 feFixtureSingleConstDigest.hi.w5 feFixtureSingleConstDigest.hi.w6 feFixtureSingleConstDigest.hi.w7 == 0
+
+#guard verifyElabIxonLitePure feFixtureSingleConstParams
+  feFixtureSingleConstDigest.lo.w0 feFixtureSingleConstDigest.lo.w1 feFixtureSingleConstDigest.lo.w2 feFixtureSingleConstDigest.lo.w3
+  feFixtureSingleConstDigest.lo.w4 feFixtureSingleConstDigest.lo.w5 feFixtureSingleConstDigest.lo.w6 feFixtureSingleConstDigest.lo.w7
+  (feFixtureSingleConstDigest.hi.w0 + 1) feFixtureSingleConstDigest.hi.w1 feFixtureSingleConstDigest.hi.w2 feFixtureSingleConstDigest.hi.w3
+  feFixtureSingleConstDigest.hi.w4 feFixtureSingleConstDigest.hi.w5 feFixtureSingleConstDigest.hi.w6 feFixtureSingleConstDigest.hi.w7 == 0
 
 /-- info: 'IxCCAiur.Frontend.Semantics.verifyParsePure_sound' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in

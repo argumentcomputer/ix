@@ -20,7 +20,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8)
 open Ix.Cert.ProgramBridge (claimFpOf_digestPair)
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open Ix.Cert.Aggr.RecursionIx (IsAggrNode IsVmNode)
@@ -356,19 +356,19 @@ theorem not_recursiveChildGates_of_wrong_claim_size
 
 theorem not_boundClaim_of_vmClaimsFor
     {d : Digest8} {ad od : Digest32Words} {node : ByteNode}
-    (hvmClaim : ClaimsFor idxV d node.2.1) :
+    (hvmClaim : ClaimsFor8 idxV d node.2.1) :
     ¬ BoundClaim idxA node ad od := by
   rintro ⟨a, b, ⟨v, hv, ev⟩, -, -⟩
   obtain ⟨u, hu, eu⟩ := hvmClaim
   cases hu.symm.trans hv
   have hlen := congrArg List.length (eu.symm.trans ev)
-  simp only [claimFp, claimFpOf_digestPair, List.length_cons, List.length_ofFn,
+  simp only [claimFp8, claimFpOf_digestPair, List.length_cons, List.length_ofFn,
     List.length_append] at hlen
   omega
 
 theorem not_recursiveChildGates_of_vmClaimsFor
     {d : Digest8} {ad od : Digest32Words} {node : ByteNode}
-    (hvmClaim : ClaimsFor idxV d node.2.1) :
+    (hvmClaim : ClaimsFor8 idxV d node.2.1) :
     ¬ RecursiveChildGates kA kV idxA vkA ad od node :=
   fun hg => not_boundClaim_of_vmClaimsFor hvmClaim hg.2.2.2.1
 

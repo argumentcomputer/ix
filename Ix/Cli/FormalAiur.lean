@@ -255,7 +255,7 @@ def compiledFrontendPinnedAllowlistBlake3Hex : String :=
   FormalKeys.frontendAllowlistDigest
 
 /-- Pin-validation policy target for `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
-defaults to compiled `IxVM-C` (31-entry allowlist and pinned `IxCCAiur.IxVM.verify` root),
+defaults to compiled `IxVM-C` (29-entry allowlist and pinned `IxCCAiur.IxVM.verify` root),
 and parameterizes cleanly to the 4 certified frontend circuits (2-entry allowlist and each
 circuit's content-addressed root). -/
 structure CompiledPinTarget where
@@ -729,13 +729,13 @@ private def skipBranchTests : Aiur.Ixon.GetM Unit := do
 
 private structure DecodedFnAbi where
   name : String
-  paramsAre8Fields : Bool
+  paramsAre16Fields : Bool
   resultIsUnit : Bool
 
 private structure DecodedEntryAbi where
   name : String
   fnIdx : Nat
-  inputsAre8Fields : Bool
+  inputsAre16Fields : Bool
   outputIsUnit : Bool
 
 private structure InspectedCompiledPackage where
@@ -803,7 +803,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
         | _ => let _ ← Aiur.Ixon.getNat; let _ ← Aiur.Ixon.getNat; let _ ← Aiur.Ixon.getNat
       functions := functions.push {
         name
-        paramsAre8Fields := params.size == 8 && params.all (· == .field)
+        paramsAre16Fields := params.size == 16 && params.all (· == .field)
         resultIsUnit := res == .unitTuple
       }
     -- enums
@@ -851,7 +851,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
       entries := entries.push {
         name
         fnIdx
-        inputsAre8Fields := inputs.size == 8 && inputs.all (· == .field)
+        inputsAre16Fields := inputs.size == 16 && inputs.all (· == .field)
         outputIsUnit := match output with | none | some .unitTuple => true | some _ => false
       }
     let programEnd := (← get).pos
@@ -879,7 +879,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
 checks `IXAIURP\0` package magic, exact `package_blake3` and `package_bytes`, decodes the
 embedded `program` section to verify exact `program_blake3` and `program_bytes`, and (unless
 `allowUncertified = true`) enforces fail-closed certified-build provenance, row-cap /
-parametric clock bounds, and `--params-entry` bytecode ABI invariants (8 Field -> unit entry,
+parametric clock bounds, and `--params-entry` bytecode ABI invariants (16 Field -> unit entry,
 all 5 `ixvm.params.*` channels, zero `ixcc.guess.*` channels). -/
 def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteArray)
     (allowUncertified : Bool := false) (target : CompiledPinTarget := {}) :
@@ -906,8 +906,8 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
     | none =>
       abiFailures := abiFailures.push s!"entry '{pin.entry}' not found in decoded artifact"
     | some e =>
-      unless e.inputsAre8Fields && e.outputIsUnit do
-        abiFailures := abiFailures.push s!"entry '{pin.entry}' must take 8 Field inputs and return unit"
+      unless e.inputsAre16Fields && e.outputIsUnit do
+        abiFailures := abiFailures.push s!"entry '{pin.entry}' must take 16 Field inputs and return unit"
       if let some pinnedIdx := pin.entryIndex? then
         unless e.fnIdx == pinnedIdx do
           abiFailures := abiFailures.push s!"entry '{pin.entry}' function index {e.fnIdx} disagrees with pin entry_index {pinnedIdx}"
@@ -915,8 +915,8 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
       | none =>
         abiFailures := abiFailures.push s!"entry '{pin.entry}' references invalid function {e.fnIdx}"
       | some f =>
-        unless f.paramsAre8Fields && f.resultIsUnit do
-          abiFailures := abiFailures.push s!"function '{f.name}' for '{pin.entry}' must take 8 Field params and return unit"
+        unless f.paramsAre16Fields && f.resultIsUnit do
+          abiFailures := abiFailures.push s!"function '{f.name}' for '{pin.entry}' must take 16 Field params and return unit"
     unless inspected.guessChannels.isEmpty do
       abiFailures := abiFailures.push s!"artifact uses uncertified guess hint channel(s): {", ".intercalate inspected.guessChannels.toList}"
     let mut missingParams : Array String := #[]
@@ -2290,6 +2290,10 @@ def checkV7Qrom64 (vkBytes rawProof : ByteArray) (allowZk : Bool := false) :
     unless ld ≤ 23 do
       throw s!"--qrom64 refused: active circuit {ci} trace log_degree {ld} exceeds 23"
 
+/-- Public-claim word length of Pure Protocol `v7` `IxVM::verify_claim`:
+`1` (function channel) + `1` (entry index) + `16` (512-bit `B2M16` packed digest words) = `18`. -/
+def ixvmV7ClaimLength : Nat := 18
+
 /-- Verify an IxVM claim proof against `system`. Rejects retired Protocol `v6` wire envelopes
 (`IXAIUR2\0`, `IXAGGR2\0`, `IXSTARK6\0`, `F8 00 00 06`) fail-closed and verifies Pure Protocol `v7`
 (`F9 00 00 06`, `F9 02 00 06`, and raw `IXV7VM0\0`) proofs directly via `PureStarkVerifier`
@@ -2302,7 +2306,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
   let (key, index, _) ← system.identity false
   let claimsBytes := ixvmClaimsBytes index wrapper.claim
   if isPureV7Header wrapper.proof then
-    BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength key vcfg
+    BatchVerifier.checkFixedKeyOnly "the IxVM key" ixvmV7ClaimLength key vcfg
     if vcfg.qrom64 then
       let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
       IO.ofExcept (checkV7Qrom64 key body (allowZk := false))
@@ -2311,7 +2315,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     return ()
   if isPureV7ZkHeader wrapper.proof then
     let zkKey ← system.zkKey
-    BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength zkKey vcfg
+    BatchVerifier.checkFixedKeyOnly "the IxVM key" ixvmV7ClaimLength zkKey vcfg
     if vcfg.qrom64 then
       let body := wrapper.proof.extract Ix.Cert.V7.v7HeaderLen wrapper.proof.size
       IO.ofExcept (checkV7Qrom64 zkKey body (allowZk := true))
@@ -2326,7 +2330,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
     IO.println BatchVerifier.rustOnlyNotice
     return ()
-  BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength key vcfg
+  BatchVerifier.checkFixedKeyOnly "the IxVM key" ixvmV7ClaimLength key vcfg
   PureStarkVerifier.verifyProtocolV7Raw key claimsBytes rawBody vcfg.hooks.pureV7Stark?
   let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
 
@@ -2339,7 +2343,7 @@ def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.P
     IO Unit := do
   if Ix.TagRegistry.isRetiredV6ProofTag wrapper.proof then
     throw (IO.userError "Protocol v6 (Fp^3 BLAKE3: IXAIUR2/IXAGGR2/IXSTARK6/F8) was retired in Ix 0.6.0; re-prove with Pure Protocol v7 (F9 00 / F9 02)")
-  BatchVerifier.checkFixedKeyOnly "the IxVM key" BatchVerifier.ixvmClaimLength vkBytes vcfg
+  BatchVerifier.checkFixedKeyOnly "the IxVM key" ixvmV7ClaimLength vkBytes vcfg
   let claimsBytes := ixvmClaimsBytes entryIndex wrapper.claim
   if isPureV7Header wrapper.proof then
     if vcfg.qrom64 then

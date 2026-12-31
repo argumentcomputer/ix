@@ -195,7 +195,7 @@ fn register_ixvm_streams(
   )?;
   data.extend(advice.metadata(
     "ixvm.io.claim",
-    &Type::Tuple { items: vec![Type::Field; 8] },
+    &Type::Tuple { items: vec![Type::Field; 16] },
     Some(0),
     |channel, _| channel == 0,
     false,

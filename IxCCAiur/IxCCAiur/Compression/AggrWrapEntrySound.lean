@@ -744,8 +744,8 @@ theorem wrap_compiled_sound {kind : Nat} {program : Generic.Program Nat}
       {bsA bsS bsK bsC bsP : List UInt8}
       {sd cd aVal shVal kVal cVal pVal : SourceValue Ix.Cert.MultiStark.Fp}
       {mid h' : Heap Ix.Cert.MultiStark.Fp},
-      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digestValue a) sd →
-      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digestValue b) cd →
+      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digest8Value a) sd →
+      RecursiveEntry.InputDigest d.core mid (IxVM.Refinement.digest8Value b) cd →
       LayoutInputBytes d mid bsA aVal → LayoutInputBytes d mid bsS shVal →
       LayoutInputBytes d mid bsK kVal → LayoutInputBytes d mid bsC cVal →
       LayoutInputBytes d mid bsP pVal →
@@ -757,7 +757,7 @@ theorem wrap_compiled_sound {kind : Nat} {program : Generic.Program Nat}
         (WireBridge.ofBytes bsC) (WireBridge.ofBytes bsP) = 1)
     {a b : Ix.Cert.IxVMBridge.Digest8} {h h' : Heap Ix.Cert.MultiStark.Fp}
     (ev : EvalFn s.world (wrapEntry kind).publicName
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] h (.tuple []) h') :
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] h (.tuple []) h') :
     ∃ (bsA bsS bsK bsC bsP : List UInt8),
       let w := childWitness kind (WireBridge.ofBytes bsA) (WireBridge.ofBytes bsK)
         (WireBridge.ofBytes bsC) (WireBridge.ofBytes bsP)

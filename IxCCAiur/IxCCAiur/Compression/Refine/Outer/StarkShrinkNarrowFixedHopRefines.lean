@@ -2561,9 +2561,9 @@ private theorem fh_let_read_byte_stream_inv {key : ByteArray} {locals : Environm
     fun c hc' => by simp [hc, hca, narrow_to_aggr_obs_subset _ _ hc'], fun c hc' => by simp [hc, hc']⟩
 
 private theorem fh_digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
-    (h : IxVM.Refinement.digestValue a = digestWV w) :
+    (h : IxVM.Refinement.digest8Value a = digestWV w) :
     digest8OfWords w = a := by
-  simp only [IxVM.Refinement.digestValue, digestWV, Refine.natV, List.ofFn_succ,
+  simp only [IxVM.Refinement.digest8Value, digestWV, Refine.natV, List.ofFn_succ,
     List.ofFn_zero, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
@@ -2587,9 +2587,9 @@ private theorem fh_repBytes_nil_of_load_nil {h : Heap F} {bs : ByteList} {v : So
   | cons cell _ _ => simp [loadValue, cell] at ld
 
 private theorem fh_digest8_eq_zero_of_repeat {a : Digest8}
-    (h : IxVM.Refinement.digestValue a = .tuple (List.replicate 8 (.field 0))) :
+    (h : IxVM.Refinement.digest8Value a = .tuple (List.replicate 8 (.field 0))) :
     a = fun _ => 0 := by
-  simp only [IxVM.Refinement.digestValue, List.ofFn_succ, List.ofFn_zero, List.replicate,
+  simp only [IxVM.Refinement.digest8Value, List.ofFn_succ, List.ofFn_zero, List.replicate,
     Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
@@ -3783,7 +3783,7 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
     (hsz : predKey.size < 2 ^ 64) {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (hsamp : SampleBound fuel calls) :
@@ -3972,7 +3972,7 @@ theorem verify_root_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray}
 theorem verify_root_fixedHop_narrow_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopRootMirrorLenient predKey reserved stmtDig := by
@@ -3989,7 +3989,7 @@ theorem verify_root_fixedHop_narrow_source_lenient {predKey : ByteArray} (hsz : 
     (hm : NarrowFixedHop.Matches predKey prepared) {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn prepared.environment.source.world MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopRootMirrorLenient predKey reserved stmtDig :=
@@ -4003,7 +4003,7 @@ theorem verify_root_fixedHop_narrow_prepared_lenient {predKey : ByteArray} (hsz 
       entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] value heap calls)
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopRootMirrorLenient predKey reserved stmtDig := by
   obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
@@ -4043,7 +4043,7 @@ of `FixedHop::verify_root` with known claims `cb₀` (`cb₀.size < 2 ^ 35`). -/
 theorem verify_root_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
@@ -4075,7 +4075,7 @@ theorem verify_root_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (hsz
       entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
     {reserved stmtDig : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] value heap calls)
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
@@ -4101,7 +4101,7 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
     (hsz : predKey.size < 2 ^ 64) {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (hsamp : SampleBound fuel calls) :
     ∃ (cb : ByteArray) (sd cd : Digest32Words),
@@ -4176,7 +4176,7 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
   obtain ⟨_, rfl, aVk2⟩ := fh_obsArgs_cons_var aVk1 rfl
   obtain ⟨rfl, rfl, rfl⟩ := aVk2.nil_inv
   obtain ⟨hVkEq, rfl⟩ := Builtin.assertEq_inv apVk
-  have hVkWV : IxVM.Refinement.digestValue a =
+  have hVkWV : IxVM.Refinement.digest8Value a =
       digestWV (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) :=
     hVkEq.symm.trans hPkdWV
   have hsdA : digest8OfWords (packDigest (blake3HashBytes (ofBytes predKey.data.toList))) = a :=
@@ -4266,7 +4266,7 @@ theorem verify_pinned_fixedHop_narrow_refinesF {fuel : Nat} {predKey : ByteArray
 theorem verify_pinned_fixedHop_narrow_lenient {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
     {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopPinnedMirrorLenient predKey a b := by
   obtain ⟨cb, sd, cd, hcb, hsd, hka, hsda, hcd, hcbB, hcdb, hsys, hcl, hcr, hacc⟩ :=
@@ -4282,7 +4282,7 @@ theorem verify_pinned_fixedHop_narrow_source_lenient {predKey : ByteArray} (hsz 
     (hm : NarrowFixedHop.Matches predKey prepared) {a b : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn prepared.environment.source.world MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopPinnedMirrorLenient predKey a b :=
   verify_pinned_fixedHop_narrow_lenient hsz (hm.world_eq ▸ ob) hb
@@ -4295,7 +4295,7 @@ theorem verify_pinned_fixedHop_narrow_prepared_lenient {predKey : ByteArray} (hs
       entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
     {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound) :
     FixedHopPinnedMirrorLenient predKey a b := by
   obtain ⟨entry, hfind, obW⟩ := hm.obsFn ob
@@ -4307,7 +4307,7 @@ known claims `cb₀` (`cb₀.size < 2 ^ 35`). -/
 theorem verify_pinned_fixedHop_narrow_strict64 {predKey : ByteArray} (hsz : predKey.size < 2 ^ 64)
     {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn (NarrowFixedHop.W predKey) MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
@@ -4332,7 +4332,7 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (h
       entry.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
     {a b : Digest8} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : prepared.ObsFn MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] value heap calls)
     (hb : Refine.FieldArgsBounded calls Refine.callBound)
     (h64 : SampleBound 64 calls)
     (cb₀ : ByteArray) (hcb₀ : cb₀.size < 2 ^ 35)
@@ -4378,7 +4378,7 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient {predKey : Byt
     (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
     (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
     {reserved stmtDig : Digest8}
-    (hargs : R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig])
+    (hargs : R.args = [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig])
     (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
     FixedHopRootMirrorLenient predKey reserved stmtDig := by
   obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
@@ -4411,7 +4411,7 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient {predKey : Byte
     (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry)
     (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
     {reserved stmtDig : Digest8}
-    (hargs : R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig])
+    (hargs : R.args = [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig])
     (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
     FixedHopRootMirrorLenient predKey reserved stmtDig := by
   obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
@@ -4445,7 +4445,7 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient {predKey : B
     (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
     (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
     {a b : Digest8}
-    (hargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
+    (hargs : R.args = [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b])
     (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
     FixedHopPinnedMirrorLenient predKey a b := by
   obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=
@@ -4479,7 +4479,7 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient {predKey : By
     (hres : sel.resolved.name = MultiStark.StarkShrinkNarrow.FixedHopKey.pinnedEntry)
     (R : Tiling2RootSpec L.base) (hname : R.name = sel.resolved.name)
     {a b : Digest8}
-    (hargs : R.args = [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b])
+    (hargs : R.args = [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b])
     (hclaims : batchClaimsFp pre = requestClaimRows L.base.S L.base.idOf R.root) :
     FixedHopPinnedMirrorLenient predKey a b := by
   obtain ⟨_, _, _, _, calls, _, hobs, -, -, -, -, hfb⟩ :=

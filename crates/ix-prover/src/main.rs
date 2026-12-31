@@ -314,9 +314,7 @@ fn v7_check(
   };
 
   let claims = decode_claims(&claims_raw)?;
-  let flat_claims: Vec<Val> =
-    claims.iter().flat_map(|c| c.iter().copied()).collect();
-  let expected_claim_digest = stark_shrinker::v7::hash_publics_v7(&flat_claims);
+  let expected_claim_digest = stark_verifier::v7::v7_claim_digest_64(&claims);
   let claim_slices: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
   let t0 = std::time::Instant::now();
 

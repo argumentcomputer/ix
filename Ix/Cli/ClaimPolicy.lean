@@ -497,7 +497,7 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
         translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
         CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
-        IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked \
+        IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + CertiFRI ~124b \
         classical byte-ROM, per-chip shipped IxVM-C build) concern a single certified compiled \

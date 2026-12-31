@@ -26,7 +26,7 @@ open IxCC.Translate (EvC FunQ AllR RNat run_ok_of_evC run_unique)
 open RecursiveFirInput (SourceCtors PublicWords srcDigest srcBytes)
 open StarkWire (Digest32Words ByteList)
 open Ix.Cert.IxVMBridge (Digest8)
-open IxVM.Refinement (digestValue)
+open IxVM.Refinement (digest8Value)
 open CompiledSourceLink (F digest32OfDigest8 srcByteList_ofBytes relDigest relByteList
   publicWords_digestValue_eq)
 
@@ -107,8 +107,8 @@ theorem verifyRangeLeaf_eq_one_of_src_run {front : Recheck.FrontFir} {cid : Src.
     (hsat : RangeLeafRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint vk output preamble shards : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors allowed, srcBytes ctors hint, srcBytes ctors vk,
@@ -164,8 +164,8 @@ theorem verifyWrapIxvm_eq_one_of_src_run {front : Recheck.FrontFir} {cid : Src.C
     (hsat : WrapIxvmRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key claims proof : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors allowed, srcBytes ctors hint, srcBytes ctors key,
@@ -218,8 +218,8 @@ theorem verifyWrapAggregate_eq_one_of_src_run {front : Recheck.FrontFir} {cid : 
     (hsat : WrapAggregateRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key claims proof : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors allowed, srcBytes ctors hint, srcBytes ctors key,
@@ -274,8 +274,8 @@ theorem verifyPairFlat_eq_one_of_src_run {leftKind rightKind : Nat}
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors allowed, srcBytes ctors hint,
@@ -368,8 +368,8 @@ theorem verifyPairTree_eq_one_of_src_run {leftKind rightKind : Nat}
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : List UInt8}
-    (ha : PublicWords (F := F) (digestValue a) ns)
-    (hb : PublicWords (F := F) (digestValue b) nc)
+    (ha : PublicWords (F := F) (digest8Value a) ns)
+    (hb : PublicWords (F := F) (digest8Value b) nc)
     (hsrc :
       let args := [srcDigest ctors ns, srcDigest ctors nc,
         srcBytes ctors allowed, srcBytes ctors hint,

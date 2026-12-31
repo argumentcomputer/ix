@@ -105,23 +105,29 @@ def mockAcceptingBackend : BoundHop4Backend where
 anchored on `hop25-tiling2-v7-a`, cross-checked bit-for-bit against
 `crates/ix-prover/src/whir_d2.rs::tests::kat_vectors_for_lean_rust_parity`). -/
 def katSampleClaimHex : String :=
-  "4d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
+  "196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e"
 def katHop3VkS1H25AHex : String :=
-  "41eb9c271d1b026a116f7a8775d0ea630da34d58de58ab35cbe30e4bae143cf642bbf2ebe79f43d681b34cd86f75cf9c884c3a5c4cc792be40c7aa623f201cea"
+  "fd89c88473a358017bcadbd2120be77b9bbab1696e5e8de0098109c6d089b6a4eac5acf7cce9f3babacb0747ad5ffca508b79a2147750b32be4a0ad386b6a316"
 def katHop3VkS5H25AHex : String :=
-  "9d861222306ca9e62c9a3821ae1c6b7c6cd86b70ae790b4b2653fb8c230300c61ce2c86db428221eb4619b058637051880f592cc22a63d1c550f47b74c5b78fc"
+  "fcb266c0d1ec9e31443ac2dd9864cfdd9d915a8fc3cf284d1ddd9922c474cc214f4b3f3e3f323ae544064f3080924ff5a63162fa55d7648d4c9bfe96a0a51c45"
 def katHop3VkS8H25AHex : String :=
-  "e5710a53b906f46a96ea0f934612ce860da137a73474a439ce3ef83d6b8b087e5bed0cd769eaa63f1a474198bce5c042aa118327592ab64aad0311a21f4a0140"
+  "0906708a1b11b12dbe400fbe56239769a07d6fe507161b0f116cc56db53372b623f4e889d324e568bc2dc1b977def37aac8999aeeb710d82ce26c0d7cdd1a628"
 def katHeader141Cdhz25ZkS5H25AHex : String :=
-  "f905000605021700221405024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
+  "f9050006050217002214050240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e"
 def katPubIo208HashHex : String :=
-  "8740069430294729051f6142e1a06fc9c81864dda925f664a39af390e72bca0265ce36210cf69f50913f64c012376fc5e659bbeecd573d3384654818817bbaa5"
+  "af36f8f31ebc9d901707ba48862ee04b81a412e60154cd12c63b7822bbd49da4ef45e375f2cd52a9c068bee9fe772a47cd5c93ee2809c410932104950dd4da4f"
 def katHop4aVkCdhz25S5H25AHex : String :=
-  "3a62d9b32933f16bbd98eab830ce6024698bdc09221c910efdad409d2687a05cbcf15e17c0a830eb8a293b438eb069a4e4f00d2470561ae47cc26bbdac03bfe2"
+  "49358f25da395f9497582db420cdbc746010a46f29655f340a7bc6d375aa5a1e1158aafdeab0e1639ad580fb71b0dfdb60e474a1846716952a3acf99afa8f411"
 def katHop4aVkV7jS8H25AHex : String :=
-  "e78e56cf48f7d6cc1a90a3edd43fcf324e66c8ceca3c2db187a4af49b1d4fc496b1377d4cb852d65a6825dc263acc1684613adebcf99d56f584076771f5010f8"
+  "01d6cbdb9ace998739dc777e62ad28326f90da35271dfb15b0a9249abfdea5e78f2717ab284369301de5f78ff87ed1975220db2a7674d8213fab51838f68aa94"
 def katHeader141BridgeCdhz25ZkS5H25AHex : String :=
-  "f90500060502170022140d024073178818f77af25faa353ff21620bff6c8e1cb728df0c232f1dde746cc1ada6fb313472051e04352337c22df4faa858663cbb3be833f20bc0f825da6f19837c34d38d2243fc43fc27b83f0a0a2ad9e031bc8220652c1be20eba7c4cb4b7a4fb9b2be3de6caea4b0575430ee38732850396ecca56458a9e948ecc75d8116511c5"
+  "f90500060502170022140d0240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e"
+def katClaim12_3Hex : String :=
+  "9c27d5570463fa99eb3090525c72b09fb5d706d57d2adc6ee8965cebaa47cd4d8abc4ca019b44b899c491e3efcba33bc5a19863a369376b9d4f7822aef4ab275"
+def katClaim1_23Hex : String :=
+  "acba5c4b33242babc1015f7f212dc17a7c3cd5285d8bb3cbda85d26e319c75cf39e56d548d663e466b9135e3db50b2997fa211d33a9acde8072763f003c4c211"
+def katHop3Cdhz25RomDigest64Hex : String :=
+  "59312cc7af9e93b101a95ccb15d33fb20e8f8ebff35b295bb081bee0a11eb3e65cfdcd68bba47d875c37b6940ed7b4e654186ec0e44f4595aaeee7b8c85bdb9b"
 
 /-- Run all Option D2 executable & adversarial negative-control checks. -/
 def runChecks : IO Unit := do
@@ -443,9 +449,77 @@ def runChecks : IO Unit := do
     (byteArrayToHex hdrBBytes == katHeader141BridgeCdhz25ZkS5H25AHex &&
      hdrB.effectivePrevVkDigest64 == h4aCdhzS5)
 
+  -- 10. Framed `v7ClaimDigest64` (`Blake2bDomain.v7Claim` + canonical bincode `encodeClaims`)
+  --     KAT parity & adversarial row-split separation checks, plus Hop 3 ROM digest pin.
+  let mkF (n : Nat) : Cryptix.CertiFRI.P3.Goldilocks := Cryptix.CertiFRI.P3.Goldilocks.ofNat n
+  let c12_3 : Array (Array Cryptix.CertiFRI.P3.Goldilocks) := #[#[mkF 1, mkF 2], #[mkF 3]]
+  let c1_23 : Array (Array Cryptix.CertiFRI.P3.Goldilocks) := #[#[mkF 1], #[mkF 2, mkF 3]]
+  let c123 : Array (Array Cryptix.CertiFRI.P3.Goldilocks) := #[#[mkF 1, mkF 2, mkF 3]]
+  let cEmpty : Array (Array Cryptix.CertiFRI.P3.Goldilocks) := #[]
+  let cOneEmpty : Array (Array Cryptix.CertiFRI.P3.Goldilocks) := #[#[]]
+  let d12_3 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 c12_3
+  let d1_23 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 c1_23
+  let d123 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 c123
+  let dEmpty := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 cEmpty
+  let dOneEmpty := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 cOneEmpty
+  check "KAT parity: v7ClaimDigest64 [[1,2],[3]] matches Cryptix/Rust"
+    (byteArrayToHex d12_3 == katClaim12_3Hex &&
+     Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes
+       (Cryptix.CertiFRI.P3.Wire.encodeClaims c12_3) == .ok d12_3)
+  check "KAT parity: v7ClaimDigest64 [[1],[2,3]] matches Cryptix/Rust"
+    (byteArrayToHex d1_23 == katClaim1_23Hex &&
+     Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes
+       (Cryptix.CertiFRI.P3.Wire.encodeClaims c1_23) == .ok d1_23)
+  check "adversarial row-split separation: [[1,2],[3]] != [[1],[2,3]] != [[1,2,3]]"
+    (d12_3 != d1_23 && d12_3 != d123 && d1_23 != d123)
+  check "adversarial empty-row separation: [] != [[]]"
+    (dEmpty != dOneEmpty)
+  check "Hop 3 CDHZ25 PROG_ROM pinned length, memSize, and digest64"
+    (Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25RomLen == 24872 &&
+     Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25MemSize == 36662 &&
+     byteArrayToHex Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25ProgRomDigest64.toBytes ==
+       katHop3Cdhz25RomDigest64Hex)
+
+-- Compile-time `#guard` verification of framed `v7ClaimDigest64` KATs & adversarial separation.
+#guard sampleClaimDigest64.toHex == katSampleClaimHex
+#guard
+  let mkF (n : Nat) : Cryptix.CertiFRI.P3.Goldilocks := Cryptix.CertiFRI.P3.Goldilocks.ofNat n
+  let d1 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[#[mkF 1, mkF 2], #[mkF 3]]
+  let d2 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[#[mkF 1], #[mkF 2, mkF 3]]
+  let d3 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[#[mkF 1, mkF 2, mkF 3]]
+  let dE0 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[]
+  let dE1 := Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[#[]]
+  byteArrayToHex d1 == katClaim12_3Hex &&
+  byteArrayToHex d2 == katClaim1_23Hex &&
+  d1 != d2 && d1 != d3 && d2 != d3 && dE0 != dE1
+#guard
+  let mkF (n : Nat) : Cryptix.CertiFRI.P3.Goldilocks := Cryptix.CertiFRI.P3.Goldilocks.ofNat n
+  let c1 := #[#[mkF 1, mkF 2], #[mkF 3]]
+  let c2 := #[#[mkF 1], #[mkF 2, mkF 3]]
+  Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes
+    (Cryptix.CertiFRI.P3.Wire.encodeClaims c1) ==
+    .ok (Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 c1) &&
+  Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes
+    (Cryptix.CertiFRI.P3.Wire.encodeClaims c2) ==
+    .ok (Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 c2)
+#guard
+  let vkH25 := PinnedAggrV7Program.hop25Tiling2V7A.vkDigest64
+  let h3S5 := deriveHop3VkDigest64 .s5 vkH25
+  let pubIo := hop4PubIoBytes vkH25 sampleClaimDigest64 h3S5
+  let hdrDirect := WhirEnvelopeHeaderV2.mkProd true .cdhz25 .s5 vkH25 sampleClaimDigest64 false whirProdLogN
+  let hdrBridged := WhirEnvelopeHeaderV2.mkProd true .cdhz25 .s5 vkH25 sampleClaimDigest64
+  (Ix.Crypto.Blake2b512.hashWithPersonal whirTxInitPersonal pubIo).toHex == katPubIo208HashHex &&
+  (match hdrDirect.encode true with | .ok bs => byteArrayToHex bs == katHeader141Cdhz25ZkS5H25AHex | .error _ => false) &&
+  (match hdrBridged.encode true with | .ok bs => byteArrayToHex bs == katHeader141BridgeCdhz25ZkS5H25AHex | .error _ => false)
+#guard
+  Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25RomLen == 24872 &&
+  Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25MemSize == 36662 &&
+  byteArrayToHex Cryptix.CertiWHIR.WhirVerTables.hop3Cdhz25ProgRomDigest64.toBytes ==
+    katHop3Cdhz25RomDigest64Hex
+
 end Tests.Ix.WhirD2Tests
 
 def main : IO UInt32 := do
   Tests.Ix.WhirD2Tests.runChecks
-  IO.println "WhirD2Tests: ALL PASS (9/9 Lean <-> Rust KAT vectors locked bit-for-bit)"
+  IO.println "WhirD2Tests: ALL PASS (11/11 Lean <-> Rust KAT vectors locked bit-for-bit)"
   return 0

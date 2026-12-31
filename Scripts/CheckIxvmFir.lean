@@ -18,7 +18,7 @@ one linked program:
 - the certified cutover checks (`strictOk`, theorem and driver forms),
 - the Pure Protocol `v7` per-chip metadata + 29-binding checks
   (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`: `lb=3, Fp^5` per-chip build,
-  `rootChecksFields8B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
+  `rootChecksFields16B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
   vectorization pin metadata — note that this per-chip check skips `VectorizedPlan`
   construction and does NOT by itself run full `ShippedLinkGate.shippedV7LinkGate`),
 - when a Pure Protocol `v7` verifying-key blob is supplied via `--vk-v7 <path>` (or

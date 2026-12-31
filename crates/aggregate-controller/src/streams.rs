@@ -43,11 +43,13 @@ pub fn address_key(address: &Address) -> Vec<u64> {
   address.as_bytes().iter().map(|&byte| u64::from(byte)).collect()
 }
 
-/// The packed `B2M16` digest of `bytes` as a key: the first eight
-/// little-endian `u32` words (`MultiStark.digestGs`,
+/// The packed `B2M16` digest of `bytes` as a key: all sixteen
+/// little-endian `u32` words covering the full 64-byte digest
+/// (`MultiStark.digestGs`, `B2M16::pack_digest`,
 /// `ixon::witness::packed_digest_words`).
 pub fn digest_key(bytes: &[u8]) -> Vec<u64> {
-  Address::hash(bytes).as_bytes()[..32]
+  Address::hash(bytes)
+    .as_bytes()
     .as_chunks::<4>()
     .0
     .iter()
@@ -456,12 +458,17 @@ mod tests {
     assert_eq!(key.len(), 64);
     assert_eq!(key[0], u64::from(address.as_bytes()[0]));
     let digest = digest_key(b"preimage");
-    assert_eq!(digest.len(), 8);
+    assert_eq!(digest.len(), 16);
     let hash = Address::hash(b"preimage");
-    assert_eq!(
-      digest[1],
-      u64::from(u32::from_le_bytes(hash.as_bytes()[4..8].try_into().unwrap()))
-    );
+    for (i, &word) in digest.iter().enumerate() {
+      let base = i * 4;
+      assert_eq!(
+        word,
+        u64::from(u32::from_le_bytes(
+          hash.as_bytes()[base..base + 4].try_into().unwrap()
+        ))
+      );
+    }
   }
 
   /// Equal assumption trees on both children and the output are one tree

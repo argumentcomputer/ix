@@ -68,7 +68,7 @@ def maxCompiledCallDepth : Nat := 2 ^ 56
 def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 def expectedAllowlistCount : Nat := 29
-def expectedVectorizedCount : Nat := 40
+def expectedVectorizedCount : Nat := 41
 
 def allowedStandardAxioms : List String :=
   ["propext", "Classical.choice", "Quot.sound"]
@@ -2070,7 +2070,7 @@ private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat :=
     (inlinedFnCount : Nat := 2696) (romDepth : Nat := 51495627086888960)
     (vkFieldJson : String := "null") (inlineFuse : Bool := true) (u32D : Nat := 16)
     (byteListElim : Bool := true) (paramsStreamEntry : Bool := true)
-    (vectorized : Bool := true) (vectorizedCount : Nat := 40)
+    (vectorized : Bool := true) (vectorizedCount : Nat := 41)
     (rootAddr : String := syntheticRootAddr128) : String :=
   "{" ++
   s!"\"vk_blake3\": {vkFieldJson}, " ++
@@ -2158,7 +2158,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "    (entryIndex := 0) (bindSlope := 63) (bindSlack := 256) (rowCap := 2 ^ 39)\n" ++
     "    (ptrSlope := 1) (ptrSlack := 45) (romDepth := 51495627086888960)\n" ++
     "    (u32D := 16) (inlineFuse := true) (constFold := true)\n" ++
-    "    (vectorized := true) (vectorizedCount := 40)\n" ++
+    "    (vectorized := true) (vectorizedCount := 41)\n" ++
     "    (romDepthPerRow? := some 93670)\n\n" ++
     "theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63\n" ++
     "    (hFnCount : c.circuit.inlined.program.functions.length = 2696)\n" ++
@@ -2179,7 +2179,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  byteListElim := true\n" ++
     "  paramsStreamEntry := true\n" ++
     "  vectorized := true\n" ++
-    "  vectorizedCount := 40\n" ++
+    "  vectorizedCount := 41\n" ++
     "  u32D := 16\n" ++
     "  inlinedFnCount := 2696\n" ++
     "  maxExpandDepth := 5\n" ++
@@ -2614,7 +2614,7 @@ def main (args : List String) : IO UInt32 := do
   let repo ← findRepoRoot (← IO.currentDir)
   let errs ← checkLiveRepo repo
   if errs.isEmpty then
-    IO.println "Non-vacuity witness & live pin hygiene gate passed: all ixvm-c.pin.json fields (vectorized=true/40, 128-hex B2M16), 29-entry allowlist B2M16, formal-aiur.keys VK separation, zero let _ := @ placeholder theater, Nonempty manifest coverage, axiom fences, and anti-F48/F54/F56 checks clean."
+    IO.println s!"Non-vacuity witness & live pin hygiene gate passed: all ixvm-c.pin.json fields (vectorized=true/{expectedVectorizedCount}, 128-hex B2M16), 29-entry allowlist B2M16, formal-aiur.keys VK separation, zero let _ := @ placeholder theater, Nonempty manifest coverage, axiom fences, and anti-F48/F54/F56 checks clean."
     return 0
   else
     for e in errs do

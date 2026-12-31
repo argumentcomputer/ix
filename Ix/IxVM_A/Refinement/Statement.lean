@@ -24,7 +24,7 @@ metadata and compares the full program, static tables, and exported bytecode.
 The lookup facts, mirrors and path lemmas the proofs use are derived from
 `IxVM_A.source` where their modules are elaborated (`Aiur.Generic.Derive`).
 
-`verify_claim(digest: [Field; 8])` reads the claim's bytes on IO channel 0,
+`verify_claim(digest: [Field; 16])` reads the claim's bytes on IO channel 0,
 checks that their BLAKE3 digest packs to `digest`, decodes the claim and
 checks it (`KernelClaim::run_claim`).
 
@@ -153,12 +153,8 @@ def View.HashedCollision (V : View) (extra : List ByteArray) (calls : List (Call
         ∃ i j : UInt64,
           image = Ixon.serConstant ⟨.cPrj ⟨i, j, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩) ∧
       image ≠ held ∧ Address.blake3Pure image = x) ∨
-  (∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
-    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) ∨
-  ∃ held bytes : ByteArray,
-    (held ∈ extra ∨ Hashed calls held) ∧
-    Hashed calls bytes ∧ bytes ≠ held ∧
-    packDigest (Address.blake3Pure bytes) = packDigest (Address.blake3Pure held)
+  ∃ bytes, (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ Hashed calls bytes) ∧
+    Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
 
 /-! ## What acceptance means -/
 

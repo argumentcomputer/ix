@@ -631,46 +631,66 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-/-- Extract the 8 packed Goldilocks words (`words[2..10]`) of the embedded `allowed` identity
-digest from an 18-word `MultiStark::ix_aggr` claim inside a raw Protocol `v6` `BatchPreamble`
-(returns `none` on malformed/truncated preambles or if no 18-word function-channel claim is
-present). Used for fail-closed cross-backend diagnostics (`IxVM-C` vs `--ixvm-a`). -/
-def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) := Id.run do
+/-- Public-claim word length of Pure Protocol `v7` `MultiStark::ix_aggr_v7`:
+`1` (function channel) + `1` (entry index) + `16` (`allowed` 512-bit `B2M16` digest) +
+`16` (`out_claim` 512-bit `B2M16` digest) = `34`. -/
+def aggrV7ClaimLength : Nat := 34
+
+private def extractAggrEmbeddedAllowedWordsWith (body : ByteArray)
+    (capDigestBytes expectedClaimLen digestWords : Nat) : Option (Array Nat) := Id.run do
   let readU64 (pos : Nat) : Option (Nat × Nat) :=
-    if pos + 8 ≤ rawProof.size then
+    if pos + 8 ≤ body.size then
       let v := (List.range 8).foldr
-        (fun i acc => acc * 256 + (rawProof.get! (pos + i)).toNat) 0
+        (fun i acc => acc * 256 + (body.get! (pos + i)).toNat) 0
       some (v, pos + 8)
     else none
   let some (shardCount, pos0) := readU64 0 | return none
-  if shardCount == 0 || shardCount > rawProof.size then return none
+  if shardCount == 0 || shardCount > body.size then return none
   let mut pos := pos0
   for _ in [0:shardCount] do
     let some (activeLen, p1) := readU64 pos | return none
-    if activeLen > rawProof.size || p1 + activeLen > rawProof.size then return none
+    if activeLen > body.size || p1 + activeLen > body.size then return none
     pos := p1 + activeLen
     let some (capLen, p2) := readU64 pos | return none
-    if capLen > rawProof.size / 32 || p2 + capLen * 32 > rawProof.size then return none
-    pos := p2 + capLen * 32
+    if capLen > body.size / capDigestBytes || p2 + capLen * capDigestBytes > body.size then
+      return none
+    pos := p2 + capLen * capDigestBytes
     let some (degLen, p3) := readU64 pos | return none
-    if degLen > rawProof.size || p3 + degLen > rawProof.size then return none
+    if degLen > body.size || p3 + degLen > body.size then return none
     pos := p3 + degLen
     let some (claimCount, p4) := readU64 pos | return none
-    if claimCount > rawProof.size then return none
+    if claimCount > body.size then return none
     pos := p4
     for _ in [0:claimCount] do
       let some (wLen, p5) := readU64 pos | return none
-      if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then return none
-      if wLen == 18 then
+      if wLen > body.size / 8 || p5 + wLen * 8 > body.size then return none
+      if wLen == expectedClaimLen then
         let some (w0, _) := readU64 p5 | return none
         if w0 == Aiur.functionChannel.n then
-          let mut words : Array Nat := Array.mkEmpty 8
-          for i in [0:8] do
+          let mut words : Array Nat := Array.mkEmpty digestWords
+          for i in [0:digestWords] do
             let some (wi, _) := readU64 (p5 + (2 + i) * 8) | return none
             words := words.push wi
           return some words
       pos := p5 + wLen * 8
   return none
+
+/-- Extract the packed Goldilocks words of the embedded `allowed` identity digest from an
+aggregation `BatchPreamble`: checks Pure Protocol `v7` 34-word `MultiStark::ix_aggr_v7` claims
+(`words[2..18]`, 16 words, 64-byte caps; stripping `Ix.Cert.V7.v7HeaderLen` on `F9 00`/`F9 02`
+envelopes) first, with fallback to legacy 18-word claims (`words[2..10]`, 8 words, 32-byte caps).
+Returns `none` on malformed/truncated preambles or if no matching function-channel claim is
+present. Used for fail-closed cross-backend diagnostics (`IxVM-C` vs `--ixvm-a`). -/
+def extractAggrEmbeddedAllowedWords (rawProof : ByteArray) : Option (Array Nat) :=
+  let v7Body :=
+    if (isV7EnvelopeHeader rawProof || isV7ZkEnvelopeHeader rawProof) &&
+        rawProof.size ≥ Ix.Cert.V7.v7HeaderLen then
+      rawProof.extract Ix.Cert.V7.v7HeaderLen rawProof.size
+    else
+      rawProof
+  match extractAggrEmbeddedAllowedWordsWith v7Body 64 aggrV7ClaimLength 16 with
+  | some ws => some ws
+  | none => extractAggrEmbeddedAllowedWordsWith rawProof 32 18 8
 
 /-- Verify an aggregation proof `raw` (without its `IXAGGR2` prefix) of the root statement over
 the claim bytes `outClaimBytes` (`Ix.Claim.ser` of the root claim, or a `--dynamic-claim`'s
@@ -752,7 +772,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
       aggregation proofs (inner hop trace log-degree caps are not certified in-circuit yet)")
   if isV7EnvelopeHeader raw then
     let pin ← FormalKeys.checkAggregationV7Vk ctx.aggr.key aggrProg
-    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" aggrV7ClaimLength
       ctx.aggr.key ctx.vcfg
     let hdr ← PureStarkVerifier.verifyProtocolV7Envelope ctx.aggr.key claimsBytes raw
       ctx.vcfg.hooks.pureV7Stark?
@@ -773,7 +793,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
             --aggr-vk or a loaded Pure v7 aggregation system")
     let pin ← FormalKeys.checkAggregationV7ZkVk zkVkBytes aggrProg
       (trustedFromSystem := trustedFromSystem)
-    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" aggrV7ClaimLength
       zkVkBytes ctx.vcfg
     let hdr ← PureStarkVerifier.verifyProtocolV7ZkEnvelope zkVkBytes claimsBytes raw
       ctx.vcfg.hooks.pureV7Stark?
@@ -790,12 +810,12 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
       let _ ← system.verify "MultiStark::ix_aggr_v7" (pub.map (·.val)) raw
       IO.println BatchVerifier.rustOnlyNotice
     else
-      BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+      BatchVerifier.checkFixedKeyOnly "the aggregation key" aggrV7ClaimLength
         ctx.aggr.key ctx.vcfg
       PureStarkVerifier.verifyProtocolV7Raw ctx.aggr.key claimsBytes raw ctx.vcfg.hooks.pureV7Stark?
       let _ ← system.verify "MultiStark::ix_aggr_v7" (pub.map (·.val)) raw
   | none =>
-    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" aggrV7ClaimLength
       ctx.aggr.key ctx.vcfg
     PureStarkVerifier.verifyProtocolV7Raw ctx.aggr.key claimsBytes raw ctx.vcfg.hooks.pureV7Stark?
 

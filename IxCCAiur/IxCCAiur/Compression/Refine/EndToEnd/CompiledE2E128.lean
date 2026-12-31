@@ -874,8 +874,8 @@ theorem compiled_specialized_rangeLeaf_src_sound {front : IxCC.Recheck.FrontFir}
     (hsat : RangeLeafRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint vk output preamble shards : List UInt8}
-    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue a) ns)
-    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue b) nc)
+    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value a) ns)
+    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value b) nc)
     (hsrc :
       let args := [RecursiveFirInput.srcDigest ctors ns, RecursiveFirInput.srcDigest ctors nc,
         RecursiveFirInput.srcBytes ctors allowed, RecursiveFirInput.srcBytes ctors hint,
@@ -899,8 +899,8 @@ theorem compiled_specialized_wrapIxvm_src_sound {front : IxCC.Recheck.FrontFir} 
     (hsat : WrapIxvmRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key claims proof : List UInt8}
-    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue a) ns)
-    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue b) nc)
+    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value a) ns)
+    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value b) nc)
     (hsrc :
       let args := [RecursiveFirInput.srcDigest ctors ns, RecursiveFirInput.srcDigest ctors nc,
         RecursiveFirInput.srcBytes ctors allowed, RecursiveFirInput.srcBytes ctors hint,
@@ -925,8 +925,8 @@ theorem compiled_specialized_wrapAggregate_src_sound {front : IxCC.Recheck.Front
     (hsat : WrapAggregateRootSat front.src cid ctors)
     {a b : Digest8} {ns nc : List Nat}
     {allowed hint key claims proof : List UInt8}
-    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue a) ns)
-    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digestValue b) nc)
+    (ha : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value a) ns)
+    (hb : RecursiveFirInput.PublicWords (F := CompiledSourceLink.F) (IxVM.Refinement.digest8Value b) nc)
     (hsrc :
       let args := [RecursiveFirInput.srcDigest ctors ns, RecursiveFirInput.srcDigest ctors nc,
         RecursiveFirInput.srcBytes ctors allowed, RecursiveFirInput.srcBytes ctors hint,

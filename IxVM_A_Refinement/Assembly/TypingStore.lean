@@ -405,7 +405,7 @@ theorem collision_of_zero {bytes : ByteArray} (hh : Hashed calls bytes)
     (hz : Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding) :
     CollisionWith V extra R calls := by
   unfold CollisionWith View.HashedCollision
-  exact Or.inl (Or.inr (Or.inr (Or.inl ⟨bytes, Or.inr hh, hz⟩)))
+  exact Or.inl (Or.inr (Or.inr ⟨bytes, Or.inr hh, hz⟩))
 
 /-- A byte string the run hashed at an address where the witness store holds other bytes is
 a collision. -/
@@ -515,8 +515,7 @@ theorem Merged.good (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
     (lim : Option Nat) : Core.Good ⟨E, env, t, lim⟩ calls := by
   refine ⟨fun hcol => hnc ?_, hb⟩
   rcases hcol with ⟨x, held, bytes, hpre, hh, hne, hx⟩ |
-    ⟨x, held, image, blk, cb, ms, hpre, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hpre, hz⟩ |
-    ⟨held, bytes, hpre, hh, hne, hpk⟩
+    ⟨x, held, image, blk, cb, ms, hpre, hblk, hdec, hms, himg, hne, hx⟩ | ⟨bytes, hpre, hz⟩
   · rcases hpre with hp | ⟨hmem, -⟩ | ⟨hh', hx'⟩
     · rcases hM.preimage hload hp with ⟨hh', hx'⟩ | hR | ⟨p, hp, hp1, hp2⟩
       · exact collision_of_run hh hh' hne (hx.trans hx'.symm)
@@ -551,9 +550,6 @@ theorem Merged.good (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)
           cases hbl
       · exact absurd hp1 (committedRows_ne_padding hp)
     · exact collision_of_zero hh hz
-  · rcases hpre with hmem | hh'
-    · exact absurd hmem List.not_mem_nil
-    · exact Or.inl (Or.inr (Or.inr (Or.inr ⟨held, bytes, Or.inr hh', hh, hne, hpk⟩)))
 
 /-- **A merged store is a record store for the witness store.** -/
 theorem Merged.recordsFor (hM : Merged E₀ R E) (hload : LoadedBy calls E₀)

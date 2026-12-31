@@ -119,9 +119,9 @@ theorem wcw_to_aggr_obs {name : String} {args : List (SourceValue F)}
 section ArbitraryHeapRec
 
 private theorem wDigest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
-    (h : IxVM.Refinement.digestValue a = Refine.Aggregation.digestWV w) :
+    (h : IxVM.Refinement.digest8Value a = Refine.Aggregation.digestWV w) :
     digest8OfWords w = a := by
-  simp only [IxVM.Refinement.digestValue, Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ,
+  simp only [IxVM.Refinement.digest8Value, Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ,
     List.ofFn_zero, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
@@ -150,7 +150,7 @@ private theorem wStream_hash_pack {tag xidx xlen : F} {dig : Digest8}
       [.field tag, .field xidx, .field xlen] h bytesV m1 cs1)
     (evH : ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [bytesV] m1 dhV m2 cs2)
     (evP : ObsFn MultiStarkSource.Aggregate.W "Blake3::pack_digest"
-      [dhV] m2 (IxVM.Refinement.digestValue dig) m3 cs3)
+      [dhV] m2 (IxVM.Refinement.digest8Value dig) m3 cs3)
     (hfb : Refine.FieldArgsBounded cs1 Refine.callBound) :
     ∃ (ba : ByteArray) (dw : Digest32Words),
       Heap.Extends h m3 ∧
@@ -181,7 +181,7 @@ the empty heap; the wrapper calls the verifier after its own allocations). -/
 theorem verify_multi_stark_proof_refinesF_heap {fuel : Nat} {a b : Digest8}
     {h0 : Heap Fp} {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn MultiStarkSource.Recursion.W "MultiStark::verify_multi_stark_proof"
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] h0 value heap calls)
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] h0 value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : SampleBound fuel calls) :
     ∃ (kb cb : ByteArray) (sd cd : Digest32Words),
@@ -638,9 +638,9 @@ theorem verify_root_compressWrap_wide_obs {resV stmtV r : SourceValue F} {h h' :
   exact fun c hc => hsubC9 (by simp [hc10, hca10, hc])
 
 private theorem reserved_eq_zero_of_tuple {reserved : Digest8}
-    (h : IxVM.Refinement.digestValue reserved = .tuple (List.replicate 8 (.field 0))) :
+    (h : IxVM.Refinement.digest8Value reserved = .tuple (List.replicate 8 (.field 0))) :
     ∀ i : Fin 8, reserved i = 0 := by
-  simp only [IxVM.Refinement.digestValue, List.ofFn_succ, List.ofFn_zero, List.replicate,
+  simp only [IxVM.Refinement.digest8Value, List.ofFn_succ, List.ofFn_zero, List.replicate,
     Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   intro i
@@ -705,7 +705,7 @@ with **zero** extra collision gap between wrapper and inner streams (via `packDi
 theorem verify_root_compressWrap_wide_refinesF {fuel : Nat} {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn MultiStarkSource.WideCW.W MultiStark.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : SampleBound fuel calls) :
@@ -767,12 +767,12 @@ theorem verify_root_compressWrap_wide_refinesF {fuel : Nat} {reserved stmtDig : 
   have hcbW64 : cbW.size < 2 ^ 64 := by simpa [cbW, ByteArray.size] using hcl64
   let aW : Digest8 := digest8OfWords (packDigest kdW)
   let bW : Digest8 := digest8OfWords (packDigest cdW)
-  have hpaW : Refine.Aggregation.digestWV (packDigest kdW) = IxVM.Refinement.digestValue aW := by
-    simp only [IxVM.Refinement.digestValue, aW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
+  have hpaW : Refine.Aggregation.digestWV (packDigest kdW) = IxVM.Refinement.digest8Value aW := by
+    simp only [IxVM.Refinement.digest8Value, aW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
       Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ, List.ofFn_zero]
     rfl
-  have hpbW : Refine.Aggregation.digestWV (packDigest cdW) = IxVM.Refinement.digestValue bW := by
-    simp only [IxVM.Refinement.digestValue, bW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
+  have hpbW : Refine.Aggregation.digestWV (packDigest cdW) = IxVM.Refinement.digest8Value bW := by
+    simp only [IxVM.Refinement.digest8Value, bW, digest8OfWords, CompressWrapSpec.digest32WordsToList,
       Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ, List.ofFn_zero]
     rfl
   rw [hpaW, hpbW] at evMs
@@ -808,7 +808,7 @@ theorem verify_root_compressWrap_wide_refinesF {fuel : Nat} {reserved stmtDig : 
 theorem verify_root_compressWrap_wide_lenient {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn MultiStarkSource.WideCW.W MultiStark.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39)) :
     CompressWrapMirrorLenient reserved stmtDig := by
@@ -824,7 +824,7 @@ into `CompressWrapMirrorF fuel reserved stmtDig` at concrete sampler fuel `fuel`
 theorem verify_root_compressWrap_wide_mirrorF {fuel : Nat} {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn MultiStarkSource.WideCW.W MultiStark.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39))
     (hsamp : SampleBound fuel calls) :
@@ -841,7 +841,7 @@ theorem verify_root_compressWrap_wide_source_lenient
     (hm : MultiStarkSource.WideCW.Matches prepared) {reserved stmtDig : Digest8}
     {value : SourceValue Fp} {heap : Heap Fp} {calls : List (Call Fp)}
     (ob : ObsFn prepared.environment.source.world MultiStark.compressWrapEntry
-      [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+      [IxVM.Refinement.digest8Value reserved, IxVM.Refinement.digest8Value stmtDig]
       [] value heap calls)
     (hb : FieldArgsBoundedOn (· ∈ retainedNamesRec) calls (2 ^ 39)) :
     CompressWrapMirrorLenient reserved stmtDig :=

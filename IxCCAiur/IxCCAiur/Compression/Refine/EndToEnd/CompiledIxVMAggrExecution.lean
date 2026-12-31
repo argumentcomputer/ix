@@ -149,7 +149,7 @@ def checkChildKey (vk : ByteArray) (width : Nat) : Bool :=
 the parent's allowed-program digest. -/
 def ChildClaim (ap : AllowedParams) (ad : Digest32Words) (c : ByteNode) (kind : Nat)
     (dig : Digest32Words) : Prop :=
-  (kind = 0 ∧ ∃ d : Digest8, Ix.Cert.IxVMBridge.ClaimsFor ap.verifyIdx d c.2.1 ∧
+  (kind = 0 ∧ ∃ d : Digest8, Ix.Cert.IxVMBridge.ClaimsFor8 ap.verifyIdx d c.2.1 ∧
     digest32OfDigest8 d = dig) ∨
   (kind = 1 ∧ BoundClaim ap.aggrIdx c ad dig)
 
@@ -315,7 +315,7 @@ theorem observations_of_deployed
         let allow := ofUInt8List blob.data.toList
         let ad := allowedDigest allow
         ∃ od t, BoundClaim idx root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV
+          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV
             (children (select allow raw)) root d l ad t := by
   classical
   have pick (m : ByteNode) : ∃ ans : Option AggrStepWitness,

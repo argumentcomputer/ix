@@ -36,7 +36,7 @@ open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor ClaimsFor8 claimFp8 batchClaimsFp batchClaimsFp_eq
   lookupRowsBudget_lt)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -70,7 +70,7 @@ private theorem wordsCanon_of_digest8 (d : Digest8) : WordsCanon (digest32OfDige
    ZMod.val_lt (d 4), ZMod.val_lt (d 5), ZMod.val_lt (d 6), ZMod.val_lt (d 7)⟩
 
 private theorem digestValue_eq_wordsV (d : Digest8) :
-    IxVM.Refinement.digestValue d = wordsV (digest32OfDigest8 d) := by
+    IxVM.Refinement.digest8Value d = wordsV (digest32OfDigest8 d) := by
   change Value.tuple [Value.field (d 0), .field (d 1), .field (d 2), .field (d 3),
     .field (d 4), .field (d 5), .field (d 6), .field (d 7)] = _
   simp only [wordsV, digest32OfDigest8, natV, ZMod.natCast_zmod_val]
@@ -290,7 +290,7 @@ theorem leafFacts_of_accepted_weak {kV : Key} {sysV : System Goldilocks Digest}
       (aiurProfile kV).verifyBytesPinnedWeakOf G n.1 n.2.1
         (proofMessagesBytes n.2.2) n.2.2 = true)
     (hpol : batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true)
-    {idx : ℕ} {d : Digest8} (hcl : ClaimsFor idx d n.2.1)
+    {idx : ℕ} {d : Digest16} (hcl : ClaimsFor idx d n.2.1)
     (hs : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysV TV Goldilocks.toZMod
       (aiurProfile kV).bounds (pinnedBatchOf n.2.2).batch.preamble) :
     LeafFacts kV sysV TV idx d (pinnedBatchOf n.2.2).batch.preamble := by
@@ -489,7 +489,7 @@ theorem CheckedBatchWeak.obs_call {source : Generic.Source Fp} {entry : String}
     (link : DigestLink source entry key sys T index)
     (batch : CheckedBatchWeak key sys T index a b bytes) :
     ∃ (r : SourceValue Fp) (t : Heap Fp) (cs : List (Call Fp)),
-      ObsFn source.world entry [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b]
+      ObsFn source.world entry [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b]
         [] r t cs ∧
       (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
         CallsInROM (link.cert.compiled.traceROM rom) cs) ∧
@@ -512,7 +512,7 @@ theorem CheckedBatchWeak.unit_call {source : Generic.Source Fp} {entry : String}
     (unit : link.result = .tuple [])
     (batch : CheckedBatchWeak key sys T index a b bytes) :
     ∃ heap : Heap Fp, EvalFn source.world entry
-      [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap := by
+      [IxVM.Refinement.digest8Value a, IxVM.Refinement.digest8Value b] [] (.tuple []) heap := by
   obtain ⟨G, d, acc⟩ := batch.accepted
   have roundTrip := VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec batch.wire)
     batch.template
@@ -771,7 +771,7 @@ theorem observations_of_deployedWeak {vkA : ByteArray} {kA kV : Key}
         let allow := ofUInt8List blob.data.toList
         let ad := allowedDigest allow
         ∃ od t, BoundClaim idx root ad od ∧ verifyAggregateRoot ad od t = 1 ∧
-          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd kA kV idxV
+          SubtreesAccepted ad t ∧ PcdAggrTreeLeavesInPcd8 kA kV idxV
             (children (select allow raw)) root d l ad t := by
   classical
   have pick (m : ByteNode) : ∃ ans : Option AggrStepWitness,

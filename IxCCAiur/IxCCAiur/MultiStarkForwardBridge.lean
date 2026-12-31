@@ -32,7 +32,7 @@ open IxCC.AiurBackend.BigNatChainBridge
   (BigBoundSoundBounded BigBoundSoundRelative decodedTraceROM groupedCircuitDepth
    typed_entry_backward_sound_big_bound_firChain_bounded)
 open IxCC.AiurBackend.IxVMCertChain
-  (IxVMKernelConclusion CD3RootAgreement goldilocksDigestWords paramsBigRepClean
+  (IxVMKernelConclusion CD3RootAgreement goldilocksAddr64 paramsBigRepClean
    ixvmGroupedClockBound ixvmC_sound)
 
 private abbrev GF : Type := Aiur.Library.U32.Goldilocks.F
@@ -99,7 +99,7 @@ theorem ixvmC_sound_of_stage2_segmented_goldilocks (V : Type w) [Ix.Kernel.SetTh
     (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
     (hexpFront : front.fir.exports[rootIdx]? = some root)
     (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : GF}
+    {d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : GF}
     {wires : List (WireValue GF)} {output : WireValue GF}
     (signed : Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     {rootMsg : Circuit.Message GF}
@@ -107,7 +107,7 @@ theorem ixvmC_sound_of_stage2_segmented_goldilocks (V : Type w) [Ix.Kernel.SetTh
       Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
     (outside : rootMsg.channel ∉ cfg.names)
     (arguments : DecodesValues compiled.specialized.program.enums wires
-      (entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Value.field)))
+      (entryValues ([d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15].map Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
     (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
     (names : (Tiling.Grouped.circuitNames plan).Nodup)
@@ -192,7 +192,7 @@ theorem ixvmC_sound_of_stage2_segmented_goldilocks (V : Type w) [Ix.Kernel.SetTh
       (romTracesOf callableId plan fixedMaps logBlowup traces)
     rom.Valid ∧
     ∃ p : ParamsEntry.VerifyParams,
-      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+      IxVMKernelConclusion V p (goldilocksAddr64 d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15) := by
   have hsum0 := batch_stage2_logup_eq_trimmed_sum embed β γ
     (lowerFullSystem callableId plan fixedMaps romWidths logBlowup true extDegree romLayout)
     traces acc accInitial accFinal (Tiling.Bridge.encode callableId rootMsg)

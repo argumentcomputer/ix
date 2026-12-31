@@ -70,7 +70,7 @@ open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdIxTight
 open Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.RecursionPcdKinds
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2 batchClaimsFp claimFp
+open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest16 Consumer2 batchClaimsFp claimFp
   CompiledIxVMExecBounded CompiledIxVMConsumer2Bounded
   compiledExecBounded_of_vmChildStatement compiledConsumer2Bounded_of_vmChildStatements)
 open Ix.Cert.ProgramBridge (ProgramLink)
@@ -139,7 +139,7 @@ theorem aggrWitnessedRelFor_eq_aggrWitnessedRel
 /-- `LeafFacts` parameterized by an explicit row cap `rowCap` (using `batchRowsOkWithCap rowCap`,
 which enforces `rowCap ≤ MAX_BATCH_ROWS = 2^39` and total weighted rows `≤ rowCap`). -/
 def LeafFactsWithCap (rowCap : ℕ) (kV : Key) (sysV : System Goldilocks Digest)
-    (TV : FixedTrace Goldilocks) (idx : ℕ) (d : Digest8)
+    (TV : FixedTrace Goldilocks) (idx : ℕ) (d : Digest16)
     (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds
       pre ∧
@@ -156,7 +156,7 @@ def LeafFactsWithCap (rowCap : ℕ) (kV : Key) (sysV : System Goldilocks Digest)
 /-- `LeafFactsWithCap rowCap` implies `LeafFacts` (since `batchRowsOkWithCap` enforces
 `rowCap ≤ MAX_BATCH_ROWS`). -/
 theorem leafFacts_of_withCap {rowCap : ℕ} {kV : Key} {sysV : System Goldilocks Digest}
-    {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest8}
+    {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest16}
     {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFactsWithCap rowCap kV sysV TV idx d pre) :
     LeafFacts kV sysV TV idx d pre :=
@@ -164,7 +164,7 @@ theorem leafFacts_of_withCap {rowCap : ℕ} {kV : Key} {sysV : System Goldilocks
 
 /-- At `rowCap = MAX_BATCH_ROWS` (`2^39`), `LeafFactsWithCap` agrees with `LeafFacts`. -/
 theorem leafFactsWithCap_max_iff {kV : Key} {sysV : System Goldilocks Digest}
-    {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest8}
+    {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest16}
     {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} :
     LeafFactsWithCap MAX_BATCH_ROWS kV sysV TV idx d pre ↔ LeafFacts kV sysV TV idx d pre := by
   simp only [LeafFactsWithCap, LeafFacts, batchRowsOkWithCap_max]
@@ -172,7 +172,7 @@ theorem leafFactsWithCap_max_iff {kV : Key} {sysV : System Goldilocks Digest}
 /-- `VmChildStatement` parameterized by an explicit row cap `rowCap`. -/
 def VmChildStatementWithCap (rowCap : ℕ) (kA kV : Key) (sysV : System Goldilocks Digest)
     (TV : FixedTrace Goldilocks) (idx : ℕ) (c : ByteNode) : Prop :=
-  IsVmNode kA kV c → ∀ d : Digest8, ClaimsFor idx d c.2.1 →
+  IsVmNode kA kV c → ∀ d : Digest16, ClaimsFor idx d c.2.1 →
     LeafFactsWithCap rowCap kV sysV TV idx d (pinnedBatchOf c.2.2).batch.preamble
 
 /-- `VmChildStatementWithCap rowCap` implies `VmChildStatement`. -/
@@ -217,14 +217,14 @@ theorem not_genericNodeConsumerFails_of_valid {Leaf LeafValid : ByteNode → Pro
 typing pair fails `CompiledIxVMConsumer2Bounded L Qsem`. -/
 def CompiledIxVMConsumerFails (kA kV : Key) {source : Aiur.Generic.Source Fp} {entry : String}
     {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
-    {argsOf : Digest8 → List (Aiur.SourceValue Fp)}
+    {argsOf : Digest16 → List (Aiur.SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    (Qsem : Digest8 → Digest8 → Prop)
+    (Qsem : Digest16 → Digest16 → Prop)
     (children : Log ByteAns → ByteNode → List ByteNode) (n₀ : ByteNode) (d : ℕ)
     (l : Log ByteAns) : Prop :=
   GenericNodeConsumerFails (IsVmNode kA kV)
-    (fun n => ∀ dd : Digest8, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
-    (fun nB nA => ∀ dB dA : Digest8, ClaimsFor idx dB nB.2.1 → ClaimsFor idx dA nA.2.1 →
+    (fun n => ∀ dd : Digest16, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
+    (fun nB nA => ∀ dB dA : Digest16, ClaimsFor idx dB nB.2.1 → ClaimsFor idx dA nA.2.1 →
       CompiledIxVMConsumer2Bounded L Qsem dA dB)
     children n₀ d l
 
@@ -898,9 +898,9 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_bits_123
     {source : Aiur.Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idx rowCap : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idx rowCap : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -960,7 +960,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_bits_123
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
   exact hmain preparedA argsOf execChildren children calls Class
     (VmChildStatementWithCap rowCap kA kV sysV TV idx)
-    (fun n => ∀ dd : Digest8, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
+    (fun n => ∀ dd : Digest16, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
     κ hK
     (fun n hV hvm dd hcl => compiledExecBounded_of_vmChildStatement L
       (vmChildStatement_of_withCap hvm) hV hcl)
@@ -978,10 +978,10 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
     {source : Aiur.Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key} {progA : Aiur.Modules.Program Fp}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idx rowCap : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idx rowCap : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (hprog : MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (L : ProgramLink source entry kV sysV TV idx argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -1041,7 +1041,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
   exact hmain preparedA argsOf execChildren children calls Class
     (VmChildStatementWithCap rowCap kA kV sysV TV idx)
-    (fun n => ∀ dd : Digest8, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
+    (fun n => ∀ dd : Digest16, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
     κ hK
     (fun n hV hvm dd hcl => compiledExecBounded_of_vmChildStatement L
       (vmChildStatement_of_withCap hvm) hV hcl)
@@ -2017,9 +2017,9 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
     {source : Aiur.Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idx rowCap : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idx rowCap : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2079,7 +2079,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
   exact hmain preparedA argsOf execChildren children calls Class
     (VmChildStatementWithCap rowCap kA kV sysV TV idx)
-    (fun n => ∀ dd : Digest8, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
+    (fun n => ∀ dd : Digest16, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
     κ hK
     (fun n hV hvm dd hcl => compiledExecBounded_of_vmChildStatement L
       (vmChildStatement_of_withCap hvm) hV hcl)
@@ -2099,10 +2099,10 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
     {source : Aiur.Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key} {progA : Aiur.Modules.Program Fp}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idx rowCap : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idx rowCap : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (hprog : MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (L : ProgramLink source entry kV sysV TV idx argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded L dB → CompiledIxVMExecBounded L dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2162,7 +2162,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
   intro preparedA argsOf execChildren children calls R Class κ hK A adv Q hQ root hcl W hW d NS
   exact hmain preparedA argsOf execChildren children calls Class
     (VmChildStatementWithCap rowCap kA kV sysV TV idx)
-    (fun n => ∀ dd : Digest8, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
+    (fun n => ∀ dd : Digest16, ClaimsFor idx dd n.2.1 → CompiledIxVMExecBounded L dd)
     κ hK
     (fun n hV hvm dd hcl => compiledExecBounded_of_vmChildStatement L
       (vmChildStatement_of_withCap hvm) hV hcl)
@@ -2922,11 +2922,11 @@ theorem fixed_ixvm_aggr_relativized_pcd_bits_123
     {sel : Aiur.Modules.Selection progA preparedA.environment.assembly.instances}
     (hsel : preparedA.find? ixAggrEntry = some sel)
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idxV idxA : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idxV idxA : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (LA : ProgramLink preparedA.environment.source sel.resolved.name kA sysA TA idxA
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (LV : ProgramLink sourceV entryV kV sysV TV idxV argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded LV dB → CompiledIxVMExecBounded LV dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2964,7 +2964,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_bits_123
               ((∃ (p : List ℕ) (m : ByteNode),
                   nodeAt R.children l (root r.1) p = some m ∧
                   ((IsVmNode kA kV m ∧
-                    ¬ ∀ dd : Digest8, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd) ∨
+                    ¬ ∀ dd : Digest16, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd) ∨
                    (¬ IsVmNode kA kV m ∧ ¬ AggrExecWitnessed preparedA LA kV m (R.children l m)))) ∨
                CompiledIxVMConsumerFails kA kV LV Qsem R.children (root r.1) d l))
             (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -2987,7 +2987,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_bits_123
   push Not at hAll
   have hLeafValid : ∀ (p : List ℕ) (m : ByteNode),
       nodeAt R.children l (root r.1) p = some m → IsVmNode kA kV m →
-      ∀ dd : Digest8, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd := by
+      ∀ dd : Digest16, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd := by
     intro p m hm hV dd hcl
     have ⟨hAm, hGm⟩ := hAll p m hm
     exact compiledExecBounded_of_vmChildStatement LV
@@ -3012,11 +3012,11 @@ theorem fixed_ixvm_aggr_relativized_pcd_weak_bits_123
     {sel : Aiur.Modules.Selection progA preparedA.environment.assembly.instances}
     (hsel : preparedA.find? ixAggrEntry = some sel)
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
-    {idxV idxA : ℕ} {argsOfV : Digest8 → List (Aiur.SourceValue Fp)}
+    {idxV idxA : ℕ} {argsOfV : Digest16 → List (Aiur.SourceValue Fp)}
     (LA : ProgramLink preparedA.environment.source sel.resolved.name kA sysA TA idxA
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (LV : ProgramLink sourceV entryV kV sysV TV idxV argsOfV (fun d => List.ofFn d))
-    {Qsem : Digest8 → Digest8 → Prop}
+    {Qsem : Digest16 → Digest16 → Prop}
     (hQsem : ∀ dA dB, CompiledIxVMExecBounded LV dB → CompiledIxVMExecBounded LV dA → Qsem dA dB)
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3054,7 +3054,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_weak_bits_123
               ((∃ (p : List ℕ) (m : ByteNode),
                   nodeAt R.children l (root r.1) p = some m ∧
                   ((IsVmNode kA kV m ∧
-                    ¬ ∀ dd : Digest8, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd) ∨
+                    ¬ ∀ dd : Digest16, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd) ∨
                    (¬ IsVmNode kA kV m ∧ ¬ AggrExecWitnessed preparedA LA kV m (R.children l m)))) ∨
                CompiledIxVMConsumerFails kA kV LV Qsem R.children (root r.1) d l))
             (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -3077,7 +3077,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_weak_bits_123
   push Not at hAll
   have hLeafValid : ∀ (p : List ℕ) (m : ByteNode),
       nodeAt R.children l (root r.1) p = some m → IsVmNode kA kV m →
-      ∀ dd : Digest8, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd := by
+      ∀ dd : Digest16, ClaimsFor idxV dd m.2.1 → CompiledIxVMExecBounded LV dd := by
     intro p m hm hV dd hcl
     have ⟨hAm, hGm⟩ := hAll p m hm
     exact compiledExecBounded_of_vmChildStatement LV
@@ -3160,7 +3160,7 @@ theorem handwritten_aggr_relativized_pcd_bits_123
     (hrelAll idxA children calls hRel A adv Q hQ root W hW)
   by_contra hAll
   push Not at hAll
-  have hFacts : ∀ (p : List ℕ) (m : ByteNode) (dd : Digest8),
+  have hFacts : ∀ (p : List ℕ) (m : ByteNode) (dd : Digest16),
       nodeAt R.children l (root r.1) p = some m → IsVmNode kA kV m →
       ClaimsFor idxV dd m.2.1 → LeafFacts kV sysV TV idxV dd (pinnedBatchOf m.2.2).batch.preamble := by
     intro p m dd hm hV hcl
@@ -4391,9 +4391,9 @@ theorem threeKeyTightErr_sum_bits_122
 at `kVA`, and `IxVM-C` leaves satisfy `LeafFactsWithCap MAX_BATCH_ROWS` at `kVC`. -/
 def MixedLeafHolds (kA kVA kVC : Key) (sysVA sysVC : System Goldilocks Digest)
     (TVA TVC : FixedTrace Goldilocks) (idxVA idxVC : ℕ) (n : ByteNode) : Prop :=
-  (IsThreeKeyVmANode kA kVA kVC n → ∀ d : Digest8, ClaimsFor idxVA d n.2.1 →
+  (IsThreeKeyVmANode kA kVA kVC n → ∀ d : Digest16, ClaimsFor idxVA d n.2.1 →
     LeafFacts kVA sysVA TVA idxVA d (pinnedBatchOf n.2.2).batch.preamble) ∧
-  (IsThreeKeyVmCNode kA kVA kVC n → ∀ d : Digest8, ClaimsFor idxVC d n.2.1 →
+  (IsThreeKeyVmCNode kA kVA kVC n → ∀ d : Digest16, ClaimsFor idxVC d n.2.1 →
     LeafFactsWithCap MAX_BATCH_ROWS kVC sysVC TVC idxVC d (pinnedBatchOf n.2.2).batch.preamble)
 
 /-- Inner aggregation witness predicate for a three-key mixed tree. -/
@@ -4503,7 +4503,7 @@ theorem mixedIxvmAC_relativized_pcd_bits_122
     {sourceC : Aiur.Generic.Source Fp} {entryC : String}
     {vkA vkVA vkVC : ByteArray} {kA kVA kVC : Key}
     {TA TVA TVC : FixedTrace Goldilocks} {sysA sysVA sysVC : System Goldilocks Digest}
-    {idxA idxVA idxVC : ℕ} {argsOfC : Digest8 → List (Aiur.SourceValue Fp)}
+    {idxA idxVA idxVC : ℕ} {argsOfC : Digest16 → List (Aiur.SourceValue Fp)}
     (LA : ProgramLink preparedA.environment.source sel.resolved.name kA sysA TA idxA
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (LVA : IxVMLink kVA sysVA TVA idxVA)
@@ -4546,9 +4546,9 @@ theorem mixedIxvmAC_relativized_pcd_bits_122
           prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : ByteNode),
               nodeAt R.children l (root r.1) p = some m ∧
               ((IsThreeKeyVmANode kA kVA kVC m ∧
-                ¬ ∀ dd : Digest8, ClaimsFor idxVA dd m.2.1 → ConsumerHolds dd) ∨
+                ¬ ∀ dd : Digest16, ClaimsFor idxVA dd m.2.1 → ConsumerHolds dd) ∨
                (IsThreeKeyVmCNode kA kVA kVC m ∧
-                ¬ ∀ dd : Digest8, ClaimsFor idxVC dd m.2.1 → CompiledIxVMExecBounded LVC dd) ∨
+                ¬ ∀ dd : Digest16, ClaimsFor idxVC dd m.2.1 → CompiledIxVMExecBounded LVC dd) ∨
                (¬ IsThreeKeyLeafNode kA kVA kVC m ∧
                 ¬ ThreeKeyAggrExecWitnessed preparedA LA kVA kVC m (R.children l m))))
             (experiment R.verifier (afterSetup
@@ -4618,9 +4618,9 @@ theorem mixedIxvmAC_relativized_pcd_bits_122
       prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : ByteNode),
           nodeAt R.children l (root r.1) p = some m ∧
           ((IsThreeKeyVmANode kA kVA kVC m ∧
-            ¬ ∀ dd : Digest8, ClaimsFor idxVA dd m.2.1 → ConsumerHolds dd) ∨
+            ¬ ∀ dd : Digest16, ClaimsFor idxVA dd m.2.1 → ConsumerHolds dd) ∨
            (IsThreeKeyVmCNode kA kVA kVC m ∧
-            ¬ ∀ dd : Digest8, ClaimsFor idxVC dd m.2.1 → CompiledIxVMExecBounded LVC dd) ∨
+            ¬ ∀ dd : Digest16, ClaimsFor idxVC dd m.2.1 → CompiledIxVMExecBounded LVC dd) ∨
            (¬ IsThreeKeyLeafNode kA kVA kVC m ∧
             ¬ ThreeKeyAggrExecWitnessed preparedA LA kVA kVC m (R.children l m))))
         (experiment R.verifier (afterSetup

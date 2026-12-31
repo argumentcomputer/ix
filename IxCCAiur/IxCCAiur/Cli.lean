@@ -1413,18 +1413,8 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   -- Mirror `Driver.compileTypedPackageCertifiedIO`'s `.ixa` degree-budget config so
   -- `checkCompiledIxVMPackageBytesPerChip` replays the exact shipped `.ixa` bytes; the
   -- verifying key constructed below is strictly Pure Protocol `v7` (`Fp^5`, `mla=4, lfp=8`).
-  -- The pre-rotation committed `ixvm-c.ixa` (`05a6e56e...`) was compiled with historical
-  -- `v6ExtDegree = 3`; all newly compiled v7 packages default to `o.degreeExtDegree`
-  -- (`v7ExtDegree = 5`), and explicit `--degree-ext-degree` always takes precedence.
   let actualPkgDigest := (Blake3.Pure.hash packageBytes).val
-  let legacyV6IxvmCDigestHex :=
-    "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
-  let replayExtDegree :=
-    if o.degreeExtDegreeExplicit then o.degreeExtDegree
-    else if digestBytesToHex actualPkgDigest == legacyV6IxvmCDigestHex then
-      Aiur.Optimized.DegreeBudget.v6ExtDegree
-    else
-      o.degreeExtDegree
+  let replayExtDegree := o.degreeExtDegree
   let pCfg : Ix.Cert.ProgramBridge.PerChipConfig := {
     config := sched.aiurConfig
     perChipDegreeBudget := true
@@ -1465,8 +1455,8 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       | none => false
     let packageBytesPerChipOk :=
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex packageBytes
-    let rootChecksFields8Ok :=
-      IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
+    let rootChecksFields16Ok :=
+      IxCCAiur.IxVM.CompiledChain.rootChecksFields16B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx
     let fnCount := pc.cert.compiled.inlined.program.functions.length
     let maxExpand := pc.cert.compiled.inlined.maxExpandDepth
@@ -1483,7 +1473,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"entry_matches_linked: {entryMatchesLinked}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
       IO.println s!"pkg_blake3_matches_pin: {pkgDigestMatchesPin}"
-      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"root_checks_fields16_ok: {rootChecksFields16Ok}"
       IO.println s!"h_depth_cap_ok: {hDepthCapOk}"
       IO.println s!"h_hfuel_ok: {hHfuelOk}"
       IO.println s!"formal_v7_key_ok: false ({err})"
@@ -1555,7 +1545,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
         v7HeaderValid &&
         decodeV7KeyOk &&
         packageBytesPerChipOk &&
-        rootChecksFields8Ok &&
+        rootChecksFields16Ok &&
         v7TensorKeyOk &&
         v7Cdhz25FloorOk &&
         fixedTraceOkBool &&
@@ -1579,7 +1569,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println s!"v7_header_valid: {v7HeaderValid}"
       IO.println s!"decode_v7_key_ok: {decodeV7KeyOk}"
       IO.println s!"package_bytes_per_chip_ok: {packageBytesPerChipOk}"
-      IO.println s!"root_checks_fields8_ok: {rootChecksFields8Ok}"
+      IO.println s!"root_checks_fields16_ok: {rootChecksFields16Ok}"
       IO.println s!"v7_tensor_key_ok: {v7TensorKeyOk}"
       IO.println s!"v7_cdhz25_floor_ok: {v7Cdhz25FloorOk}"
       IO.println s!"fixed_trace_ok: {fixedTraceOkBool}"
@@ -1686,7 +1676,7 @@ private def runCutoverChecksIO (o : Options) (front : Driver.Front) (linked : Dr
       unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
       blake3World={cut.blake3WorldOk}, bytesWorld={cut.bytesPrimWorldOk}, codecWorld={cut.codecPrimWorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
-      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
+      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity17={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
       ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
       certifiedBindingsAllowlist={cut.certifiedBindingsAllowlistOk}, \
       fuelEraseNoExtRejects={cut.fuelEraseNoExtRejectsOk}"

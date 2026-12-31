@@ -13,13 +13,16 @@ set_option autoImplicit false
 `index`) on the packed BLAKE3 digest of the claim's bytes, serialized by
 `MultiStark.serializeClaims`. The verifier decodes claims bytes with CertiFRI's
 `Wire.decodeClaims`. This file proves that these bytes decode to exactly one claim, whose words
-read in `Fp` are the function channel `1`, the index and the eight words of
-`IxVM.Refinement.packDigest` of the digest (`claimsFor_ixvmClaimsBytes`).
+read in `Fp` are the function channel `1`, the index and the sixteen words of
+`IxVM.Refinement.packDigest` of the 512-bit `B2M16` digest (`claimsFor_ixvmClaimsBytes`).
 
 * `serializeClaims_data`: `serializeClaims` writes the bincode encoding `Wire.encClaims` of the
   same words.
-* `claimFp`, `ClaimsFor`: the claim of `verify_claim(d)` and the statement that claims bytes
-  decode to it.
+* `Digest8` / `claimFp8` / `ClaimsFor8`: frozen legacy 8-word (`v6`) aliases preserved for
+  retired `v6` outer-compression circuits (`CompiledPackage`, `MultiStarkPrograms`,
+  `OuterSourceSound`).
+* `Digest16` / `claimFp` / `ClaimsFor`: active 16-word (`512-bit B2M16` / `v7`) claim of
+  `verify_claim(d)` (18 words total) and the statement that claims bytes decode to it.
 -/
 
 namespace Ix.Cert.IxVMBridge
@@ -27,18 +30,34 @@ namespace Ix.Cert.IxVMBridge
 open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 
-/-- The digest argument of `verify_claim`: eight field elements. -/
-abbrev Digest8 := IxVM.Refinement.Digest
+/-- Frozen legacy 8-word (`v6`) packed digest (`Fin 8 → Fp`), preserved for retired `v6`
+outer-compression circuits. -/
+abbrev Digest8 := IxVM.Refinement.Digest8
 
-/-- The public claim of `verify_claim` (entry index `idx`) on the digest `d`, as a base-field
-message: the function channel `1`, the index, the eight words of `d`, no output words. -/
-def claimFp (idx : ℕ) (d : Digest8) : List Fp :=
+/-- Active 16-word (`512-bit B2M16` / `v7`) digest argument of `verify_claim`: sixteen field
+elements covering all 64 bytes of an `Address`. -/
+abbrev Digest16 := IxVM.Refinement.Digest16
+
+/-- The active 18-word public claim of `verify_claim` (entry index `idx`) on the 16-word digest
+`d`, as a base-field message: the function channel `1`, the index, the sixteen words of `d`, no
+output words. -/
+def claimFp (idx : ℕ) (d : Digest16) : List Fp :=
   (1 : Fp) :: (idx : Fp) :: List.ofFn d
 
-/-- The claims bytes `claimsBytes` decode to the single claim of `verify_claim` on `d`. -/
-def ClaimsFor (idx : ℕ) (d : Digest8) (claimsBytes : ByteArray) : Prop :=
+/-- Legacy 10-word (`v6`) public claim of `verify_claim` (entry index `idx`) on an 8-word digest
+`d`, preserved for retired `v6` outer circuits. -/
+def claimFp8 (idx : ℕ) (d : Digest8) : List Fp :=
+  (1 : Fp) :: (idx : Fp) :: List.ofFn d
+
+/-- The claims bytes `claimsBytes` decode to the single 18-word claim of `verify_claim` on `d`. -/
+def ClaimsFor (idx : ℕ) (d : Digest16) (claimsBytes : ByteArray) : Prop :=
   ∃ c : Array Goldilocks, Wire.decodeClaims claimsBytes = some #[c] ∧
     c.toList.map Ix.Cert.MultiStark.baseToFp = claimFp idx d
+
+/-- Legacy (`v6`) predicate that `claimsBytes` decode to the single 10-word claim on `d`. -/
+def ClaimsFor8 (idx : ℕ) (d : Digest8) (claimsBytes : ByteArray) : Prop :=
+  ∃ c : Array Goldilocks, Wire.decodeClaims claimsBytes = some #[c] ∧
+    c.toList.map Ix.Cert.MultiStark.baseToFp = claimFp8 idx d
 
 /-- An Aiur field element as a CertiFRI Goldilocks element (both are the canonical
 representative below `p`). -/

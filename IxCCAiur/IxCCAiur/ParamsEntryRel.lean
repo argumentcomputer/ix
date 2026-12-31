@@ -37,7 +37,7 @@ open IxCC.AiurBackend.WitnessIO
   (ByteStreamRel DataByteListDesc DataByteListRel IxVMIOWorld
    streamToDataByteListName streamToDataByteListBody
    ixvmIo_read_byte_stream_sound ixvmIo_read_tag_sound ixvmIo_read_tag64_sound streamToDataByteList_sound)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 
 /-! ## Section 5: Heap Value Relations & Input-Direction `TVR` / `ValsOk` Bridges -/
 
@@ -889,22 +889,22 @@ theorem paramsRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : Features
                       .nil))))))
       · cases hCtor
 
-/-- **Full 9-argument entry bridge**: from `desc.matches P cert root = true`,
-`ParamsRel desc h p vp`, and `digestAllLt32 d`, constructs BOTH `TVRs` and `ValsOk`
-for `firEncParams P desc p :: firEncDigestArgs d`, plus confirms the root's return
+/-- **Full 17-argument entry bridge**: from `desc.matches P cert root = true`,
+`ParamsRel desc h p vp`, and `addr64AllLt32 d`, constructs BOTH `TVRs` and `ValsOk`
+for `firEncParams P desc p :: firEncAddr64Args d`, plus confirms the root's return
 representation satisfies `isFieldNat = true`. -/
 theorem paramsAndDigest_to_tvrs_valsOk {P : Program} {cert : ShapeCert}
     {root : FunId} {fd : Fun} (hfun : P.fun? root = some fd)
     {desc : ParamsDesc} (hdesc : desc.matches P cert root = true)
-    {h : Heap F} {p : VerifyParams} {vp : SourceValue F} {d : DigestWords}
+    {h : Heap F} {p : VerifyParams} {vp : SourceValue F} {d : Addr64}
     (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
-    (hParams : ParamsRel desc h p vp) (hDig : digestAllLt32 d) :
+    (hParams : ParamsRel desc h p vp) (hDig : addr64AllLt32 d) :
     TVRs P cert (scanFeatures P) h
       ((fd.params.map Prod.fst).map fun x => repOf P cert (scanFeatures P) ((cert.fn root).var x))
-      (firEncParams P desc p :: firEncDigestArgs d)
-      (vp :: (digestToFields (F := F) d).map .field) ∧
+      (firEncParams P desc p :: firEncAddr64Args d)
+      (vp :: (addr64ToFields (F := F) d).map .field) ∧
     ValsOk cert dummyEnc (cert.fn root).params
-      (firEncParams P desc p :: firEncDigestArgs d) ∧
+      (firEncParams P desc p :: firEncAddr64Args d) ∧
     (repOf P cert (scanFeatures P) (cert.fn root).ret).isFieldNat = true := by
   unfold ParamsDesc.matches at hdesc
   dsimp only at hdesc
@@ -923,7 +923,16 @@ theorem paramsAndDigest_to_tvrs_valsOk {P : Program} {cert : ShapeCert}
   | nil => rw [hpList] at hParamMatch; cases hParamMatch
   | cons shP rest0 =>
     rw [hpList] at hParamMatch
-    rcases rest0 with _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, _ | ⟨s4, _ | ⟨s5, _ | ⟨s6, _ | ⟨s7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
+    rcases rest0 with _ | ⟨s0, _ | ⟨s1, _ | ⟨s2, _ | ⟨s3, _ | ⟨s4, _ | ⟨s5, _ | ⟨s6, _ | ⟨s7,
+      _ | ⟨s8, _ | ⟨s9, _ | ⟨s10, _ | ⟨s11, _ | ⟨s12, _ | ⟨s13, _ | ⟨s14, _ | ⟨s15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
+    · cases hParamMatch
     · cases hParamMatch
     · cases hParamMatch
     · cases hParamMatch
@@ -933,11 +942,13 @@ theorem paramsAndDigest_to_tvrs_valsOk {P : Program} {cert : ShapeCert}
     · cases hParamMatch
     · cases hParamMatch
     · simp only [Bool.and_eq_true] at hParamMatch
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨hshP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩ := hParamMatch
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hshP, hs0⟩, hs1⟩, hs2⟩, hs3⟩, hs4⟩, hs5⟩, hs6⟩, hs7⟩,
+        hs8⟩, hs9⟩, hs10⟩, hs11⟩, hs12⟩, hs13⟩, hs14⟩, hs15⟩ := hParamMatch
       obtain ⟨hshPEq, hshPRep⟩ := dataShapeOk_sound hshP
       obtain ⟨hPTvr, hPVal⟩ :=
         paramsRel_to_tvr_valOk hBytes hDigD hBPair hBList hTPair hTList hPStruct hKeys hHints hParams
-      obtain ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩ := hDig
+      obtain ⟨⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩,
+              ⟨hw8, hw9, hw10, hw11, hw12, hw13, hw14, hw15⟩⟩ := hDig
       obtain ⟨t0, v0, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs0 hw0
       obtain ⟨t1, v1, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs1 hw1
       obtain ⟨t2, v2, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs2 hw2
@@ -946,13 +957,23 @@ theorem paramsAndDigest_to_tvrs_valsOk {P : Program} {cert : ShapeCert}
       obtain ⟨t5, v5, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs5 hw5
       obtain ⟨t6, v6, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs6 hw6
       obtain ⟨t7, v7, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs7 hw7
+      obtain ⟨t8, v8, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs8 hw8
+      obtain ⟨t9, v9, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs9 hw9
+      obtain ⟨t10, v10, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs10 hw10
+      obtain ⟨t11, v11, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs11 hw11
+      obtain ⟨t12, v12, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs12 hw12
+      obtain ⟨t13, v13, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs13 hw13
+      obtain ⟨t14, v14, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs14 hw14
+      obtain ⟨t15, v15, _⟩ := tvr_valOk_of_u32ShapeOk (owner := 0) (h := h) hs15 hw15
       refine ⟨?_, ?_, hRetFn⟩
-      · simp only [List.map_cons, List.map_nil, firEncDigestArgs, digestToFields, digestToNats]
+      · simp only [List.map_cons, List.map_nil, firEncAddr64Args, addr64ToFields, addr64ToNats]
         exact .cons (hshPRep.symm ▸ hPTvr)
-          (.cons t0 (.cons t1 (.cons t2 (.cons t3 (.cons t4 (.cons t5 (.cons t6 (.cons t7 .nil))))))))
-      · simp only [firEncDigestArgs, digestToNats, List.map_cons, List.map_nil]
+          (.cons t0 (.cons t1 (.cons t2 (.cons t3 (.cons t4 (.cons t5 (.cons t6 (.cons t7
+          (.cons t8 (.cons t9 (.cons t10 (.cons t11 (.cons t12 (.cons t13 (.cons t14 (.cons t15 .nil))))))))))))))))
+      · simp only [firEncAddr64Args, addr64ToNats, List.map_cons, List.map_nil]
         exact .cons (hshPEq.symm ▸ hPVal)
-          (.cons v0 (.cons v1 (.cons v2 (.cons v3 (.cons v4 (.cons v5 (.cons v6 (.cons v7 .nil))))))))
+          (.cons v0 (.cons v1 (.cons v2 (.cons v3 (.cons v4 (.cons v5 (.cons v6 (.cons v7
+          (.cons v8 (.cons v9 (.cons v10 (.cons v11 (.cons v12 (.cons v13 (.cons v14 (.cons v15 .nil))))))))))))))))
     · cases hParamMatch
 
 end ValueRelations

@@ -40,7 +40,7 @@ open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp baseToFp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.Aggr (ixAggrEntry)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -122,8 +122,8 @@ def SlotChildSpec (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
       c.2.2.size = Refine.ProofDes.szBatch 1 B ∧
       (Refine.ProofDes.szBatch 1 B < 2 ^ 40 →
         verifyBatchBytesPinnedWeak c.1 c.2.1 c.2.2 = true ∧
-        ∃ d : Digest8, ClaimsFor ap.verifyIdx d c.2.1 ∧ cd = digest32OfDigest8 d ∧
-          batchClaimsFp (pinnedBatchOf c.2.2).batch.preamble = [claimFp ap.verifyIdx d])
+        ∃ d : Digest8, ClaimsFor8 ap.verifyIdx d c.2.1 ∧ cd = digest32OfDigest8 d ∧
+          batchClaimsFp (pinnedBatchOf c.2.2).batch.preamble = [claimFp8 ap.verifyIdx d])
 
 /-- Verifier-gate upgrade of a recovered child `ByteNode` under `StaticPolicy`:
 recursive slots satisfy `RecursiveChildGates` up to an explicit two-element `B2M16`

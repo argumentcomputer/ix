@@ -85,7 +85,7 @@ open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark (Fp)
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq)
+open Ix.Cert.IxVMBridge (Digest8 ClaimsFor8 claimFp8 batchClaimsFp batchClaimsFp_eq)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 open WireBridgeG.MirrorStrict (verifyRootBytesStrictDerivedWeakG
@@ -1375,8 +1375,8 @@ private theorem runG_output {G : ByteOracleFn} {kb cb : ByteArray} {B : BatchPro
     (read : FixedBatch.ReadFacts cb B) (claim : checkClaim idx cb = true)
     (same : batchClaims B.headers = .cons c .nil) (eq : out = wordsV (aggrClaimDigest c 2))
     (run : WireBridgeG.FixedChild.RunG G kb cb (FixedBatch.encoded B)) :
-    ∃ d : Digest8, ClaimsFor idx d cb ∧ out = wordsV (digest32OfDigest8 d) ∧
-      batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp idx d] := by
+    ∃ d : Digest8, ClaimsFor8 idx d cb ∧ out = wordsV (digest32OfDigest8 d) ∧
+      batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble = [claimFp8 idx d] := by
   simp only [checkClaim, Bool.and_eq_true, beq_iff_eq] at claim
   obtain ⟨cs, hdec, hrel⟩ := readClaims_decodeClaims cb run.claimRead
   change ClaimsRel (claims cb) cs.toList at hrel
@@ -1384,7 +1384,7 @@ private theorem runG_output {G : ByteOracleFn} {kb cb : ByteArray} {B : BatchPro
   rcases cs with ⟨_ | ⟨row, _ | ⟨row', rs⟩⟩⟩
   · contradiction
   · set cl := (aggrOnlyClaim (claims cb)).claim
-    have hclFor : ClaimsFor idx (claimDigest cl 2) cb := by
+    have hclFor : ClaimsFor8 idx (claimDigest cl 2) cb := by
       refine ⟨row, hdec, ?_⟩
       rw [fieldWords_rel hrel.1, run.width]
       change (aggrClaimField cl 0 : Fp) :: (aggrClaimField cl 1 : Fp) ::
@@ -1394,7 +1394,7 @@ private theorem runG_output {G : ByteOracleFn} {kb cb : ByteArray} {B : BatchPro
     obtain ⟨a, ha, _, hcl⟩ := run.decoded
     have hpb : pinnedBatchOf (FixedBatch.encoded B) = a := by simp [pinnedBatchOf, ha]
     have hpre : batchClaimsFp (pinnedBatchOf (FixedBatch.encoded B)).batch.preamble =
-        [claimFp idx (claimDigest cl 2)] := by
+        [claimFp8 idx (claimDigest cl 2)] := by
       obtain ⟨row₁, hd₁, he₁⟩ := hclFor
       have heq := Option.some.inj (hcl.symm.trans hd₁)
       rw [hpb, batchClaimsFp_eq, heq]
@@ -1479,8 +1479,8 @@ def ChildG (G : ByteOracleFn) (kb : ByteArray) (ap : AllowedParams64) (ad : Dige
         WireBridgeG.FixedChild.acceptsG G kb c p = true ∧
         WireBridgeG.FixedChild.verifyBatchBytesPinnedWeakOf G kb c p = true ∧
         (∀ e ∈ Oracle.CallsLog.runGTrace G kb p, e ∈ log) ∧
-        ∃ d : Digest8, ClaimsFor ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
-          batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp ap.verifyIdx d])
+        ∃ d : Digest8, ClaimsFor8 ap.verifyIdx d c ∧ od = digest32OfDigest8 d ∧
+          batchClaimsFp (pinnedBatchOf p).batch.preamble = [claimFp8 ap.verifyIdx d])
 
 /-- Oracle-parametric twin of `Refine.Aggr.FixedDispatch.recursive`, yielding the 64-byte `B2M16`
 recursive-child witness with `verifyBatchBytesCoreG`, query-log inclusion, and weak pinned

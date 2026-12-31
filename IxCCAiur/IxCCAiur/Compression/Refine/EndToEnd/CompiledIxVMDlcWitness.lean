@@ -891,7 +891,7 @@ section ConcreteFibDlcEvents
 open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.P3.ByteOracle
 open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
 open IxCCAiur.Frontend.CompiledEndToEnd (FrontendIxVMComposedConclusion)
 open Refine.EndToEnd.CompiledIxVMAggrE2E Refine.EndToEnd.CompiledIxVMDlcOuterE2E
@@ -1041,7 +1041,7 @@ def FrontendPcdFibDlcVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (ch : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
   PcdFibDlcVSetFails hΩ vkDigest kA kV idxV ch n₀ d l ∨
-  (∃ (dF : Digest8) (p : List ℕ) (n : ByteNode) (dV : Digest8),
+  (∃ (dF : Digest16) (p : List ℕ) (n : ByteNode) (dV : Digest16),
     ClaimsFor entryIdxF dF claimsF ∧
     p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧ IsVmNode kA kV n ∧
     ClaimsFor idxV dV n.2.1 ∧
@@ -1103,7 +1103,7 @@ theorem pcdFibDlcRootFails_of_forged_fib_5_6 (hΩ : Ix.Kernel.VSet.OmegaUniverse
         (dig : StarkWire.Digest32Words),
         AggregateSpec.TreeUsesChild tW w ∧
         AggregateSpec.ChildDigestAccepted 0 ap allowedDig w dig ∧
-        ∀ dd : Digest8, IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd = dig →
+        ∀ dd : Digest16, digest32OfDigest16 dd = dig →
           ¬ IxVMVSetFullLeafConclusion hΩ dd)
     (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig =
       .dynamicLinkStmt (fibDlcBridgedStmt vkDigest 5 6 bridge)) :
@@ -1131,7 +1131,7 @@ theorem frontendPcdFibDlcVSetFails_not_equiv_fullFails
     (vkDigest : _root_.Address) {entryIdxF : ℕ} {claimsF : ByteArray}
     {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
     {n₀ : ByteNode} {d : ℕ} {l : Log ByteAns}
-    {dF dV : Digest8} {p : List ℕ} {n : ByteNode}
+    {dF dV : Digest16} {p : List ℕ} {n : ByteNode}
     (hNotFull : ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV ch n₀ d l)
     (hclF : ClaimsFor entryIdxF dF claimsF)
     (hp : p.length ≤ d) (hn : nodeAt ch l n₀ p = some n)
@@ -1161,7 +1161,7 @@ open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
-open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
+open Ix.Cert.IxVMBridge (Digest8 Digest16 ClaimsFor callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth
@@ -1176,7 +1176,7 @@ open IxCC.AiurBackend.Driver
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
-open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields8B)
+open IxCCAiur.IxVM.CompiledChain (AcceptedBatchInWithCap rootChecksFields16B)
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
 open IxCCAiur.Frontend.CompiledEndToEnd
   (CertifiedFrontendLinkedBelow CompiledElabIxonLiteConclusion FrontendIxVMComposedConclusion)
@@ -1212,11 +1212,12 @@ variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx
   none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
   ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
     [encVerifyParams transCIds p,
-     .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-    .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+     .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+    .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1233,7 +1234,7 @@ variable (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
 variable (hsV : kV.toPinnedSystem = some sysV)
 variable (hdecV : decodeKey vkV = some kV)
 variable (hfixedV : Pinned.noFixedOk kV = false)
-variable (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+variable (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
 variable (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
 variable (hDepthCap :
   groupedCallDepth rowCap
@@ -1605,7 +1606,7 @@ variable (hkeyF : Pinned.keyOk keyF = true)
 variable (hbaseF : Pinned.keyedBaseOk keyF = true)
 variable (hplainF : Pinned.keyedPlainOk keyF = true)
 variable (hfixedF : Pinned.noFixedOk keyF = false)
-variable (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+variable (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
 variable (hpinF : checkCompiledIxVMKeyPin certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF = true)
 variable (hTF : fixedTraceOk sysF
   (FixedTables.fixedTrace sysF
@@ -1906,11 +1907,12 @@ variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx
   none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
 variable (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
-variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+variable (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15 : Nat),
   ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
     [encVerifyParams transCIds p,
-     .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-    .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+     .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7,
+         .lit d8, .lit d9, .lit d10, .lit d11, .lit d12, .lit d13, .lit d14, .lit d15] =
+    .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15)))
 variable {bindSlope bindSlack maxDepth : Nat}
 variable (c23 : CertifiedBindings23Cert (functionsOnly l.firWork) l.lowered.cert l.bigNatPlan
   l.prepared.environment.source bindSlope bindSlack maxDepth)
@@ -1928,7 +1930,7 @@ variable (hkV : formalKeyOfCertOf certV exV idxV = .ok kV)
 variable (hsV : kV.toPinnedSystem = some sysV)
 variable (hdecV : decodeKey vkV = some kV)
 variable (hfixedV : Pinned.noFixedOk kV = false)
-variable (hrootV : rootChecksFields8B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
+variable (hrootV : rootChecksFields16B certV (callableIndexFast (certBytecodeOf certV exV)) idxV = true)
 variable (hpinV : checkCompiledIxVMKeyPin certV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
 variable (hDepthCap :
   groupedCallDepth rowCap
@@ -2298,7 +2300,7 @@ variable (hkeyF : Pinned.keyOk keyF = true)
 variable (hbaseF : Pinned.keyedBaseOk keyF = true)
 variable (hplainF : Pinned.keyedPlainOk keyF = true)
 variable (hfixedF : Pinned.noFixedOk keyF = false)
-variable (hrootF : rootChecksFields8B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
+variable (hrootF : rootChecksFields16B certF (callableIndexFast (certBytecodeOf certF exF)) entryIdxF = true)
 variable (hpinF : checkCompiledIxVMKeyPin certF exF pkgBytesF vkBytesF srcBytesF pinnedPkgF pinnedVkF = true)
 variable (hTF : fixedTraceOk sysF
   (FixedTables.fixedTrace sysF
