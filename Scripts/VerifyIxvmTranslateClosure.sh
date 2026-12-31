@@ -16,6 +16,7 @@
 #   5. Kernel-check `All.lean` (`-DmaxHeartbeats=40000000`) and `RootUse.lean`
 #      (`-DwarningAsError=true`, checking all `CompiledIxVMClosureManifest.roots`
 #      discharges and `#guard_msgs in #print axioms` fences).
+#      Strictly replay every generated module before accepting the translation.
 #   6. Run `CheckAll` (`agrees`, `root_arity_17`, `front_ctors_ok`, `translator_binding_ok`)
 #      natively inside `$WORKDIR/bin/ixvm-translate-check-all` (or via `lean --run`).
 #
@@ -41,7 +42,7 @@
 #   --parts N                Number of Data parts (default: 12)
 #   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: 12)
 #   --interpreted-check-all  Run CheckAll.lean with `lean --run` instead of native link
-#   --skip-check-all         Skip step 6 (CheckAll)
+#   --skip-check-all         Check translation only. Reports pass=0 and cannot install.
 #   --install-lake           Install generated sources under `IxTranslateClosure.*`
 #                            in `IxCCAiur/.lake/translate-closure/` and build via
 #                            `lake -d IxCCAiur build IxTranslateClosure` so downstream
@@ -106,6 +107,11 @@ while [ $# -gt 0 ]; do
       exit 2 ;;
   esac
 done
+
+if [ "${INSTALL_LAKE}" = 1 ] && [ "${SKIP_CHECK_ALL}" = 1 ]; then
+  echo "error: --install-lake requires CheckAll" >&2
+  exit 2
+fi
 
 if [ -z "${MODE}" ]; then
   case "${ROOT}" in
@@ -312,10 +318,18 @@ elif [ -f "${IXCC_AIUR_RSP}" ] && [ -x "${CLANG_BIN}" ]; then
     -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/Tool.olean" \
     -c "${WORKDIR}/ir/Tool.c" \
     "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/Tool.lean"
+  # Dump imports IxCC.Src.Load, which the main driver may not import.
+  # Compile its generated C in the private directory if Lake omitted the
+  # object from the driver's response file.
+  load_object=""
+  if ! grep -Fq '/IxCC/Src/Load.c.o.export"' "${IXCC_AIUR_RSP}"; then
+    load_object="$WORKDIR/ir/Load.c.o"
+    clang_compile -O3 "$REPO_ROOT/IxCC/.lake/build/ir/IxCC/Src/Load.c" "$load_object"
+  fi
   clang_compile -O3 "${WORKDIR}/ir/Dump.c"  "${WORKDIR}/ir/Dump.c.o"
   clang_compile -O3 "${WORKDIR}/ir/Front.c" "${WORKDIR}/ir/Front.c.o"
   clang_compile -O3 "${WORKDIR}/ir/Tool.c"  "${WORKDIR}/ir/Tool.c.o"
-  python3 - "${IXCC_AIUR_RSP}" "${WORKDIR}/ixvm-translate.rsp" "${WORKDIR}" <<'PY'
+  python3 - "${IXCC_AIUR_RSP}" "${WORKDIR}/ixvm-translate.rsp" "${WORKDIR}" "$load_object" <<'PY'
 import sys
 rsp_in, rsp_out, workdir = sys.argv[1], sys.argv[2], sys.argv[3]
 lines = open(rsp_in).read().splitlines()
@@ -326,6 +340,8 @@ for l in lines:
         out.append(f'"{workdir}/ir/Tool.c.o"')
         out.append(f'"{workdir}/ir/Front.c.o"')
         out.append(f'"{workdir}/ir/Dump.c.o"')
+        if sys.argv[4]:
+            out.append(f'"{sys.argv[4]}"')
         replaced = True
     else:
         out.append(l)
@@ -387,6 +403,19 @@ cp "${BOX_DIR}/CheckAll.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lea
   fi
   awk -F'\t' '{ printf "ixcc_one IxccAll \"%s\" %s\n", $1, $2 }' "${WORKDIR}/data/order.tsv"
   echo ""
+  if [ "${MODE}" = "ixvm" ] && [ "${ROOT}" = "IxCCAiur.IxVM.verify" ]; then
+    cat <<'LEAN'
+-- ixcc_one logs a failed translation instead of throwing. Require actual body
+-- theorems for the literal branches that need the positive decision equation.
+run_cmd do
+  let env := (← Lean.getEnv).toKernelEnv
+  for name in [`IxccAll.sat.Ix.Kernel.crumbOfNat.match_1.l1,
+      `IxccAll.sat.IxCCAiur.IxVM.B2M16Linear.xorCrumb.match_1.l1,
+      `IxccAll.sat.IxCCAiur.IxVM.ClaimVerify.natBit.match_1.l1] do
+    unless (env.find? name).any (· matches .thmInfo _) do
+      throwError "Missing literal matcher translation theorem {name}"
+LEAN
+  fi
   echo "ixcc_axioms IxccAll"
   sed -e "s/IxCCAiur\.IxVM\.verify/${ROOT}/g" "${BOX_DIR}/Root.lean.in"
 } > "${WORKDIR}/src/IxCCAiur/Translate/All.lean"
@@ -433,7 +462,7 @@ echo "[5/6] Kernel-checking All.lean (-DmaxHeartbeats=40000000)..."
 set +e
 LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
   -R "${WORKDIR}/src" \
-  -DmaxHeartbeats=40000000 \
+  -DwarningAsError=true -DmaxHeartbeats=40000000 \
   -o "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" \
   "${WORKDIR}/src/IxCCAiur/Translate/All.lean" \
   > "${WORKDIR}/logs/all.out" 2>&1
@@ -446,7 +475,7 @@ echo "      All.lean rc=${RC_ALL} in $((T5 - T4))s"
 cat "${WORKDIR}/logs/all.classes"
 
 RC_USE=1
-if [ -f "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" ]; then
+if [ "$RC_ALL" = 0 ] && [ -f "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" ]; then
   echo "      Kernel-checking RootUse.lean (-DwarningAsError=true)..."
   set +e
   LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
@@ -459,8 +488,25 @@ if [ -f "${WORKDIR}/lib/lean/IxCCAiur/Translate/All.olean" ]; then
   set -e
   if (( RC_USE != 0 )); then tail -60 "${WORKDIR}/logs/rootuse.out" >&2; fi
 fi
+echo "      RootUse.lean rc=${RC_USE} in $(($(date +%s) - T5))s"
+
+# Check serialized declarations independently, including unused declarations.
+# A failed kernel insertion can otherwise leave a recovery axiom outside the
+# root theorem's transitive dependencies.
+RC_REPLAY=1
+if [ "$RC_ALL" = 0 ] && [ "$RC_USE" = 0 ]; then
+  replay_modules=()
+  for i in $(seq 1 "${PARTS}"); do
+    replay_modules+=("IxCCTranslate.Closure.Data${i}")
+  done
+  replay_modules+=(IxCCTranslate.Closure.Data IxCCTranslate.Closure.Hand
+    IxCCAiur.Translate.All IxCCAiur.Translate.RootUse IxCCAiur.Translate.CheckAll)
+  RC_REPLAY=0
+  LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" --run "${REPO_ROOT}/Scripts/KernelReplay.lean" \
+    --worker-strict "${replay_modules[@]}" > "${WORKDIR}/logs/replay.out" 2>&1 || RC_REPLAY=$?
+  cat "${WORKDIR}/logs/replay.out"
+fi
 T6="$(date +%s)"
-echo "      RootUse.lean rc=${RC_USE} in $((T6 - T5))s"
 
 # ---------------------------------------------------------------------------
 # Stage 6: Run CheckAll (agrees, root_arity_17, front_ctors_ok, translator_binding_ok)
@@ -486,6 +532,7 @@ roots = [
     os.path.join(repo, ".lake", "kernel", "ir"),
     os.path.join(repo, "IxVM_A", ".lake", "build", "ir"),
     os.path.join(repo, "MultiStark", ".lake", "build", "ir"),
+    os.path.join(repo, "vendor", "Blake3", ".lake", "build", "ir"),
     os.path.join(os.path.dirname(repo), "Cryptix", ".lake", "build", "ir"),
     os.path.join(os.path.dirname(repo), "Cryptix", "Proofs", ".lake", "build", "ir"),
     os.path.join(workdir, "ir"),
@@ -563,6 +610,7 @@ flags = [l.strip() for l in open(rsp_in) if l.strip() and not l.strip().endswith
 extra_libs = []
 for lib in (
     os.path.join(repo, ".lake", "build", "lib", "libix_ffi_default.a"),
+    os.path.join(repo, "vendor", "Blake3", "rust", "target", "release", "libblake3_rs.a"),
     os.path.join(repo, ".lake", "packages", "Blake3", "rust", "target", "release", "libblake3_rs.a"),
 ):
     if os.path.exists(lib):
@@ -614,9 +662,18 @@ if [ "${SKIP_CHECK_ALL}" = 0 ]; then
   CTORS_OK="$(grep -c "^front_ctors_ok: true$" "${WORKDIR}/logs/checkall.out" || true)"
   BIND_OK="$(grep -c "^translator_binding_ok: true$" "${WORKDIR}/logs/checkall.out" || true)"
 else
-  AGREES_OK=1; ARITY_OK=1; CTORS_OK=1; BIND_OK=1
+  AGREES_OK=0; ARITY_OK=0; CTORS_OK=0; BIND_OK=0
 fi
 
+# Keep a development translation-only check separate from release evidence.
+checks_passed() {
+  [ "$RC_REPLAY" = 0 ] && {
+    [ "$SKIP_CHECK_ALL" = 1 ] || {
+      [ "$AGREES_OK" -ge 1 ] && [ "$ARITY_OK" -ge 1 ] &&
+        [ "$CTORS_OK" -ge 1 ] && [ "$BIND_OK" -ge 1 ]
+    }
+  }
+}
 PASS=0
 if [ "${MODE}" = "frontend" ]; then
   RUNTRANS_GUARD="$(grep -c "#print axioms IxccAll.frontend_root_runTrans_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
@@ -625,11 +682,10 @@ if [ "${MODE}" = "frontend" ]; then
   if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
      && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
      && [ "${ROOT_GUARD}" -ge 1 ] && [ "${RUNTRANS_GUARD}" -ge 1 ] && [ "${AGREE_GUARD}" -ge 1 ] && [ "${GATE_GUARD}" -ge 1 ] \
-     && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
-     && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
+     && checks_passed; then
     PASS=1
   fi
-  SUMMARY="mode=frontend root=${ROOT} rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} runtrans_guard=${RUNTRANS_GUARD} agree_guard=${AGREE_GUARD} gate_guard=${GATE_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="mode=frontend root=${ROOT} rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} runtrans_guard=${RUNTRANS_GUARD} agree_guard=${AGREE_GUARD} gate_guard=${GATE_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 else
   CD3_GUARD="$(grep -c "#print axioms IxccAll.cd3RootAgreement" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   H10_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_sound_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
@@ -645,13 +701,19 @@ else
      && [ "${H10_GUARD}" -ge 1 ] && [ "${H10_VSET_GUARD}" -ge 1 ] \
      && [ "${E2E_GUARD}" -ge 1 ] && [ "${BITS123_GUARD}" -ge 1 ] && [ "${BITS124_GUARD}" -ge 1 ] \
      && [ "${GATE_S_GUARD}" -ge 1 ] && [ "${GATE_T_GUARD}" -ge 1 ] \
-     && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
-     && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
+     && checks_passed; then
     PASS=1
   fi
-  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} gate_s_guard=${GATE_S_GUARD} gate_t_guard=${GATE_T_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} gate_s_guard=${GATE_S_GUARD} gate_t_guard=${GATE_T_GUARD} agrees=${AGREES_OK} arity17=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 fi
-echo "${SUMMARY}" | tee "${WORKDIR}/logs/summary.env"
+DIAGNOSTICS="$(grep -ac '^ixcc_fail' "${WORKDIR}/logs/all.out" || true)"
+SUMMARY+=" rc_replay=${RC_REPLAY} translation_failures=${DIAGNOSTICS} skip_check_all=${SKIP_CHECK_ALL}"
+if [ "$SKIP_CHECK_ALL" = 1 ]; then
+  echo "${SUMMARY} pass=0 translation_only_pass=${PASS}" | tee "${WORKDIR}/logs/summary.env"
+  test "$PASS" = 1
+  exit
+fi
+echo "${SUMMARY} pass=${PASS}" | tee "${WORKDIR}/logs/summary.env"
 
 if [ "${PASS}" = 1 ] && [ "${INSTALL_LAKE}" = 1 ] && [ "${MODE}" != "frontend" ]; then
   LAKE_STAGE="${REPO_ROOT}/IxCCAiur/.lake/translate-closure/IxTranslateClosure"
