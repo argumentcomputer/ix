@@ -141,10 +141,12 @@ pub fn v7_params_label(params: V7Parameters) -> &'static str {
     "arity16 (lb=3, mla=4, lfp=8)"
   } else if params == V7Parameters::INNER_HIGH_ARITY_DEFAULT {
     "arity8 (lb=3, mla=3, lfp=8)"
-  } else if params == V7Parameters::INNER_DEFAULT {
-    "inner (lb=3, mla=1, lfp=0)"
   } else if params == V7Parameters::INNER_LB4_DEFAULT {
-    "inner-lb4 (lb=4, mla=1, lfp=0)"
+    "inner-lb4 (lb=4, mla=4, lfp=8)"
+  } else if params == V7Parameters::RETIRED_BINARY_LB3 {
+    "retired-binary-lb3 (lb=3, mla=1, lfp=0)"
+  } else if params == V7Parameters::RETIRED_BINARY_LB4 {
+    "retired-binary-lb4 (lb=4, mla=1, lfp=0)"
   } else if params == V7Parameters::EP1_DEFAULT {
     "ep1 (lb=4, mla=3, lfp=8)"
   } else {
@@ -695,7 +697,7 @@ impl V7System {
       );
     }
     let (resolved_entry, payload) = if ixvm::is_ixvm_entry(entry) {
-      if args.len() != 16 {
+      if args.len() != 16 || args.iter().any(|&w| w > u64::from(u32::MAX)) {
         return Err("expected sixteen digest words".into());
       }
       let resolved =
@@ -708,15 +710,10 @@ impl V7System {
     } else if entry == V7_AGGR_ENTRY
       || crate::request::RECURSIVE_ENTRIES.contains(&entry)
     {
-      let expected = if entry == "MultiStark::verify_multi_stark_proof" {
-        16
-      } else {
-        32
-      };
-      if args.len() != expected {
-        return Err(format!(
-          "expected a recursive entrypoint with {expected} public digest words"
-        ));
+      if args.len() != 32 || args.iter().any(|&w| w > u64::from(u32::MAX)) {
+        return Err(
+          "expected a recursive entrypoint with 32 public digest words".into(),
+        );
       }
       let body =
         proof.strip_prefix(crate::aggregate::AGGR_V7_MAGIC).unwrap_or(proof);
@@ -2068,6 +2065,54 @@ mod tests {
   }
 
   #[test]
+  fn v7_proof_binds_every_public_digest_limb() {
+    use stark_verifier::v7::b2m16_digest_words;
+    let allowed = b"test allowed programs";
+    let statement = b"test statement";
+    for (prog, entry, words) in [
+      (
+        synthetic_ixvm_leaf_program(),
+        "verify_claim",
+        b2m16_digest_words(statement).to_vec(),
+      ),
+      (
+        synthetic_aggr_child_program(),
+        "ix_aggr_stub",
+        v7_aggr_args(allowed, statement),
+      ),
+    ] {
+      // Small synthetic circuits exercise public input binding even when
+      // IX_AGGR_V7_ARTIFACT is unavailable. Never emit a release envelope.
+      let system = V7System::prepare_below_floor(
+        &prog,
+        V7Parameters {
+          num_queries: 4,
+          query_proof_of_work_bits: 0,
+          ..V7Parameters::INNER_ARITY16_DEFAULT
+        },
+      )
+      .unwrap();
+      let args: Vec<_> = words.iter().copied().map(Val::from_u64).collect();
+      let record = prog.checked().execute(entry, args.clone()).unwrap();
+      let proven = system.prove_record(&record, entry, &args, &[]).unwrap();
+      system.verify_proof(entry, &args, &[], &proven.proof).unwrap();
+      assert!(
+        system
+          .verify_proof(entry, &args[..args.len() / 2], &[], &proven.proof)
+          .is_err()
+      );
+      for (i, &word) in words.iter().enumerate() {
+        let mut bad = args.clone();
+        bad[i] = Val::from_u64(word ^ 1);
+        assert!(
+          system.verify_proof(entry, &bad, &[], &proven.proof).is_err(),
+          "{entry} ignored public argument {i}"
+        );
+      }
+    }
+  }
+
+  #[test]
   fn v7_live_two_leaf_recursive_aggr_and_v7zk_outer() {
     let Ok(artifact_path) = std::env::var("IX_AGGR_V7_ARTIFACT") else {
       eprintln!(
@@ -2809,7 +2854,7 @@ mod tests {
 
     assert!(v7_params_label(V7Parameters::INNER_ARITY16_DEFAULT).contains("mla=4"));
     assert!(v7_params_label(V7Parameters::INNER_HIGH_ARITY_DEFAULT).contains("mla=3"));
-    assert!(v7_params_label(V7Parameters::INNER_DEFAULT).contains("mla=1"));
+    assert!(v7_params_label(V7Parameters::RETIRED_BINARY_LB3).contains("mla=1"));
 
     let gib = 1u64 << 30;
     // CPU auto-sizing stays bounded by DEFAULT_V7_SHARD_MAX_CELLS and host RAM.

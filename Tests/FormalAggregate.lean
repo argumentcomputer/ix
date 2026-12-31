@@ -2,23 +2,24 @@ import Tests.FormalAdvice
 import Ix.Aiur.Invocation
 import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
-/-! Execute every aggregation shape, 0 to 16 (wraps, flat and structural pairs,
-range sums, binding discharge, cross-binding joins and catalog joins), and the
-invalid shape 17, against small real STARK children, with negative cases for
+/-! Execute every aggregation shape, 0 to 20 (wraps, flat and structural pairs,
+range sums, binding discharge, cross-binding, catalog, dynamic linking,
+evaluation discharge and four-child joins), and the
+invalid shape 21, against small real STARK children, with negative cases for
 each binding the shapes check. The stand-in keys deliberately accept arbitrary
 digests; only the production aggregator's bindings and fold relation are under
 test.
 
 Alongside the cases, dump the Lean reference streams of every shape the
-aggregate controller proves (wraps, pairs, binding discharge and catalog
-joins) to `<path>.streams.json` for `streams_parity`. The catalog plan dumped
+aggregate controller proves (wraps, pairs, quads, binding discharge and
+catalog joins) to `<path>.streams.json` for `streams_parity`. The catalog plan dumped
 there is for stream parity only: its members carry placeholder role binding
 sections, so its joins are not run through the circuit. -/
 open Lean Aggr Ix.Cli Ix.Cli.FormalAggregate Ix.Cli.FormalAdvice
 
 private def fixture (dir : System.FilePath) (args : Array Aiur.G) : IO Unit := do
   IO.FS.withTempFile fun h path => do
-    h.write (FormalAiur.invocation args default "MultiStark::verify_multi_stark_proof")
+    h.write (FormalAiur.invocation args default "MultiStark::ix_aggr_v7")
     h.flush
     FormalAiur.command "target/release/examples/claim_fixture" #[path.toString, dir.toString]
 
@@ -26,8 +27,9 @@ private def fixture (dir : System.FilePath) (args : Array Aiur.G) : IO Unit := d
 whose public input is the child's outer claim. -/
 private def standIn (ctx : Keys) (dir : System.FilePath) (kind : ChildKind)
     (claim : Ix.Claim) : IO Ixon.Proof := do
-  fixture dir ((outerClaim ctx kind claim).extract 2 18)
-  let magic := (if kind == .ixvm then "IXAIUR2\x00" else "IXAGGR2\x00").toUTF8
+  let row := outerClaim ctx kind claim
+  fixture dir (row.extract 2 row.size)
+  let magic := (if kind == .ixvm then "IXV7LF0\x00" else "IXV7AG0\x00").toUTF8
   return { claim, proof := magic ++ (← IO.FS.readBinFile (dir / "proof.bin")) }
 
 private def node (ctx : Keys) (dir : System.FilePath) (kind : ChildKind)
@@ -69,36 +71,47 @@ private def rejectionReasons : List (String × String) := [
   ("pair refuses a claim preimage byte out of range", "StarkIO::read_byte_stream"),
   ("pair refuses a verifying-key byte out of range", "StarkIO::read_byte_stream"),
   ("shape 13 rejects a child that validates its binding",
-    "aggr discharge: the claim does not assume its binding"),
+    "aggr v7 discharge: the claim does not assume its binding"),
   ("shape 13 rejects a binding claim for another binding",
-    "aggr discharge: the binding claim is for another binding"),
+    "aggr v7 discharge: the binding claim is for another binding"),
   ("shape 13 rejects an output that still assumes the binding",
-    "aggr: claims differ in whether they assume their binding"),
+    "aggr v7: claims differ in whether they assume their binding"),
   ("shape 13 rejects an output for other subjects",
-    "aggr discharge: output subject root differs from the child's"),
+    "aggr v7 discharge: output subject root differs from the child's"),
   ("shape 15 rejects a member of another literal class",
-    "aggr cross-binding: the bindings' literal classes differ"),
+    "aggr v7 cross-binding: the bindings' literal classes differ"),
   ("shape 15 rejects a member with an incomplete binding",
-    "aggr cross-binding: the binding does not bind every role"),
+    "aggr v7 cross-binding: the binding does not bind every role"),
   ("shape 15 rejects a member that assumes its binding",
-    "aggr cross-binding: the claim assumes its binding"),
-  ("shape 15 rejects an output under another class", "aggr: claims differ in binding hash"),
+    "aggr v7 cross-binding: the claim assumes its binding"),
+  ("shape 15 rejects an output under another class", "aggr v7: claims differ in binding hash"),
   ("shape 15 rejects an output that drops the literal class validator",
-    "aggr: claims differ in whether they assume their binding"),
-  ("flat pair rejects claims under two bindings", "aggr: claims differ in binding hash"),
-  ("shape 16 rejects an output missing a member", "aggr: subject union mismatch"),
-  ("shape 16 rejects a conditional member claim", "aggr catalog: a member claim has assumptions"),
+    "aggr v7: claims differ in whether they assume their binding"),
+  ("flat pair rejects claims under two bindings", "aggr v7: claims differ in binding hash"),
+  ("shape 16 rejects an output missing a member", "aggr v7: subject union mismatch"),
+  ("shape 16 rejects a conditional member claim", "aggr v7 catalog: a member claim has assumptions"),
   ("shape 16 rejects a member that assumes its binding",
-    "aggr catalog: a member claim assumes its binding"),
-  ("shape 16 rejects a binding claim as a member", "aggr: claim is not Catalog"),
+    "aggr v7 catalog: a member claim assumes its binding"),
+  ("shape 16 rejects a binding claim as a member", "aggr v7: claim is not Catalog"),
   ("shape 16 rejects a catalog child without its members tree",
-    "Aggregation::aggr_load_canonical_tree")]
+    "AggregationV7::aggr_load_canonical_tree"),
+  ("shape 17 rejects another external key", "statement vkDigest does not match external VK"),
+  ("shape 17 rejects another certificate", "bridge cert claim digest does not match certConst"),
+  ("shape 17 rejects unsupported codec", "unsupported codec"),
+  ("shape 17 rejects wrong partition of the same words", "requires 8 pub_inputs words"),
+  ("shape 18 rejects changed linked tree", "singleton linked circuits root mismatch"),
+  ("shape 18 rejects dropping the linked validator", "full Mode 2 discharge validator mismatch"),
+  ("shape 19 rejects nonbinary fourth kind", "child 3 kind must be 0 or 1"),
+  ("shape 20 rejects nonbinary fourth kind", "child 3 kind must be 0 or 1"),
+  ("shape 19 rejects wrong subject root", "aggr_assert_disjoint_union"),
+  ("shape 20 rejects wrong subject root", "output subject root mismatch"),
+  ("shape 20 rejects a discharge against the assuming child", "must precede first assuming child")]
 
 private def test (ctx : Keys) (label : String) (bytes : ByteArray) (io : Aiur.IOBuffer)
     (accept : Bool := true) : Ix.AiurInvocation.Case :=
   { label := label, accept := accept,
     rejectsWith := (if accept then none else rejectionReasons.lookup label),
-    invocation := FormalAiur.invocation (pubInput ctx.allowed bytes) io "MultiStark::ix_aggr" }
+    invocation := FormalAiur.invocation (pubInput ctx.allowed bytes) io "MultiStark::ix_aggr_v7" }
 
 /-- `bytes` as elements, with the first four-byte word whose second byte is
 nonzero shifted out of byte range: its first element raised by 256 and its
@@ -132,12 +145,16 @@ private def pairAdvice (ctx : Keys) (shape : Nat) (l r : Node) (output : Ix.Clai
 /-- A complete role table binding every role to a placeholder address, with
 the roles of `rebind` bound elsewhere (`tag`). Rebinding `Nat.land` keeps the
 literal class; rebinding `Char.ofNat`, a class role, changes it. -/
-private def tableOf (rebind : List Ix.Kernel.Role) (tag : String) (drop : Bool := false) :
-    ByteArray :=
+private def tableOf (rebind : List Ix.Kernel.Role) (tag : String) (drop : Bool := false)
+    (withEvidence : Bool := false) : ByteArray :=
   let bound := Ix.Kernel.Role.all.toArray.map fun r =>
     (r, Address.blake3 (if rebind.contains r then s!"{tag} {r.leanName}"
       else s!"bound {r.leanName}").toUTF8)
-  Ix.Kernel.RoleTable.toBytes { version := Ix.Kernel.specVersion, evidence := #[]
+  let evidence : Array (Ix.Kernel.Role × Array (Ix.Kernel.Evidence Address)) :=
+    if withEvidence then
+      #[(.natLand, #[.defeq, .proof (Address.b2m16 "evidence".toUTF8)])]
+    else #[]
+  Ix.Kernel.RoleTable.toBytes { version := Ix.Kernel.specVersion, evidence
                                 bound := if drop then bound.pop else bound }
 
 /-- Bounded concurrency for independent `claim_fixture` provers. -/
@@ -167,11 +184,11 @@ private def bindingShapeCases (ctx : Keys) (dir : System.FilePath)
   let assumedLeft : CheckEnvTrees := { left with ctx := assumedCtx }
   let assumedRight : CheckEnvTrees := { right with ctx := assumedCtx }
   -- ── claims under different role bindings (shapes 15–16) ──
-  -- `tableA` and `tableB` bind every role and differ only in `Nat.land`, so
-  -- they have one literal class; `tableC` also rebinds `Char.ofNat`, a class
-  -- role, so its class differs; `incomplete` leaves a role unbound.
+  -- A and B differ in Nat.land and in the evidence suffix. Neither change
+  -- affects their literal class. C rebinds Char.ofNat, a class role.
+  -- The incomplete table leaves one role unbound.
   let tableA := tableOf [] "a"
-  let tableB := tableOf [.natLand] "b"
+  let tableB := tableOf [.natLand] "b" (withEvidence := true)
   let tableC := tableOf [.natLand, .charOfNat] "c"
   let incomplete := tableOf [] "a" (drop := true)
   let klass ← IO.ofExcept (Ix.ClaimContext.literalClassOfBytes tableA)
@@ -315,6 +332,135 @@ private def bindingShapeCases (ctx : Keys) (dir : System.FilePath)
     throw (IO.userError "catalog plans do not keep incomplete bindings out of the class folds")
   return (tests, streams)
 
+/-- The external circuit and the two eval children use the regular v7
+fixture prover. The eval and dynamic-link wires are separate from Ix.Claim. -/
+private def proveRow (dir : System.FilePath) (row : Array Aiur.G) : IO ByteArray := do
+  fixture dir (row.extract 2 row.size)
+  unless (← IO.FS.readBinFile (dir / "claims.bin")) == MultiStark.serializeClaims #[row] do
+    throw (IO.userError "fixture prover disagrees with the requested public row")
+  IO.FS.readBinFile (dir / "proof.bin")
+
+open Ix.DynamicLink in
+private def linkCases (ctx : Keys) (dir : System.FilePath) (cert : Node) :
+    IO (Array Ix.AiurInvocation.Case) := do
+  let cc := cert.statement.ctx
+  let certBytes := Ix.Claim.ser cert.wrapper.claim
+  let circuit : CircuitRef := ⟨Address.b2m16 ctx.ixvm.key, ctx.ixvm.index.toUInt64⟩
+  let leaf : EvalAssumption :=
+    { lhs := Address.b2m16 "input".toUTF8, rhs := Address.b2m16 "output".toUTF8,
+      typ := Address.b2m16 "type".toUTF8, circuit? := some circuit }
+  let binding : BridgeBinding :=
+    { spec := cc.spec, binding := cc.binding, targetConst := Address.b2m16 "target".toUTF8,
+      codec := .ixonAddrPair, certConst := Address.b2m16 certBytes }
+  let stmt : DynamicLinkStatement :=
+    { circuit, pubInputs := packAddressU64s leaf.lhs, pubOutputs := packAddressU64s leaf.rhs,
+      bridge? := some binding }
+  let evalTree := (Ix.AssumptionTree.canonical #[leaf.address]).get!
+  let child : EvalAssumedClaim :=
+    { ctx := cc, kind := .checkEnv cert.statement.subjects.root, assumptions := none,
+      evalAssumptions := evalTree.root }
+  let linker := dynamicLinkOuterClaim ctx.allowed ctx.aggr.index stmt
+  let assumed := evalAssumedOuterClaim ctx.allowed ctx.aggr.index child
+  let ext := stmt.expectedMultiStarkClaim.map fun w => Aiur.G.ofNat w.toNat
+  let results ← FormalAiur.boundedMap 3 #[("external", ext), ("link", linker), ("eval", assumed)]
+    fun _ (sub, row) => proveRow (dir / sub) row
+  let [external, proof1, proof0] := results.toList
+    | throw (IO.userError "missing dynamic-link fixture")
+  let certAdvice := (cert.kind, ctx.ixvm.key, ← rawProof cert.kind cert.wrapper.proof,
+    MultiStark.serializeClaims #[outerClaim ctx cert.kind cert.wrapper.claim], certBytes)
+  let linked (label : String) (s : DynamicLinkStatement) (ok : Bool) :=
+    test ctx label (serDynamicLink s) (dynamicLinkAdvice ctx.allowed ctx.ixvm.key external s
+      (if s.bridge?.isSome then some certAdvice else none)) ok
+  let entry := (stmt.linkedEntry? leaf.typ).get!
+  let entryTree := (Ix.AssumptionTree.canonical #[entry.address]).get!
+  let result := child.withLinkedCircuit none entryTree.root
+  let discharge (label : String) (out : ByteArray) (ok : Bool) :=
+    test ctx label out (dischargeEvalAdvice ctx.allowed
+      .aggr ctx.aggr.key proof0 (MultiStark.serializeClaims #[assumed]) (serEvalAssumedClaim child)
+      .aggr ctx.aggr.key proof1 (MultiStark.serializeClaims #[linker]) (serDynamicLink stmt)
+      out evalTree none leaf) ok
+  return #[
+    linked "shape 17 unbridged" { stmt with bridge? := none } true,
+    linked "shape 17 bridged" stmt true,
+    linked "shape 17 rejects another external key"
+      { stmt with circuit := { circuit with vkDigest := Address.b2m16 ctx.aggr.key } } false,
+    linked "shape 17 rejects another certificate"
+      { stmt with bridge? := some { binding with certConst := binding.targetConst } } false,
+    linked "shape 17 rejects unsupported codec"
+      { stmt with bridge? := some { binding with codec := .rawWords } } false,
+    linked "shape 17 rejects wrong partition of the same words"
+      { stmt with pubInputs := stmt.pubInputs ++ stmt.pubOutputs, pubOutputs := #[] } false,
+    discharge "shape 18 linked discharge" (serLinkedClaim result) true,
+    discharge "shape 18 rejects changed linked tree"
+      (serLinkedClaim { result with linkedCircuits := evalTree.root }) false,
+    discharge "shape 18 rejects dropping the linked validator" certBytes false]
+
+/-- Mixed VM and recursive children. Child 1 discharges one assumption
+against a nontrivial path in child 0. Both folds must agree on the retained
+assumption, even when the subject roots differ. -/
+private def lastShapeCases (ctx : Keys) (dir : System.FilePath) (cc : Ix.ClaimContext) :
+    IO (Array Ix.AiurInvocation.Case × Array Json) := do
+  let a := Address.b2m16 "a".toUTF8
+  let b := Address.b2m16 "b".toUTF8
+  let c := Address.b2m16 "c".toUTF8
+  let d := Address.b2m16 "d".toUTF8
+  let e := Address.b2m16 "e".toUTF8
+  let keep := Address.b2m16 "keep".toUTF8
+  let mk (xs ys : Array Address) : CheckEnvTrees :=
+    { ctx := cc, subjects := (Ix.AssumptionTree.canonical xs).get!,
+      assumptions := Ix.AssumptionTree.canonical ys }
+  let nodes ← FormalAiur.boundedMap 4
+    #[NodeSpec.checkEnv "quad0" .ixvm (mk #[a, b] #[]),
+      .checkEnv "quad1" .aggr (mk #[c] #[a]), .checkEnv "quad2" .ixvm (mk #[d] #[]),
+      .checkEnv "quad3" .aggr (mk #[e] #[keep])]
+    fun _ spec => buildNodeSpec ctx dir spec
+  let [n0, n1, n2, n3] := nodes.toList | throw (IO.userError "expected four quad children")
+  let mut tests ← linkCases ctx dir n0
+  let mut streams : Array Json := #[]
+  let children ← nodes.mapM childJson
+  for structural in #[false, true] do
+    let shape := if structural then 20 else 19
+    let join := if structural then CheckEnvTrees.joinStructural else CheckEnvTrees.join
+    let output := join (join n0.statement n1.statement) (join n2.statement n3.statement)
+    unless output.assumptions.map (·.leaves) == some #[keep] do
+      throw (IO.userError "quad fold lost the outstanding assumption")
+    let bytes := Ix.Claim.ser output.claim
+    let mut s := (({} : Streams).identity ctx.allowed shape).extend 6 #[1]
+      ⟨nodes.map (·.kind.code.toUInt8)⟩
+    for n in nodes, i in [:nodes.size] do
+      s ← streamsChild ctx s i n
+    s := s.extend 2 #[4] bytes
+    for n in nodes do s := s.preimage (Ix.Claim.ser n.wrapper.claim)
+    if !structural then
+      for n in nodes do s := s.tree n.statement.subjects
+    for n in nodes do
+      if let some t := n.statement.assumptions then s := s.tree t
+    if !structural then s := s.tree output.subjects
+    if let some t := output.assumptions then s := s.tree t
+    if structural then
+      let some path := n0.statement.subjects.merkleProof a
+        | throw (IO.userError "missing quad discharge path")
+      for candidate in (Ix.AssumptionTree.canonical #[a, keep]).get!.leaves do
+        if candidate == a then
+          let payload := pathPayload (some path)
+          s := s.extend 6 (a.hash.data.map (·.toUInt64)) (ByteArray.mk #[1, 0] ++ payload.extract 1 payload.size)
+        else s := s.path candidate none
+    let label := s!"shape {shape} mixed quad"
+    streams := streams.push (Json.mkObj [("label", toJson label), ("type", toJson "quad"),
+      ("shape", toJson shape), ("structural", toJson structural), ("children", toJson children),
+      ("output", toJson (hex bytes)), ("entries", entriesJson s)])
+    tests := tests.push (test ctx label bytes s.toIOBuffer)
+    tests := tests.push (test ctx s!"shape {shape} rejects nonbinary fourth kind" bytes
+      (s.extend 6 #[1] ⟨#[0, 1, 0, 2]⟩).toIOBuffer false)
+    let changed := Ix.Claim.ser (CheckEnvTrees.claim { output with subjects := n0.statement.subjects })
+    tests := tests.push (test ctx s!"shape {shape} rejects wrong subject root" changed
+      (s.extend 2 #[4] changed).toIOBuffer false)
+    if structural then
+      let wrong := s.extend 6 (a.hash.data.map (·.toUInt64)) ⟨#[1, 1, 0]⟩
+      tests := tests.push (test ctx "shape 20 rejects a discharge against the assuming child"
+        bytes wrong.toIOBuffer false)
+  return (tests, streams)
+
 def main (args : List String) : IO Unit := do
   -- The sibling signals through a promise, not an `IO.Ref`: a `get` on a ref
   -- shared between threads writes back the value it read over a concurrent
@@ -347,7 +493,7 @@ def main (args : List String) : IO Unit := do
   IO.eprintln s!"[formal-aggregate-tests] writing {path}"
   IO.FS.withTempDir fun dir => do
     let _ ← FormalAiur.boundedMap 2
-      #[("ixvm", Array.replicate 8 (0 : Aiur.G)), ("self", Array.replicate 16 (0 : Aiur.G))]
+      #[("ixvm", Array.replicate 16 (0 : Aiur.G)), ("self", Array.replicate 32 (0 : Aiur.G))]
       fun _ (sub, args) => fixture (dir / sub) args
     let ixvmKey ← IO.FS.readBinFile (dir / "ixvm" / "key.bin")
     let aggrKey ← IO.FS.readBinFile (dir / "self" / "key.bin")
@@ -440,7 +586,7 @@ def main (args : List String) : IO Unit := do
     let wrap ← advice ctx li none left false
     tests := tests.push (test ctx "wrong output digest" (Ix.Claim.ser right.claim) wrap false)
     tests := tests.push (test ctx "wrong child kind" bytes (extendIdentity wrap ctx.allowed 1) false)
-    tests := tests.push (test ctx "invalid shape" bytes (extendIdentity wrap ctx.allowed 19) false)
+    tests := tests.push (test ctx "invalid shape" bytes (extendIdentity wrap ctx.allowed 21) false)
     let badIdentity := ctx.allowed.set! 0 (ctx.allowed.data[0]! ^^^ 1)
     tests := tests.push (test ctx "wrong allowed identity" bytes (extendIdentity wrap badIdentity 0) false)
     let corrupt := li.wrapper.proof.extract 8 li.wrapper.proof.size
@@ -480,6 +626,9 @@ def main (args : List String) : IO Unit := do
     let io ← addRange (extendIdentity default ctx.allowed 12) 0 "empty" empty
     let io := extendVk (extendChild io 1 preamble ByteArray.empty) .ixvm ctx.ixvm.key
     tests := tests.push (test ctx "range root rejects incomplete batch" bytes io false)
+    let (lastTests, quadStreams) ← lastShapeCases ctx dir claimCtx
+    tests := tests ++ lastTests
+    streams := streams ++ quadStreams
     let (bindingTests, dischargeStreams) ← bindingShapeCases ctx dir claimCtx left right li
     tests := tests ++ bindingTests
     streams := streams ++ dischargeStreams
@@ -516,6 +665,6 @@ def main (args : List String) : IO Unit := do
       ("cases", toJson streams)]).compress
     IO.FS.writeBinFile path (Ix.AiurInvocation.encodeCases tests)
     IO.FS.writeBinFile (path ++ ".wrap.ixi")
-      (FormalAiur.invocation (pubInput ctx.allowed bytes) wrap "MultiStark::ix_aggr")
-    IO.println s!"Wrote {tests.size} aggregation cases: shapes 0 to 16, the invalid shape 17, \
+      (FormalAiur.invocation (pubInput ctx.allowed bytes) wrap "MultiStark::ix_aggr_v7")
+    IO.println s!"Wrote {tests.size} aggregation cases: shapes 0 to 20, the invalid shape 21, \
       and negative bindings"

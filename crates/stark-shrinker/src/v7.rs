@@ -89,7 +89,7 @@ pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
   ..V7Parameters::INNER_LB4_DEFAULT
 };
 
-/// Re-exported `CDHZ25` shard caps (`<= 1,000` on `Fp^5`, `<= 4,096` on `Fp^6`).
+/// Re-exported `CDHZ25` shard caps (`<= 4,096` on `Fp^5`, `<= 4,096` on `Fp^6`).
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
 pub const V7_BATCH_SHARDS_CAP_FP6: usize = V7_MAX_BATCH_SHARDS_FP6;
 
@@ -598,7 +598,7 @@ mod tests {
 
   #[test]
   fn f9_00_and_f9_02_header_roundtrip_and_rejects() {
-    assert_eq!(V7_BATCH_SHARDS_CAP_FP5, 1_000);
+    assert_eq!(V7_BATCH_SHARDS_CAP_FP5, 4_096);
     assert_eq!(V7_BATCH_SHARDS_CAP_FP6, 4_096);
     assert_eq!(V7_ZK_LEAF_SALT_BYTES, 64);
     const { assert!(V7_ZK_FIXED_OUTER_SHAPE); }
@@ -676,10 +676,10 @@ mod tests {
     fp3_raw[4] = 3;
     let err_fp3 = V7EnvelopeHeader::from_bytes(&fp3_raw).unwrap_err();
     assert!(err_fp3.contains("Fp^3") && err_fp3.contains("retired"), "{err_fp3}");
-    let err_mla1 = check_cdhz25_params(&V7Parameters::INNER_DEFAULT).unwrap_err();
+    let err_mla1 = check_cdhz25_params(&V7Parameters::RETIRED_BINARY_LB3).unwrap_err();
     assert!(err_mla1.contains("max_log_arity=1") && err_mla1.contains("retired"), "{err_mla1}");
     let err_mla1_lb4 =
-      check_cdhz25_params(&V7Parameters::INNER_LB4_DEFAULT).unwrap_err();
+      check_cdhz25_params(&V7Parameters::RETIRED_BINARY_LB4).unwrap_err();
     assert!(
       err_mla1_lb4.contains("max_log_arity=1") && err_mla1_lb4.contains("retired"),
       "{err_mla1_lb4}"

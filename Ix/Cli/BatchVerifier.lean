@@ -162,12 +162,12 @@ structure Config where
   deriving Inhabited
 
 /-- The words of the claim an IxVM proof carries, as the aggregator accepts it
-(`Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength`). -/
-def ixvmClaimLength : Nat := 10
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLengthV7`). -/
+def ixvmClaimLength : Nat := 18
 
 /-- The words of the claim an aggregation proof carries, as the aggregator and the root accept it
-(`Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength`). -/
-def aggregationClaimLength : Nat := 18
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLengthV7`). -/
+def aggregationClaimLength : Nat := 34
 
 /-- Canonical Release 0.5 zero-knowledge in-progress disclosure printed on EVERY hiding
 (`--mode stark-zk`) proving, compressing, or verifying run. -/
@@ -211,8 +211,8 @@ private def readU64LE (bs : ByteArray) (off : Nat) : Option Nat :=
     none
 
 /-- Whether serialized `claims` encode a single direct non-recursive `IxVM::verify_claim` claim
-(`1` claim of `ixvmClaimLength = 10` field words, `96` bytes total). Recursive `IXAGGR2`
-aggregation claims carry `aggregationClaimLength = 18` words (`160` bytes) and return `false`. -/
+(`1` claim of `ixvmClaimLength = 18` field words, `160` bytes total). Recursive `IXAGGR2`
+aggregation claims carry `aggregationClaimLength = 34` words (`288` bytes) and return `false`. -/
 def isDirectIxvmClaims (claims : ByteArray) : Bool :=
   claims.size == (ixvmClaimLength + 2) * 8 &&
     readU64LE claims 0 == some 1 &&

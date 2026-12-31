@@ -3,7 +3,7 @@ import Cryptix.B2M16
 
 /-! # Claim- and Inner-VK-Binding Outer Claim Derivation (`Ix.Cert.MultiStark.Ep1Claim`)
 
-Shared, Mathlib-free, IxCC-compilable specification and monomorphized compiled forms for computing
+Legacy v6 EP1 Mathlib-free, IxCC-compilable specification and monomorphized compiled forms for computing
 the exact outer Multi-STARK claim bytes from raw `Ix.Claim.ser` bytes and the four compiled-in
 inner key pins (`ixvm-c` and `aggregation-c` verifying-key digests and entry indices from
 `tools/formal-aiur.keys`), plus the three pinned predecessor hop digests and claim templates of the
@@ -23,9 +23,8 @@ inner key pins (`ixvm-c` and `aggregation-c` verifying-key digests and entry ind
   `ep1Tiling2OuterClaims32_eq`).** Every compiled function is proved byte-for-byte equal to its
   reference specification over `Cryptix.CertiFRI.P3.blake3` and `OuterCompact.*` with axioms strictly
   within `[propext, Classical.choice, Quot.sound]`.
-- **No external/Rust hash assumption.** `ix verify` and the standalone EP1 verifiers share
-  `ep1StatementWith Cryptix.CertiFRI.P3.blake3` (`Ep1ClaimParity` equates it to `statementBytesForRaw`
-  whenever the hash function agrees with `Blake3.Rust.hash`).
+- **Legacy inner statement.** EP1 packs the first eight limbs of each B2M16 digest into its
+  18-word `ix_aggr` claim. The v7 `ix_aggr_v7` statement has 34 words and uses distinct keys.
 - **Pin gate.** `Ix.Cert.MultiStark.Ep1ClaimKeys` checks at build time that the constants below
   match `tools/formal-aiur.keys` (`FormalAiurKeys`) and `tools/ep1-tiling2/outer-meta.json`;
   `Scripts/CheckEp1ClaimPins.lean` runs the same checks as a standalone gate with negative controls. -/
@@ -89,7 +88,7 @@ abbrev digestBytes (d : Digest) : ByteArray := d.toBytes
 abbrev digest64Bytes (d : Cryptix.CertiBlake2b.Digest64) : ByteArray := d.toBytes
 
 /-- First 32 bytes of a 64-byte `B2M16` `Digest64` unpacked as 8 little-endian `UInt32` words
-(`B2M16::pack_digest` / `MultiStark.digestGs` / `aggregate_controller::protocol::packed_digest`). -/
+(legacy `B2M16::pack_digest` for v6 EP1). -/
 def digest64First32 (d : Cryptix.CertiBlake2b.Digest64) : Digest :=
   ⟨d.w0.toUInt32, (d.w0 >>> 32).toUInt32,
    d.w1.toUInt32, (d.w1 >>> 32).toUInt32,

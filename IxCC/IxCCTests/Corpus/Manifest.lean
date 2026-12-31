@@ -3,19 +3,16 @@ import IxCC.Tools.Check
 
 /-! The corpus manifest, format `ixcc/corpus/1`.
 
-One manifest describes one fixture family: a directory of frozen Ixon v3
-closures, each compiled by ix from one Lean source file, with its
-`eq_def` sidecar and admission census. Per closure (a *fixture*) it records
-the source, its licence and origins, the ix command, the closure's and the
-sidecar's hashes, and per root its address, arity, result type, oracles,
-tier-relevant expectations (an expected decline `stage: code`) and its cases:
-arguments with the output Lean 4.34's interpreter printed for them.
+One manifest describes a family of frozen Ixon closures, each compiled by
+ix from a Lean source file. Each fixture records its source, licence and
+origins, the ix command, hashes of the closure and admission census, and
+the addresses, arities, result types, oracles and expected outcomes of
+its roots. A case records the arguments and interpreter output.
 
-Fields are either *reviewed* (written by hand: sources, licences, roots,
-hand-picked arguments, independent constants, expected declines, generator
-seeds) or *derived* (hashes, sizes, addresses, the interpreter's outputs, the
-generated arguments). `corpus rebuild` recomputes the derived fields with ix
-and Lean; `corpus check` verifies them against the frozen files without ix.
+Reviewed fields include sources, licences, roots, hand-picked arguments,
+independent constants, expected declines and generator seeds. `corpus rebuild`
+recomputes the hashes, sizes, addresses, generated arguments and interpreter
+outputs. `corpus check` verifies these fields against the frozen files without ix.
 See `docs/corpus.md`. -/
 
 namespace IxCCTests.Corpus
@@ -200,7 +197,18 @@ def namedCommand : List String :=
   ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--out", "{named}",
    "{src}"]
 
-def addrCommand : List String := ["ix", "addr-of", "--ixe", "{named}", "{name}"]
+/-- A B2M16 address occupies 64 bytes. File SHA-256 values remain 32 bytes. -/
+def isContentAddress (text : String) : Bool := isHex 128 text
+
+/-- Run the same name lookup when recording a corpus or a source table. -/
+def addrArgs (name named : String) : Array String := #["env", "addr", name, "--ixe", named]
+
+def addrCommand : List String := "ix" :: (addrArgs "{name}" "{named}").toList
+
+/-- The CLI emits one address on stdout and diagnostics on stderr. -/
+def parseAddrOutput (output : String) : Option String :=
+  let addr := output.trimAscii.toString
+  if isContentAddress addr then some addr else none
 
 /-- A compile command under a written resource profile: `--profile
 {profile}` after `--equations`. -/

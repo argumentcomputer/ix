@@ -253,6 +253,8 @@ structure St (F : Type) [DecidableEq F] where
   params : List String := []
   src : Option (Aiur.Generic.Source F) := none
   maxPaths : Nat := 256
+  /-- Maximum facts on a single path before normalization. -/
+  maxFacts : Nat := 150
   /-- The type parameter of a generic function: its instance is `t_<name>`. -/
   typeParam : Option String := none
   /-- Inversion steps taken, against a budget. -/
@@ -803,7 +805,7 @@ def leaf (sc ind : String) (segs : List Seg) : M F (List String) := do
   let hcName ← fresh (sc ++ "/leaf") "hc"
   let s ← get
   if s.ctors.size ≥ s.maxPaths then throw "too many paths"
-  if s.path.facts.size > 150 then throw "too many facts on a path"
+  if s.path.facts.size > s.maxFacts then throw "too many facts on a path"
   let p := s.path
   let lemmas := ["List.append_assoc", "List.cons_append", "List.nil_append", "List.append_nil",
     "instanceName_plain_none", "instanceName_plain_some"] ++ p.lemmas.toList
@@ -1499,7 +1501,8 @@ A failure of the names (`Failure.names`: two shown names that read the same, two
 one name, a second run that asks for other names or fails) is not a reason to leave the
 function out: it stops the derivation. -/
 def functionPass (table : NameTable) (src : Aiur.Generic.Source F) (f : Function F) (index : Nat) (x : Bool)
-    (maxChars : Nat := if generous F f.name then 2500000 else 250000) :
+    (maxChars : Nat := if generous F f.name then 2500000 else 250000)
+    (maxFacts : Nat := 150) :
     Except Failure (String × Array (String × String × String) × Array (String × String × String) × Nat × Bool) := do
   if f.typeParams.length > 1 then throw (.skip "several type parameters")
   if f.name.startsWith "$" then throw (.skip "internal function")
@@ -1515,7 +1518,7 @@ def functionPass (table : NameTable) (src : Aiur.Generic.Source F) (f : Function
   let body : M F (List String) :=
     inv "" f.body "d0" env (.v "h") (.v "r") (.v "h'") (leaf "" s!"«{f.name}».Path{sfx}")
   let maxLookups := if generous F f.name then 40000 else 3000
-  let init : St F := { counter := 1, params, src := some src, typeParam := tp, maxLookups, fname := f.name, leanName, body := some f.body, segment := !unsegmented.contains f.name, late := x, suffix := sfx }
+  let init : St F := { counter := 1, params, src := some src, typeParam := tp, maxLookups, maxFacts, fname := f.name, leanName, body := some f.body, segment := !unsegmented.contains f.name, late := x, suffix := sfx }
   -- a generic function is stated at its instance `t_<param>`
   let (tbind, targ, tibind, symbol, lookupThm, lookupDecl) := match tp with
     | none => ("", "", "", q f.name, s!"{leanName}.lookup", "")
@@ -1575,10 +1578,11 @@ def functionPass (table : NameTable) (src : Aiur.Generic.Source F) (f : Function
 /-- The path inductive and the inversion theorem of one function (`functionPass`), followed by
 the extended ones when the function keeps a fact after a call equation. The extended pass is
 left out when it is not derived, never for its names. -/
-def function (table : NameTable) (src : Aiur.Generic.Source F) (f : Function F) (index : Nat) :
+def function (table : NameTable) (src : Aiur.Generic.Source F) (f : Function F) (index : Nat)
+    (maxFacts : Nat := 150) :
     Except Failure (String × Array (String × String × String) × Array (String × String × String) × Nat) := do
-  let (text, names, abbrevs, n, _) ← functionPass table src f index false
-  match functionPass table src f index true with
+  let (text, names, abbrevs, n, _) ← functionPass table src f index false (maxFacts := maxFacts)
+  match functionPass table src f index true (maxFacts := maxFacts) with
   | .ok (textX, namesX, abbrevsX, _, true) =>
     return (text ++ "\n" ++ textX, names ++ namesX, abbrevs ++ abbrevsX, n)
   | .error (.names m) => throw (.names m)
@@ -1743,16 +1747,21 @@ def nameTable (F : Type) [Target F] : Except String NameTable :=
 
 /-- **Derive the selected functions** of a program, in its order. A function's derivation
 does not depend on which others are selected. -/
-def run (table : NameTable) (src : Aiur.Generic.Source F) (select : String → Bool) : Run := Id.run do
+def runWithFactLimit (table : NameTable) (src : Aiur.Generic.Source F) (select : String → Bool)
+    (maxFacts : String → Nat) : Run := Id.run do
   let mut out : Run := {}
   for (f, i) in src.program.functions.zipIdx do
     unless select f.name do continue
-    match function table src f i with
+    match function table src f i (maxFacts f.name) with
     | .ok (text, names, abbrevs, paths) =>
       out := { out with
         derived := out.derived.push { name := f.name, text, names, abbrevs, paths } }
     | .error (.skip e) => out := { out with skipped := out.skipped.push (f.name, e) }
     | .error (.names m) => out := { out with failures := out.failures.push m }
   return out
+
+/-- Derive paths under the default per-path budget. -/
+def run (table : NameTable) (src : Aiur.Generic.Source F) (select : String → Bool) : Run :=
+  runWithFactLimit table src select (fun _ => 150)
 
 end Aiur.Generic.Derive.ObsExt

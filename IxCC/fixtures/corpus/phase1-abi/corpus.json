@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/phase1-abi",
   "source_root": "fixtures/corpus/phase1-abi/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -96,18 +97,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "abi.ixe",
-        "sha256": "f093da700e26623d97be94f5e2e6e27f5cac2cbae2d90c919d08386c8c012511",
-        "bytes": 394705
+        "sha256": "08b05aedb33de16c198206ca0b6246d95fd33fe3a55b40f2feade5245de817ad",
+        "bytes": 679349
       },
-      "named_env_sha256": "8bf885026b0c90fd54b2fd4d1d934ec9ca190c7e16564033f136693a21659a28",
+      "named_env_sha256": "f8fc1c0cf1862da5e82aaff25478e70cea5660891505659edbb1cf04081527f4",
       "census": {
         "path": "abi.census.json",
-        "sha256": "85014165712a296279ed780e645c14edad57409b18272a14fd446f8a190962ce"
+        "sha256": "1d5773c4c5f71d837be84b3fdca5a676c82401b2a635f24217b325fa1c257b15"
       },
       "roots": [
         {
           "name": "Abi.nat0",
-          "address": "74736a066e6587f13307ae048078652c05414c2b2e8f4a2c08be343fc95ab01f",
+          "address": "3f8638d87dd0fe2bb08c490ce585f3d80440ff15cb519d42f14eddcc81f52bc4e676d4d002bc4f8d2dd7707f2cc67baba30683461ac43a2b380b38cadb4858ed",
           "params": 0,
           "result": "nat",
           "oracles": [
@@ -124,7 +125,7 @@
         },
         {
           "name": "Abi.bool0",
-          "address": "15b97d47726226ed3391009ecc6dd4518c45b71a813d034ab762a2272698d380",
+          "address": "74d1f78bbd52f696fca702589a51d05d18ff1b07892ef279a9dad097f9f31d43b2e5d2ff0f9404b88903ac89fb35ca95f8cf6bf2a8772c349ab3d87796e658e8",
           "params": 0,
           "result": "bool",
           "oracles": [
@@ -141,7 +142,7 @@
         },
         {
           "name": "Abi.tri0",
-          "address": "c3631f29dc211bb6cd3732b83609a83d96bc5b79a319ffa7e91e50887a0dae52",
+          "address": "8d62b74df727c4c54f8c7185043abd482afea656fea9ef9f2fab377b9c25884412901aec45eb1bf95f8456c8c4f8a45bfc6107705183e840b16a56b3aa3c3892",
           "params": 0,
           "result": "enum",
           "ctors": 3,
@@ -159,7 +160,7 @@
         },
         {
           "name": "Abi.nat1",
-          "address": "2b7fdd58247a5e2db7014d74140f22d3350101072a4b2edbac02d46b9474761d",
+          "address": "af9f47a06c140251407a419bbf0b58b7dd9e7d992287ddba57770e90b14c99bc051297b63e768159fd786b95db80c476d94638574ad61cecc5e936b5f298d54b",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -229,7 +230,7 @@
         },
         {
           "name": "Abi.bool1",
-          "address": "4853807bc37f88eb503ecc02d26f1d4f229daf9b9f8aa09886eabb6a18f1a341",
+          "address": "e66f018109d3a679aa59f894e58d6b374737c0971258cc8dc77c4a506dc1583db955583d9ea168397530f66b03ad7d421bed72d0167b326664497daba573fba5",
           "params": 1,
           "result": "bool",
           "oracles": [
@@ -299,7 +300,7 @@
         },
         {
           "name": "Abi.tri1",
-          "address": "3343787a560add0ecb16964a77b8088f3acba99abb804750ed455950e9398e6d",
+          "address": "28e148947f3542fbae862640ca94b2538a5ddf3489d0f4b62d8a03ff19e852a02b15707f97954523ca4f4563cd505e2d617d5b737d16ccb1c9f31ca342da93fa",
           "params": 1,
           "result": "enum",
           "ctors": 3,
@@ -370,7 +371,7 @@
         },
         {
           "name": "Abi.nat2",
-          "address": "cd57c672d0fd65190a4b5d7ac4c4a98dbfe1e3d2bfbf78f58e38edfb3c7210e0",
+          "address": "6536c32345ef74ce1bd7229caa67133b7eea788f658e8ca7d8547ca837e84ccbb6bab374aec4e15549c5d7765a7976569b793c4744465272159f728268346503",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -508,7 +509,7 @@
         },
         {
           "name": "Abi.bool2",
-          "address": "1ce4413d7787fd5c1107ead75454f7c86dfa85484774576f9eb3cc3911807977",
+          "address": "ab0a1aa1adab2eb057f35c4a442ccc24130055807bd71c89f4f006963fe21330e9ad3fdad568c28278894a95f422b561998f43253b10fba3b0766ea09dbacc65",
           "params": 2,
           "result": "bool",
           "oracles": [
@@ -646,7 +647,7 @@
         },
         {
           "name": "Abi.tri2",
-          "address": "58afac2e04a957a25a2861d76fda773ce6c6ec06fb0643c266514c7474bf0658",
+          "address": "6a3039211b804ac13e16f38e8dba0c8a389e058021c2f81c9826b22ee6d8d60c4e0a8224f237840ca8ef8523d5c4d4be9d907e2a33e479e2177fef8a2c89db9f",
           "params": 2,
           "result": "enum",
           "ctors": 3,
@@ -785,7 +786,7 @@
         },
         {
           "name": "Abi.nat3",
-          "address": "5b90ba9e0bbcdb6d06916288e561e1021ac11eb0daebf01960eb8a8172fab322",
+          "address": "3b9007c6716f95516fe8f6262c73ac07ef40122aeac5507214c16ec11c5954acc7e0fedf2deed018178a3f3390c24bdbd06265db2e60724490d298e91ff98030",
           "params": 3,
           "result": "nat",
           "oracles": [
@@ -1007,7 +1008,7 @@
         },
         {
           "name": "Abi.bool3",
-          "address": "fdbfeaf32bf7cf8d0613cc2476e21ae1f741afc5c5da1edb7b1f22c168e0f7f0",
+          "address": "b6b45a3ee36ef6d009068dc825b4a326f9e4435b6f15cb9e6d113bbcc45df5c9d6f20cba7864fe1ce188882b32522e7ffe046f6ab1c7f8a3a5d2295e9788fb0b",
           "params": 3,
           "result": "bool",
           "oracles": [
@@ -1229,7 +1230,7 @@
         },
         {
           "name": "Abi.tri3",
-          "address": "a654645b27c7f55d0d28ddf5f0e19a60c2bf3b6eb9c13bedaa22c5fcdb4feb1f",
+          "address": "deb9ece352be230c2feda34ea7a6a5d328045647323ff2832d963ca1f70dd83ae76fe4948e2b61849e19345b8343501c7b2e34e12b1ea70509d1af765fc3ac97",
           "params": 3,
           "result": "enum",
           "ctors": 3,
@@ -1452,7 +1453,7 @@
         },
         {
           "name": "Abi.nat4",
-          "address": "459e588e9a33aa8d2893509ffd32a20378a11ae1afaa243554d318a73fd34cb1",
+          "address": "320092ed8e4718848e1545e786e4067a4315a755734c93e35f69e299a1cee6d12312017c6b1ca601cb484ac420cc82e720126421d04991b3f02fa07d9b4c6d0d",
           "params": 4,
           "result": "nat",
           "oracles": [
@@ -1774,7 +1775,7 @@
         },
         {
           "name": "Abi.bool4",
-          "address": "78645e05ee640d0608ca5a465fcb08f7218a839c88a252eb04733dcf4aef5e2e",
+          "address": "235d53dd1b5d6b84c913592ad6bc508b16bafac0f09136e187da6c0ab2a07763616973080896be9f3772bbfbfd5d1d7d7ae93cafc5cbf4d5d4c55753f84ccb90",
           "params": 4,
           "result": "bool",
           "oracles": [
@@ -2096,7 +2097,7 @@
         },
         {
           "name": "Abi.tri4",
-          "address": "cc20d96eb2d776324813ecd3eb1db83fda4db1ef4336d161cd5efadee2b1f90d",
+          "address": "e58177564fd0d1af3d301660ccf071c7155d017fcfa55cb1cbba69b278ce9a02566f18840c3024710e3f9c72aa6f8204e6fcd2d11cac496836162f50d0e3184d",
           "params": 4,
           "result": "enum",
           "ctors": 3,
@@ -2419,7 +2420,7 @@
         },
         {
           "name": "Abi.nat5",
-          "address": "7f975d7bd5916188883df574be94bb1cb9ba23a804b8516395c3066a2ebee321",
+          "address": "b5627398de8767dfb690721f54e90f39ee46d0dbfda12d97af666f97a65181fcea6f2f854ffbc38575f2a3ae21f35342840690ef2ad4b218641e5d6c5465b669",
           "params": 5,
           "result": "nat",
           "oracles": [
@@ -2857,7 +2858,7 @@
         },
         {
           "name": "Abi.bool5",
-          "address": "8251a078b6aa288058c7ad1e962d2e2f401bb62cc47d2f23e637fa19dd7e1325",
+          "address": "655e6c37d39573079fc4a3ec6e7367912371588446900025ea1ae20f598da0094bc815bb23b45541a70e0a761142f884bb29835e0d88b1e2f25ce2543083683f",
           "params": 5,
           "result": "bool",
           "oracles": [
@@ -3295,7 +3296,7 @@
         },
         {
           "name": "Abi.tri5",
-          "address": "e3f67f7cb4ebdc8848daf88081518fc8247756d2ed3769526fc5fa9fa150c4b0",
+          "address": "dd6bc2b31fb81a197fe6faf410cb97ec2ba8f13b9fe3363511f2d49a68cbce8bd2634a014f3e5a72ea1a17d3cf8591cfc72af6690915fc5a2e84355fd3cfaaa1",
           "params": 5,
           "result": "enum",
           "ctors": 3,
@@ -3734,7 +3735,7 @@
         },
         {
           "name": "Abi.nat6",
-          "address": "03d9fd3b6b11c755d06010f36045c8635c43d059b71677078631a6b3a2beecd7",
+          "address": "2711725b21944f0c5d8fe5c33968dad038dea13b5d8f00da987e776e1eabf037c249ca143e9bad3d756ed580d879375267bf5254485209ccf44a32eec726b3c8",
           "params": 6,
           "result": "nat",
           "oracles": [
@@ -3749,7 +3750,7 @@
         },
         {
           "name": "Abi.bool6",
-          "address": "484cd3b4e477e0568b1a5df9f2b87b46ce18bc4b7da46b4c2e189a09369bb0bb",
+          "address": "a1ded6585d4a1cae33757c72fd08608f0fbc7ab0e898ab860db6ee7c199e3ab8ee2d0dcc88f371bcce56d607759cc4b1709145abf52096be413f9891473eef28",
           "params": 6,
           "result": "bool",
           "oracles": [
@@ -3764,7 +3765,7 @@
         },
         {
           "name": "Abi.tri6",
-          "address": "b088809dbb1ea58b2bdca8c3778d01d959e9478762b325ede1ef06c3e339ede2",
+          "address": "48bb9fb1481c533896828bf11f1080c22dfefaec7720ebc43dd5412ce03ef6d77487a6a6977024626300fb3a1a12303fd57e25e74b7d72a8b6ba9f6fae1938df",
           "params": 6,
           "result": "enum",
           "ctors": 3,

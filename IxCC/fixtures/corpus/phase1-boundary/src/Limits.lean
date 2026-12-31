@@ -1,22 +1,7 @@
 /-!
-The constructor-count limits of Phase 1 cells (phase 1 plan, MT.3; 04 §3) as
-Lean sources reach them; the field-count limit is in `Fields254.lean` and
-`Fields255.lean`. A header holds a constructor tag of at most `0x7EFF`;
-`Rt.lower` declines anything larger (`rt.layout`). From a Lean source, IxCC's
-expression-depth budget (256, a `share` node a leaf), on the records a root
-reaches, comes first:
-
-* an inductive of 125 constructors (124 field-less, the last with a field)
-  is read; one of 126 is declined at ingress (`decode`: its `casesOn`, which
-  the root's `match` reaches, is 2n + 5 = 257 deep), so tags above 124 are
-  not reached (nor the header's full `u16` tag, nor `0x7EFF`);
-* before that, the four-arm `match` with a wildcard of `tags…` keeps its
-  alternatives as closures (`fir: fir.closures`) on an inductive of 17 or
-  more constructors; 16 compile.
-
-Each fixture is the closure of one root, so a decline of one does not hide
-the others. The values go through `keep…`, a recursion on a runtime count,
-so the cells survive the middle end.
+Each closure tests one constructor count. The 126-constructor casesOn
+reaches depth 257, one level beyond the old limit. Ix 0.6 allows 1024
+levels. The keep functions make the cells survive the middle end.
 -/
 
 namespace Limits

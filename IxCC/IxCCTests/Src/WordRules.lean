@@ -2,7 +2,7 @@ import IxCCTests.Src.Steps
 import IxCCTests.Support.Bound
 import IxCC.Lam.Erase.Val
 
-/-! F6w, the fixed-width word rule of SrcEval (stage W1), on Lean 4.34.1's own word operations
+/-! F6w, the fixed-width word rule of SrcEval (stage W1), on Lean 4.37.1's own word operations
 (`fixtures/ixon-v4/src-words`, every operation of every width, compiled with
 `ix compile --equations`).
 
@@ -192,11 +192,47 @@ def hints (a : Assert) (off on : Loaded) : IO Unit := do
     "the hint line for one operation"
   expectEq a (Table.wordHintLine on.wordHints) none "no hint line without a hint"
 
-private def pinnedWordAddr (w : Width) (op : WordOp) : Option Ixon.Address :=
-  (Pins.fixed.wordOps.lookup (w, op)).map Pinned.addrOfNat
+private def pinnedWordAddr (pins : Pins) (w : Width) (op : WordOp) : Option Ixon.Address :=
+  (pins.wordOps.lookup (w, op)).map Pinned.addrOfNat
 
-private def findWordProp (props : Array Proposal) (w : Width) (op : WordOp) : Option Proposal :=
-  (pinnedWordAddr w op).bind fun addr => props.find? fun q => q.kind == .word && q.subject == addr
+private def findWordProp (pins : Pins) (props : Array Proposal) (w : Width) (op : WordOp) : Option Proposal :=
+  (pinnedWordAddr pins w op).bind fun addr => props.find? fun q => q.kind == .word && q.subject == addr
+
+/-- The fresh fixture with word equations contains two candidate theorems for
+`UInt8.toNat`. Check both statements and the complete selection in either order. -/
+private def checkToNat (a : Assert) (cfg : Table.Config) (p : Program) (props : Array Proposal)
+    (entries : List (CId × Width × WordOp × CId)) : IO Unit := do
+  let some subject := pinnedWordAddr p.known.pins .w8 .toNat
+    | throw (IO.userError "UInt8.toNat has no role-table pin")
+  let some valid := Ixon.Address.fromString
+      "7340bd72dcde9cd47e0a92c1fe113db116054056b65bc023024d39d7262e0e2b4f7e0c693c69a4f00fae5650160711197b6cdd6fb126f11c3bcedac29a1c4044"
+    | throw (IO.userError "invalid UInt8.toNat equation address")
+  let some other := Ixon.Address.fromString
+      "5f400afc81b584c54b82f8b89db86f5c5c2f3584e1c6f6eaf6d981b612b7a49aad2d4683e62e03af40d6f8b7098d800a95c2a1d6fa7deaa8006eee011c58019e"
+    | throw (IO.userError "invalid UInt8.toNat alternative address")
+  let candidates := props.filter (fun q => q.kind == .word && q.subject == subject)
+  expect a (candidates.size == 2 && valid != other &&
+      candidates.any (·.theorem? == some valid) && candidates.any (·.theorem? == some other))
+    "exactly the two recorded candidates for UInt8.toNat"
+  let index := Table.addrIndex p
+  let some f := index.get? subject | throw (IO.userError "missing UInt8.toNat")
+  let some yes := index.get? valid | throw (IO.userError "missing UInt8.toNat equation")
+  let some no := index.get? other | throw (IO.userError "missing UInt8.toNat alternative")
+  let msg := "word: the theorem does not state UInt8.toNat's equation"
+  expect a (Table.checkWord cfg p f .w8 .toNat yes matches .ok _)
+    "the stored UInt8.toNat equation passes checkWord"
+  match Table.checkWord cfg p f .w8 .toNat no with
+  | .error e => expectEq a e msg "the competing statement fails checkWord"
+  | .ok _ => expect a false "the competing statement passed checkWord"
+  for inputs in [props, props.reverse] do
+    let (table, diags, stats) := Table.build cfg p inputs
+    let rejected := diags.filter (·.message.startsWith "word:")
+    expect a (rejected.size == 1 && rejected.any fun d =>
+        d.code == "hint" && d.addr == some subject && d.message == msg)
+      "only the competing UInt8.toNat statement is refused"
+    expectEq a stats.wordAccepted.size 68 "68 word operations accepted in either order"
+    expect a (table.resolveOf f == some (.word .w8 .toNat yes) && wordEntries p table == entries)
+      "both orders select the same 68 operations and theorem addresses"
 
 /-- **Where a word entry comes from: auto-discovered `word` proposals** (`AutoHints.discover`),
 checked term-for-term by `Table.checkWord`. The fixture carries every primitive operation of every
@@ -206,17 +242,19 @@ operation's, or whose subject is not a pinned word operation, is refused with a 
 JSON reader refuses an unknown kind. -/
 def proposals (a : Assert) (p : Program) (props : Array Proposal) : IO Unit := do
   let words := props.filter (·.kind == .word)
-  expectEq a words.size 68 "AutoHints.discover finds 68 word theorems"
+  expectEq a words.size 69 "69 word candidates, including the competing UInt8.toNat statement"
+  expectEq a (words.toList.map (·.subject)).eraseDups.length 68 "68 distinct word operations"
   let cfg : Table.Config := { words := true }
   let (t, _, _) := Table.build cfg p props
   expectEq a (wordEntries p t).length 68 "with the discovered proposals, 68 word entries"
+  checkToNat a cfg p props (wordEntries p t)
   let others := props.filter (·.kind != .word)
   let (t0, d0, _) := Table.build cfg p others
   expectEq a (wordEntries p t0).length 0 "without word proposals, no word entry"
   expect a (d0.all fun d => !d.message.startsWith "word:")
     s!"without word proposals, no table diagnostic about words: {d0.map (·.message)}"
   -- the theorem of UInt64.add proposed for UInt64.sub, and the root proposed as a word operation
-  match findWordProp words .w64 .add, findWordProp words .w64 .sub with
+  match findWordProp p.known.pins words .w64 .add, findWordProp p.known.pins words .w64 .sub with
   | some add, some sub =>
     let swapped := others.push { sub with theorem? := add.theorem? } |>.push add
     let (t1, d1, _) := Table.build cfg p swapped
@@ -291,10 +329,10 @@ def swappedStatement : Tamper := fun c env =>
 /-- The words closure with `subject`'s word theorem replaced by `t`'s record (stored under its
 own address, the original kept), re-encoded by the suites' envelope writer and decoded again, and
 the hints with `subject`'s word proposal naming the new record. -/
-def tamper (env : Ixon.V3.Env) (hints : Hints) (w : Width) (op : WordOp) (t : Tamper) :
+def tamper (pins : Pins) (env : Ixon.V3.Env) (hints : Hints) (w : Width) (op : WordOp) (t : Tamper) :
     IO (Ixon.V3.Env × Hints × Bool) := do
   let subject := op.leanName w
-  let some subjAddr := pinnedWordAddr w op
+  let some subjAddr := pinnedWordAddr pins w op
     | throw (IO.userError s!"no pinned word address for {subject}")
   let some i := hints.proposals.findIdx? (fun p => p.kind == .word && p.subject == subjAddr)
     | throw (IO.userError s!"no word proposal for {subject}")
@@ -323,11 +361,14 @@ def tampered (a : Assert) : IO Unit := do
   let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
   let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
-  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
+  let pins ← match KernelFront.accept env with
+    | .ok accepted => pure (KernelFront.pinsOfTable accepted.table)
+    | .error e => throw (IO.userError e.render)
+  let hints : Hints := { roots, proposals := AutoHints.discover env pins }
   let cfg : LoadConfig := { table := { words := true } }
   let load := fun (env : Ixon.V3.Env) (hints : Hints) => loadEnv cfg env hints
   -- the control: the same record, the same address, 68 word entries
-  let (env0, hints0, sameAddr) ← tamper env hints .w64 .add same
+  let (env0, hints0, sameAddr) ← tamper pins env hints .w64 .add same
   expect a sameAddr "tamper control: the re-stored record keeps its address"
   let control := load env0 hints0
   match control with
@@ -344,7 +385,7 @@ def tampered (a : Assert) : IO Unit := do
         | _ => false)
       "every word entry's theorem is read with its proof"
     -- the unread marker, were a word theorem read by statement, is refused by `checkWord`
-    match entries.find? fun (f, _, _, _) => some (p.addr f) == ((findWordProp hints.proposals .w64 .add).map (·.subject)) with
+    match entries.find? fun (f, _, _, _) => some (p.addr f) == ((findWordProp pins hints.proposals .w64 .add).map (·.subject)) with
     | some (f, _, _, thm) =>
       let pb := { p with byStatement := p.byStatement.insert thm }
       let (t, d, _) := Table.build cfg.table pb hints.proposals
@@ -367,8 +408,8 @@ def tampered (a : Assert) : IO Unit := do
   | .ok l =>
     let p := l.program
     let index := Table.addrIndex p
-    let thmOf := fun (w : Width) (op : WordOp) => (findWordProp hints.proposals w op).bind (·.theorem?)
-    let subjOf := fun (w : Width) (op : WordOp) => (findWordProp hints.proposals w op).map (·.subject)
+    let thmOf := fun (w : Width) (op : WordOp) => (findWordProp pins hints.proposals w op).bind (·.theorem?)
+    let subjOf := fun (w : Width) (op : WordOp) => (findWordProp pins hints.proposals w op).map (·.subject)
     expect a ((subjOf .w64 .add).all (fun x => (index.get? x).isNone) &&
         (thmOf .w64 .add).all (fun x => (index.get? x).isNone))
       "Words.u8 alone: UInt64.add and its theorem are not read"
@@ -385,7 +426,7 @@ def tampered (a : Assert) : IO Unit := do
   let cases : List (String × Tamper) := [("an ill-typed proof", illTypedProof),
     ("a non-standard axiom as proof", axiomProof), ("the statement's sides swapped", swappedStatement)]
   for (label, t) in cases do
-    let (env', hints', _) ← tamper env hints .w64 .add t
+    let (env', hints', _) ← tamper pins env hints .w64 .add t
     match load env' hints' with
     | .ok _ => expect a false s!"tamper ({label}): accepted"
     | .error d =>
@@ -396,7 +437,7 @@ def tampered (a : Assert) : IO Unit := do
   | .error _ => pure ()
   | .ok l =>
     let p := l.program
-    let some add := findWordProp hints.proposals .w64 .add
+    let some add := findWordProp pins hints.proposals .w64 .add
       | expect a false "discovered proposals name UInt64.add"
     let index := Table.addrIndex p
     let some thm := add.theorem?.bind fun x => index.get? x

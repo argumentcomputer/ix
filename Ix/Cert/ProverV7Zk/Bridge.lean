@@ -11,11 +11,10 @@ arithmetic 512-bit salt union-bound floor (`nRo * unopened * 2^320 ≤ 2^512`), 
 those lemmas with the existing `v6` `OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`
 theorem.
 
-**Honest scope note:**
-- Root `Ix` does not `require` `IxCC`/`IxMP`; this module does **not** import or execute
-  `IxMP.Prover.V7Zk` and does **not** retire ledger row `R30` (which remains `.zkInProgress`
-  in `Ix/Ledger/AcceptPaths.lean` while `ix prove` invokes legacy Rust `aiur` and
-  `verifyShrunkRawProofWith` runs the `v6` `OuterCompact` verifier).
+**Scope**
+- This module covers header framing, the salt-space arithmetic and the historical
+  v6 compact verifier. It does not execute `IxMP.Prover.V7Zk` or establish the
+  release theorem for R30, which remains `.partialProof` in `Ix/Ledger/AcceptPaths.lean`.
 - Finite-counting ROM HVZK coupled to `ZkSaltCsprng` lives in `IxCC/IxMP/Prover/Proof/Hvzk.lean`,
   and `IxCC.Backend.compile` + `X86.Ct.checkInvariantsE` + certified static ELF64 execution
   live in `IxCC/IxCCTests/Prover/BenchAndCt.lean`.
@@ -60,6 +59,10 @@ theorem isCertifiedF902Header_exact :
     isCertifiedF902Header f902Header = true := by
   decide
 
+private theorem combine_exponents {a b c d : Nat} (h : a + b + c = d) :
+    ((2 : Nat) ^ a * 2 ^ b) * 2 ^ c = 2 ^ d := by
+  rw [← Nat.pow_add, ← Nat.pow_add, h]
+
 /-- Arithmetic 512-bit salt union-bound floor (mirror of
 `IxMP.Prover.Proof.Hvzk.hvzk_security_floor_320_bits`): for `nRo ≤ 2^128` and
 `unopened ≤ 2^64`, `nRo * unopened * 2^320 ≤ 2^512`. -/
@@ -70,13 +73,13 @@ theorem hvzk_security_floor_320_bits {nRo unopened : Nat}
   have h2 : nRo * unopened * 2 ^ 320 ≤ (2 ^ 128 * 2 ^ 64) * 2 ^ 320 :=
     Nat.mul_le_mul_right (2 ^ 320) h1
   have hpow : (2 ^ 128 * 2 ^ 64) * 2 ^ 320 = zkSaltSpace := by
-    change (2 ^ 128 * 2 ^ 64) * 2 ^ 320 = 2 ^ (64 * 8)
-    rw [← Nat.pow_add, ← Nat.pow_add]
+    unfold zkSaltSpace
+    exact combine_exponents (by decide)
   exact hpow ▸ h2
 
 /-- Bundles the existing `v6` `OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7` theorem
 with `f902_tag_binding` and the arithmetic `hvzk_security_floor_320_bits` inequality.
-Does **not** verify `IxMP.Prover.V7Zk` proofs or close `R30`'s `.zkInProgress` status. -/
+The R30 deployment and prover obligations remain separate. -/
 theorem f902_tag_and_outerCompact_v6_bundle {profile : String}
     {key claims proof : ByteArray}
     {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}

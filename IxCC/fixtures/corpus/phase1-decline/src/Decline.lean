@@ -121,4 +121,5 @@ def main : IO Unit := do
         | "Decline.unboxMatch", [k] => toString (Decline.unboxMatch k)
         | "Decline.subtypeMatch", [k] => toString (Decline.subtypeMatch k)
         | "Decline.withPanic", [n] => toString (Decline.withPanic n)
+        | "Decline.stringLength", [n] => toString (Decline.stringLength n)
         | _, _ => s!"unknown root {root} {args}"

@@ -15,6 +15,14 @@ public section
 
 namespace Aiur
 
+/-- Pack all 64 bytes of a B2M16 address into sixteen little-endian u32 words.
+The leaf, recursive verifier and advice keys use this same representation. -/
+@[inline] def packDigestWords (a : Address) : Array G :=
+  let h := a.hash.data
+  (Array.range 16).map fun i =>
+    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
+      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+
 structure IOKeyInfo where
   idx : Nat
   len : Nat

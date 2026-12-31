@@ -1526,8 +1526,8 @@ pub struct V7Parameters {
 }
 
 impl V7Parameters {
-  /// Canonical Protocol `v7` inner-layer parameters (IxVM, Recursion,
-  /// Aggregation): `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
+  /// Canonical Protocol `v7` inner-layer contractive 16-ary `CDHZ25` parameters
+  /// (IxVM, Recursion, Aggregation): `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=4, lfp=8)`.
   /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
   pub const INNER_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
@@ -1536,6 +1536,28 @@ impl V7Parameters {
     query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
     max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
     log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
+  };
+
+  /// Retired non-contractive binary (`mla=1, lfp=0`) `lb=3` parameters kept
+  /// strictly for fail-closed negative-control tests.
+  pub const RETIRED_BINARY_LB3: Self = Self {
+    log_blowup: 3,
+    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
+  };
+
+  /// Retired non-contractive binary (`mla=1, lfp=0`) `lb=4` parameters kept
+  /// strictly for fail-closed negative-control tests.
+  pub const RETIRED_BINARY_LB4: Self = Self {
+    log_blowup: 4,
+    num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
   };
 
   /// Contractive Protocol `v7` inner-layer 8-ary `CDHZ25` parameters:
@@ -1562,16 +1584,16 @@ impl V7Parameters {
     log_final_poly_len: 8,
   };
 
-  /// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` parameters:
-  /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
+  /// Canonical Protocol `v7` inner-layer `log_blowup = 4` contractive `CDHZ25` parameters:
+  /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, lfp=8)`.
   /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
   pub const INNER_LB4_DEFAULT: Self = Self {
     log_blowup: 4,
     num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
     commit_proof_of_work_bits: 0,
     query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
-    max_log_arity: 1,
-    log_final_poly_len: 0,
+    max_log_arity: 4,
+    log_final_poly_len: 8,
   };
 
   /// Canonical Protocol `v7` / `v7-zk` Endpoint 1 parameters:
@@ -5902,9 +5924,11 @@ mod tests {
   #[test]
   fn v7_default_parameters_clear_128bit_pq_floor() {
     // Retired non-contractive binary mla=1, lfp=0 presets are rejected fail-closed.
-    assert!(V7Parameters::INNER_DEFAULT.check().is_err());
-    assert!(V7Parameters::INNER_LB4_DEFAULT.check().is_err());
+    assert!(V7Parameters::RETIRED_BINARY_LB3.check().is_err());
+    assert!(V7Parameters::RETIRED_BINARY_LB4.check().is_err());
     V7Parameters::default().check().unwrap();
+    V7Parameters::INNER_DEFAULT.check().unwrap();
+    V7Parameters::INNER_LB4_DEFAULT.check().unwrap();
     V7Parameters::INNER_HIGH_ARITY_DEFAULT.check().unwrap();
     V7Parameters::INNER_ARITY16_DEFAULT.check().unwrap();
     V7Parameters::EP1_DEFAULT.check().unwrap();
@@ -7716,14 +7740,8 @@ mod tests {
 
   #[test]
   fn v7_device_guards_and_zk_seed_floor_and_canonical_decode() {
-    assert!(V7Parameters::INNER_LB4_DEFAULT.check().is_err());
-    V7Parameters {
-      log_blowup: 4,
-      num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
-      ..V7Parameters::INNER_ARITY16_DEFAULT
-    }
-    .check()
-    .unwrap();
+    assert!(V7Parameters::RETIRED_BINARY_LB4.check().is_err());
+    V7Parameters::INNER_LB4_DEFAULT.check().unwrap();
     let (program, artifact) = fixture();
     let plan =
       TracePlan::new(&program, crate::trace::tests::activate(artifact))

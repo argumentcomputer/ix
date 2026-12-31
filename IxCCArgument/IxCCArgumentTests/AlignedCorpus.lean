@@ -351,82 +351,82 @@ def declOkDiagOn (env : KEnv) (rd : Src.KernelFront.Reading) (src : Program) (ro
 /-- Root `(name, address)` tables for anonymous non-corpus fixtures without `corpus.json`. -/
 private def anonFixtureRootsAligned : List (String × List (String × String)) := [
   ("fixtures/fold/anonymous.ixe", [
-    ("IxCCTests.Fold.powIn", "09578c1a07b82ae15f4da5b93fd9b2c5988ffcd32146ff0649de9bdf9e705762"),
-    ("IxCCTests.Fold.powOut", "a229c9e469bfc12941d0a56a081b67aa956e92f0710acce7fd8f5fbca07e3f19"),
-    ("IxCCTests.Fold.powOneIn", "48288baae0625af5bdb0eb44d7cddf61e2c70f6a98212cb0c7fb5f0a53fa2792"),
-    ("IxCCTests.Fold.powOneOut", "c77742b300076a56b14e3ef152a76600a26ad2b3ba2c31e2e692265d7fc578a"),
-    ("IxCCTests.Fold.shlIn", "a305d7670668dd514d38d94275de655b944bf60c1c284410f5f14a1d6b128c51"),
-    ("IxCCTests.Fold.shlOut", "f7d99c5f045406b7397427e5998a99eeed977c991ac483c20f16caa3e6c8624f"),
-    ("IxCCTests.Fold.powMod100", "ac79a377ad6221a0debeda2403ee424bb28836da9539f9273c74eebef85c55a4"),
-    ("IxCCTests.Fold.pow0At", "8b78bb18135432f7379b866cf17afeaea17bd0c7b6148ff0542358afa8c671e2"),
-    ("IxCCTests.Fold.pow0Past", "01cf4b5b9bebf74a621237e90c616a4cb694054a675d30d4b405ce845fcb05fd"),
-    ("IxCCTests.Fold.pow1At", "5bb8e73b94369304010d0c5529042c99300d17e07d593022bcb41e8d07edd667"),
-    ("IxCCTests.Fold.pow1Past", "f0562fc6ebba8aef78138bb73417dca2fdb92b4dc3acf369a8fe4fdb0517cb4b"),
-    ("IxCCTests.Fold.pow2At", "631fdb26d08382122510ef9a39e6127c9e6712defce712df52889ee392201c46"),
-    ("IxCCTests.Fold.pow2Past", "a677cc81899ec75646681754dab8473d68eea6db000f78d91a284ed31bcd8641"),
-    ("IxCCTests.Fold.pow1Far", "50c86f48626c16c703d5b7bce86af280ca1f9b5daf70fa512805a9021a7a1ef6"),
-    ("IxCCTests.Fold.shl0Past", "5353ff00bdb32204ef699c8c3c2d42632598b72a17e6b4a2457428e7a351a532"),
-    ("IxCCTests.Fold.shl1At", "f61f111868434d23cbf96bedd72ed416d18aa6d218fca0952db2f79964bf0519"),
-    ("IxCCTests.Fold.shl1Past", "effde6a4eab14dd882d04711036d8d1a91bc5531309e663a08f980a6d5c32b29"),
-    ("IxCCTests.Fold.shl2Past", "0d791aca498db21195c0ff02cc8318eb736b7c3bed581e3100860d57c94599a6"),
-    ("IxCCTests.Fold.mulChain32", "c9a16d1a646cbb5cfacd9a41bd280a5e5e1fa5071a91906cc11db72fc1f613b5"),
-    ("IxCCTests.Fold.litIn", "972ad9c060ed5838ac85e2a7de2453ee2bded7fe0438f15465d55280743acbbd"),
-    ("IxCCTests.Fold.litOut", "cd8903bbe74d22ea0b776200f606b70b190f6c4e24a5499b8ff664947b83bbdd")
+    ("IxCCTests.Fold.powIn", "5fd6a2bf0855678f81ac32972ecba3db1c5b0c00b31d52dc5284dbe54d7b7709e7234c41f22a70d4eaf864300887dbc17acbf1892925564cffa9d5cb86ac3ff3"),
+    ("IxCCTests.Fold.powOut", "12e343f2481120ef14cdf08cf4f29611a3cf66dc63c367cc156a5ca4cf7a27c09cb0f8d06f8b2a8c86765493236eb4cff60ba17f792b04ceb414ce710b218415"),
+    ("IxCCTests.Fold.powOneIn", "3daf4b513fdf8452d4bcad379732bdbd403cca1259b31e690521deca7266dde1094c0261d9eb982f2f29f24534cc78f4f84a2ae67e8a9f699c4f27dcb246b8f8"),
+    ("IxCCTests.Fold.powOneOut", "d91c1ea86c9ebf3ef74891eb4e932f0e8da5a96970734d3c397d86794d3e4cb140a9784ef504d12b696da1772ddf15f5e14c3320ca2516c485c4ea5fd36ce2e8"),
+    ("IxCCTests.Fold.shlIn", "cc608adeaa87db87aa1fb2ada133d25cb5c31bacf9c6b965f3ee3a906856fe3a58211f15cf222cfa5fa210a93f4ae373b2f24b07abcc28b409ecabf4d5d9165d"),
+    ("IxCCTests.Fold.shlOut", "36892d011909957bbba4f8d57282ec8c8963bea00936ed79303eb45badbbd75bbce93463b08e6f32d3b9ee130b5b44ffb0a05b685753841cba09728f454cc4b4"),
+    ("IxCCTests.Fold.powMod100", "e526b18b04ff93c989b94dabe1237ff67b52d225995b2bb95bc7f30ccce9c7b21506c3475ff2f61499cdd6a85b5995d356a132844092330046e3faa6a4581a56"),
+    ("IxCCTests.Fold.pow0At", "79fc41e2c6df17450eca0520f36b407b9220cd1a5da7544f00d3cee2c2c7cf57e6e8de8ad9d368a769e8ee30c8bab82621a05a61f2203118dfcdc1e55477ab3c"),
+    ("IxCCTests.Fold.pow0Past", "74506b255b0514e11155bede4be0a8663017ae8c107c5bd02e5c91c8623600195a33686f15f453f30282717b8c30ec2781c1e5eae1c639d6428b6482da088011"),
+    ("IxCCTests.Fold.pow1At", "c021aa3fb0fad2d488ee7dc921fafeb3e386ad39b880d4f8d62b5d393f74760668be21c85132b712f458f65c6fc833aabbd92f0d0db6e4bf479e1dd1b44e85f7"),
+    ("IxCCTests.Fold.pow1Past", "d1ea2ab2b422e6c051f2cfc8b35d3f3e4421af7aa567d18b4425953c74cdddde975cd6aebd06525b1e6539643b390a99e931cca935e78fef7634915d9cd06d6f"),
+    ("IxCCTests.Fold.pow2At", "b94ecc84e34e3c2f2bac5c0e5aa75b45fda350bf44018485ee2a02d2940341c2e565c68ea36dc221a25debe6fa378e7818f3710be8b4dee5b2ce8bc931d95895"),
+    ("IxCCTests.Fold.pow2Past", "a624cddd29c120afbac3295e674fa7ca21f6f1e2d796419e62fb77fa482b66f07ddfe6d887ac5fca14c977c3dc00130ba851d65796f9937eeaae88721c77aa61"),
+    ("IxCCTests.Fold.pow1Far", "dceb52ff3880cfb73cba4fdcd7caecbd9f55d94688158b3f0856f722fbbbd5aaef1704faeae9fdf157fccaebef37896fa477eb0b6dab0f40c876b1eda1b0ae73"),
+    ("IxCCTests.Fold.shl0Past", "989ea55c779376ec2242dc9eb4e8babe24a83ee2eeab335af814052776825c1f5b9ad481c4c555e3f709a55b3e59a14c89ebac0adfa95597044e02d776547687"),
+    ("IxCCTests.Fold.shl1At", "27c4a1f6b39e35db792aa0b2b3f07643284e2b09481e4a26ceb1d5b817a5e778024f4fe16e5a25b5ae1204dbec4aadd04d2d11de5af964c325ac4205de1ffebb"),
+    ("IxCCTests.Fold.shl1Past", "219aa8007ea00e0c78830b3b9159b9ee01108c5d67748d8c7350dbab72c43492ccb89b2e34f20aad786357528f0db7879f52e868d5022b090dba5cb6c66499cf"),
+    ("IxCCTests.Fold.shl2Past", "db3111340eac7567e06850102548edcfa92682cc5b61b92a6b63bd14b785190ef4a8580cf43a4249e2508f8f78f5860494122963b055b27de7781df5a73b01c3"),
+    ("IxCCTests.Fold.mulChain32", "f44315783e83afeb8ce0788ade3779fee4d89443f0a5ec00bd261b0133ecb90688c6f567d617b75e346353303e52b92c79ca4787708aab11cb9f9be69e6af245"),
+    ("IxCCTests.Fold.litIn", "6c27686e2a492463a734026d2a54d13a9930bfb7939ae29e7e569a77e80b7b9e24d8a11741ceb35b6b10d650993693b45928465222f0579316bdbff81356fc50"),
+    ("IxCCTests.Fold.litOut", "5785a5d861c7773d012b6a2b679e84cc9d14de6f3b3291d94d05f9642080f51ce326be690d09e9affcc8af64541e28cff6c3f4c53c477478dd19c8d6b0badc10")
   ]),
   ("fixtures/rc/budget/anonymous.ixe", [
-    ("IxCCTests.Own.Budget.fanUnder", "f6f068c62cdff1e37ae8506967e7f71bbb054023e12f96e73491e202e041c1e6"),
-    ("IxCCTests.Own.Budget.fanOver", "69bcd985df27740bdad20166314eccee6a3cd756aa9e86b100d7136ecba54847")
+    ("IxCCTests.Own.Budget.fanUnder", "627117adbbd1ee9ec8ad09efb635e65b35007555e295278e34a9c9b3f788e821a0d8e55e305990e67e0876dfb6a3d2bf3eb3b6f0cdb420590a52ad7342c9adc3"),
+    ("IxCCTests.Own.Budget.fanOver", "eb361b82cd2db9d877b6c8a9b45dc6ee3194eb97cf35d073083a49b5267935983e92a445a4fafed2646e7b07ca5a5fa0d1a3cb27e945bcd85aec74a9fc9a8507")
   ]),
   ("fixtures/rc/deep/anonymous.ixe", [
-    ("IxCCTests.Cert.Deep.deep240", "1e817bbfb365d30e4eab90795eef212e478b0b388efb4cfa561f1d2c346980d5"),
-    ("IxCCTests.Cert.Deep.deep168", "6e46bf0287e6a1bf7798eec688fcc95c74820cd472c619a7705757c7904ea1e5")
+    ("IxCCTests.Cert.Deep.deep240", "53b146ce5a3892b94330eedb33a32d8fb24ee74c97cc4bd641cacacb95338e2ead04f4d8437055c96cc529ccc0bdca7f16eeb23dd9af1ea5070d1d89197f31e4"),
+    ("IxCCTests.Cert.Deep.deep168", "ad43cc5dfd3ed301705b283e9756ee6e1e3712328f7e7456b8f36a7fd4b11733a047ffdd0be335a860f26b8bc96301e6cf4a06354a3bd3cce2809eb43f692da6")
   ]),
   ("fixtures/rc/real-source/anonymous.ixe", [
-    ("IxCCTests.Own.H0.reverseList", "ba0e816640e6083b898e0e39921ea49b2bda50562a4d2a19eb17d4f791cab63e"),
-    ("IxCCTests.Own.H0.reverseRepeated", "672cd89e5834270d3adc46cddc6e937448effe9e904365d2712955a9c5936398"),
-    ("IxCCTests.Own.H0.sharedReverse", "19b74c7aa16752c98af0f3881f4e3ee5e794787a95a1e93777e793cec2e8d267")
+    ("IxCCTests.Own.H0.reverseList", "76f0566187a0196666afd54e67467ee542b3fc38d9be0d01e39a73b875adb798ce6ed99f7b13c1d54af246f5b3aceefcebd704e7ec9556ac853b33d536fea35d"),
+    ("IxCCTests.Own.H0.reverseRepeated", "4c3f24ca75d8b4c4aa6faccf00977cb8a45f5ca0a0398af64b422fff90f4fe25b3db9635f6119ba2cdc71472529830c1108d5fc9a8b8778792df6057f6b7523a"),
+    ("IxCCTests.Own.H0.sharedReverse", "80f607165cf1a3d3f8d9934617f335ea1046f638fca5153826aae78060b9fe8e1baa95a62eabe2ab80915db7536b3e47e96b0263b86ca94ae4ce9bcb03591a4f")
   ]),
   ("fixtures/ixon-v4/erased-blocks/blocks.ixe", [
-    ("ErasedBlocks.mainB", "e8df4a5c960447da164eb0886ca091b5abcb9b3f8e9c4c736a1eec87e2ac94f7"),
-    ("ErasedBlocks.mainM2", "66ad2cb5f550760f9f840fbac47d129b5a9e7786d58aaa4331f9588a80d7a0c6"),
-    ("ErasedBlocks.mainN", "83eb4a59337964f1a72ba14ecc2790bac033c58882c65668e1f572a547deb1b4"),
-    ("ErasedBlocks.mainN1", "61f114618c1429de287e42b001881099bb498bd92d0a1669e59f525a49d1edf1"),
-    ("ErasedBlocks.mainR", "f7ef91e3654b387d71e962e7bd7227d507f1bd06b7045d71661fceb91aef2cd0"),
-    ("ErasedBlocks.r0", "63af8f0da3438e0537321150a9792287d4a4d20b38bdc9a2be385b86ad473563"),
-    ("ErasedBlocks.r1", "d3f43b95252d4efbb1c27fe061371bd8d0c06980cd459e0620e5f1140ad28f76"),
-    ("ErasedBlocks.r2", "c3631f29dc211bb6cd3732b83609a83d96bc5b79a319ffa7e91e50887a0dae52")
+    ("ErasedBlocks.mainB", "0459a5951396b0363eaf46521221d1e4b92f082e861925f23dd051fdb35a40542f351d4702869b882106ebd4d74b4f07d444c0d764150f15a1393c1fc5ff653e"),
+    ("ErasedBlocks.mainM2", "ad6db960968f8410981e9c67996cd9d1c62699b90cd889ab9799a3ad2580c7a77ed0b85bc252e22b40a0c5c9651b100e16541e82ae844d5de363051bd9a0ca43"),
+    ("ErasedBlocks.mainN", "e38ef2da2ae8dd59bc409460190747c9de72d50a4c4460653764d36c41f4a0ffcfa94c35d632ca3dc7e187317e68f32c8f9a8a4f3e311a349751f6117c54fb64"),
+    ("ErasedBlocks.mainN1", "22fcea16afc666a3191ecafc7a4a9a381f6b19ea96875d6322ae5518fc9ded59b6287ac23ef8713bc85b3ae0a1958d7c164df23eaeb1502ca9a5b34b3b601391"),
+    ("ErasedBlocks.mainR", "85f3176606cc7e3a37b9a1fbe65979c3ee9e8bbb091993327dd2209ab2d9cea4eec30a322ca0013ef145d31519cb26122e1ae94fa362df7a86dabf9c259e9e5f"),
+    ("ErasedBlocks.r0", "a7b406097726d6af894a9f926d718a024e8ec3ed31d1a58b8322da9e5074dfa89d71d8e16f8a1dd9f823f7179925aca0503ff5ed8159f6790c9fb8235ee61b69"),
+    ("ErasedBlocks.r1", "270c6cb89661f8efe7c8623e52dcffc2df14b1e23962cd5964978ac54f79e0c22a05b3489a9023e136fd1c4473ea918cc6b602d0226b3000b9ffc19179a547fa"),
+    ("ErasedBlocks.r2", "8d62b74df727c4c54f8c7185043abd482afea656fea9ef9f2fab377b9c25884412901aec45eb1bf95f8456c8c4f8a45bfc6107705183e840b16a56b3aa3c3892")
   ]),
   ("fixtures/ixon-v4/kernel-hints/hints.ixe", [
-    ("KernelHints.root", "251333c60749b371b46139f7a4f71f937e773a56d254c9102947774a45291866")
+    ("KernelHints.root", "4afc3ae971581e002d035336e8f1a5b10c1f5b7992fe2af5b0d7c3f15c1267b86d2fc6625400bf56e98723264152b7de3ad6d68e3bd68638d7dd314d28fe172e")
   ]),
   ("fixtures/ixon-v4/src-diag/diag.ixe", [
-    ("SrcDiag.rootPartial", "f7afdee8179936ccda7ec1019454c3c91df1845e97bae0736aecf82fadf6a3b6"),
-    ("SrcDiag.rootMixHash", "1ea58484aeba18c007db676b67f166c71fad44ec4c22c278d101a433a884ea3d"),
-    ("SrcDiag.rootFloat", "b93839998e01ceb38dcd4142c863fad552b3197f135e86f4ed2626416342e7b5"),
-    ("SrcDiag.rootClassical", "f07f99ac21f24c1d8d78dfae26bbae0ca4a1222e8b97042bd4db674fa343ac89"),
-    ("SrcDiag.rootOpaqueId", "64c1548f5a6c1356b93367698cceedccc2383579804f48e7fedcfd713ef9f5fa")
+    ("SrcDiag.rootPartial", "b8ce217f134da30449c1a0f58c389b5a2ebb6830581ac2fd413619bcc67484ea6689b9abea31edd0a639612876330b7236d72b3bf54fea70bfd24413b602eb42"),
+    ("SrcDiag.rootMixHash", "a6da38e5b1da37e32a5b083915fccbaeba2d99ac81e61de29c4a53dbd9a1255013f041d597129414581fdec4c8e52e34fb8943abb75dd7187501c0a692c29d12"),
+    ("SrcDiag.rootFloat", "c874a3ed385d2c1b7f4c3f8a233df41ab73f7c0d2675113a2fcd117dc87c1965d17521a3de6fa10ebeec2a8a593f05611a9871df97562590cee7d8b4b1f3875a"),
+    ("SrcDiag.rootClassical", "0becdbc08a5b067c5ade29b7b90d675d399a01a2b8cc4fa6240a108c90b38a32c52f23118b26efaaa7eaf334bfe8f50d5a11ab92d4a82cf704610c9ad21ce2b4"),
+    ("SrcDiag.rootOpaqueId", "6f361782f0805153dc3670f202556d8b1f430b3ef4a7718f25d51613cfa4749532bef9ce1e23a26de496a59698b8f53110c29615f18a348e66e03a022010b4fe")
   ]),
   ("fixtures/ixon-v4/src-diag/sorry.ixe", [
     ("SrcDiag.rootSorry", "d896c4a432972c1e373d1581a5f63026fe8134d4ccf9c3e04f4e90284b46fc5d")
   ]),
   ("fixtures/ixon-v4/src-sortpoly/sortpoly.ixe", [
-    ("SortPoly.comp", "a4b4b6bfd9c7a5dd561150f480349edcc824e4ad457f52a7c6d5afacca6146f2"),
-    ("SortPoly.throughRoot", "09191977dcf019491e0075a12127b799f15a8fafae2c957289416cc3720403a5"),
-    ("SortPoly.punitCases", "503907e1ef6c6b863d3ecf4d25b62d57e4fd4b817e01502223ed292bde371b78"),
-    ("SortPoly.punitCasesType", "c59c2c9335fb70aa66f32c70c83ccea00ffe945eb230769417143fc92df210f5"),
-    ("SortPoly.punitRec", "ad6c3ef97d5b665bc7e32fefa2f10db293e88bf10b0435f3b087a00f1e1c205d"),
-    ("SortPoly.unitBoth", "22831298425c763a6ec513180fc6586803dde741326e65d4e300fe529c29fcf1"),
-    ("SortPoly.sigmaRoot", "7663db98af6e0c23082dcd9888c7fb75aff02d7b3891b40f719db981ebda81d2"),
-    ("SortPoly.typeArg", "07e07e7d38b1bebdcd5c151aaf5631dea3d25f1098aec0bf8d08c12a7dd7a8c1")
+    ("SortPoly.comp", "6e2bafd8f5a059ccc73670238593ff96b81114931bd30e0158bc303a1e34ef289b99edfcb15cff04b850013b74c2848cda6b8ab88861afb63f8ccfd00845fb64"),
+    ("SortPoly.throughRoot", "cd0a1dccdbaa683dd99e6b502b09ea9c25cc2ca7cab21471079596474d8a88a6b7e8bb59787f216ea006c7b4b42f3f0df56a9a07b441835e32a6aba89f1c580b"),
+    ("SortPoly.punitCases", "272fdfc6ca736280f383298115e34bed9e9178d6d991f3ff06bed3cab82b5105ebb6768b7ca72cd06fe70c9663cb5dc8b6ff8c6ce6ccb26298ea4ddb3d83e284"),
+    ("SortPoly.punitCasesType", "b7be98c99ccff79d2fd7c3b226484eb006d7c570ce31104b0bd904d03d3f882a4e64165065cde3de59e0178b96a9ab7fd00b364676a92119322b09e5689cc00b"),
+    ("SortPoly.punitRec", "10361b271a897340f53ecddbf85aa8548b76c90c1e9336510f2bb3b915c16c02bf981e65170cf32d16babf4b24ae93d306c174959db0209f0d80178be04bba41"),
+    ("SortPoly.unitBoth", "d42e63d9885107981e7d90709cda094b1000841669629ba12975f1b38d4406081118a77fe8bf2cba4e4e8ac8ea49f3502ea01abb951e2ce9f37a17f16e87f5b0"),
+    ("SortPoly.sigmaRoot", "e63417e5cf11941ef3a8ad96906579981086e81ccab023f0bd4b6aa077c2eebeca0396ce8854d0da7a3f4d7e97953e6b472f7f044ebb2ee9b3a44c51c3e6d541"),
+    ("SortPoly.typeArg", "7275688257a978770cda54958352c36fb74ddbd7240d686671e67a81ca66a74d6579abbee961acde5a6566cf95103bdc0b27797c3d4e3d9705b37a450ef990c6")
   ]),
   ("fixtures/ixon-v4/src-words/words.ixe", [
-    ("Words.u8", "0afbfa0e6d6697be03c6a49b9fc63c7b5a1daf949def2808811c44e938dafb9f"),
-    ("Words.u16", "d37b928517aaad2a769a39a1fb4373ddb033ad733ebd322ee2b52a55c6104d69"),
-    ("Words.u32", "7d1ec62ed221b07d5b4a634a47f642e9bfb4b7646436e53f7de6767fd29c7359"),
-    ("Words.u64", "e04a214c8a4b800a31efd3223afbec2c9ea506191e36edc19b7498c08e6b7205")
+    ("Words.u8", "0f77e764e24e5af2d23c98b95f782a1078c8c6bff4072a836e917b088690e08fc4c5b9ef9b256cf83a6939723b7f11bc9f956f62cae13cece8d7fca025f0dba5"),
+    ("Words.u16", "4bd0f9287a5ebed7a9e72e43d683e3d4302cf9a4a19889947e41e90db8b72853dc60b732cf912357fbfda4beaa5a65475f3f6fa37851f0a340b0597827593a90"),
+    ("Words.u32", "1d22eeae650742c9f8d71b4c894c39169cb6cb1ddd3cc823fd3dee61df8afae391e1e7d50e6496cf147518b59b0c721cce96581eb524450df2614de211e18b08"),
+    ("Words.u64", "79b36f29b21e06616ddb88d11178c59af0ef8baab60913c41b63c55be7a4ff7b334a9da698d1eaad1839de4d9d9f425ca733b7dcecc14ac34e975b7a0fc7ab6a")
   ]),
   ("fixtures/stdin/xor.ixe", [
-    ("entry", "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f")
+    ("entry", "ef13f5a0c837e6e2c201f9b3351f5cc7e362cc01ec581eee3f38ae16c4bf9626d9243412001230abc53c41108346a9fbb89c43442d6d1129f63836146839bb57")
   ])
 ]
 
@@ -451,6 +451,8 @@ def rootSpecsForAligned (ixe : System.FilePath) : IO (List String) := do
   let norm := ixe.toString
   if let some (_, pairs) := anonFixtureRootsAligned.find? fun (sfx, _) => norm.endsWith sfx then
     return pairs.map fun (n, h) => s!"{n}={h}"
+  if norm.endsWith "natlib/natlib-ground.ixe" then
+    return ["IxCC.NatLib.Bootstrap.limbSmoke"]
   if norm.endsWith "strings05/strings05.ixe" then
     return ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq",
       "Strings.push", "Strings.repr", "Strings.stringLength"]

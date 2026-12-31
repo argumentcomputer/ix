@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/phase1-machines",
   "source_root": "fixtures/corpus/phase1-machines/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -80,18 +81,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "machines.ixe",
-        "sha256": "f466a9264a78c82b0273a7abd95b60ca17e92abdf55d1508c8102556a8b3aca0",
-        "bytes": 399353
+        "sha256": "b2ed441d60123c85cb3ca77cda89472cd444e2b0f0d395db668673498c8eb339",
+        "bytes": 687249
       },
-      "named_env_sha256": "7c8537e71c7ac3469e1f9be3d308552b3062d9b07b67ddf4ed0da4ea6363e4b6",
+      "named_env_sha256": "ebcd36e6d782059b3877e1aa4e73c955eb60e93c2a751c32e5d6257adfb0bcfe",
       "census": {
         "path": "machines.census.json",
-        "sha256": "a907827152e83a8326ff92bd480ab23d32d396a478906163377868116442cc2a"
+        "sha256": "b26ed2cead5e70b709fb95ba7b605073bfe5ec65a7404fe6fafb2bb769257a4a"
       },
       "roots": [
         {
           "name": "Machines.fibMain",
-          "address": "61ac69e8329d3c27c5f4bd9e26863006211f6fcb380e919322954a2ddd4df818",
+          "address": "abdd6bbd22bef178075b610746520a41aac2a941581ff5e27041154893328c80971365c5bfe422a8100feecb2661d8887bd82ca0dadddd5dc94a90a8757cafe8",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -277,7 +278,7 @@
         },
         {
           "name": "Machines.fibMainHO",
-          "address": "7ce75098288797dd61fe1a538bf8f5e09e35c7730d5ed899d25f4402405fd407",
+          "address": "206db3f4c7da649ee8da45bab7b14727925d27ab115c9f67d605a3a6ba8e26f558b223dfc75456defb32e693b06c01ce4e59328f24c89a178b7ddd9b28176fd2",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -463,7 +464,7 @@
         },
         {
           "name": "Machines.idMain",
-          "address": "5a056388221afd29aa1a68b804085bb7974c5917d922c504647e2eee7b806788",
+          "address": "fc0ec4cb29e5a8251da1dbd8a68ba887e39e08f434a40ad76f74ded21b89f272fa1c6474b86f0310c6d2c810aa1935ffd044c1acb869be6815f463744312d30c",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -649,7 +650,7 @@
         },
         {
           "name": "Machines.badRequest",
-          "address": "f3d30595f0bfd415bb41b086a273dc42dd213f622af975022289c1c18ee83b68",
+          "address": "ddee69409982441349f2fd34a24fc3c9d3d2c76c0f817bcbf70d25da93d23eaf28ea1b46f0b4b6207a2e0bedddf24cfbee530535698044b90920a1ea8851730c",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -677,7 +678,7 @@
         },
         {
           "name": "Machines.echo",
-          "address": "b3086d897813de7e109be967b671d2c46a68f06203438144ae664923ca2d5bce",
+          "address": "e8f3e665e6959aaf304974ef7f5f38a0e1616c2dcd72d968f271d8c40070983029d86215f37cfed251c22d5394b1fe5bd4057e68bbb4f0bfbdf0ad4b63345807",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -790,18 +791,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "natural.ixe",
-        "sha256": "715c29302762b34abd16120c8f8a59645ec4340e71d28deb64f380567662649a",
-        "bytes": 246836
+        "sha256": "f12611f8b1338bc0757350a11493c4b05e3384e2702b61953c08c24b99cb84d8",
+        "bytes": 434617
       },
-      "named_env_sha256": "ef918cd93aededd3609f6af0420f780683ad4eb7f56b4ee998079b69d8afa829",
+      "named_env_sha256": "e50d35e366a8f378bbcd5ad309258c99d8c033506b8400da597fbdb16915647c",
       "census": {
         "path": "natural.census.json",
-        "sha256": "f2c95824632678ce0fd048ca15fd3bb89cce7f74f8fcbd7c6f672bd9e7170171"
+        "sha256": "992a1f0a376cf087f4b4a1d61e5709613f57f76e7a0af03c6293f9da9b303972"
       },
       "roots": [
         {
           "name": "Natural.fibMain",
-          "address": "01f07a484777d3e162c5c3dd47e0d5b07a1fec1ec3b171d7fb39bc8c7e9efbd5",
+          "address": "8cb22a34c1c463c923f1ae83910205e3606843a8f079eafdfe7ec86691b35bdab7c842da38a0646144e011e88fd4ffe836fdabc4e3d83d9bd43b97ec8061c757",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -987,7 +988,7 @@
         },
         {
           "name": "Natural.onMessage",
-          "address": "6a371531e1c33e4a9f17663391318b16b7f1bf92b90fbbce16ab23b3f0250381",
+          "address": "2cf7a9714fbf741599883f4d2d1faeeecf58eff3df76e9058b0a0731e6f415b0e66824bcb1ac1a258048212984a160f8a09bc9d330d025b7bfeb71b427536ab1",
           "params": 2,
           "result": "nat",
           "oracles": [

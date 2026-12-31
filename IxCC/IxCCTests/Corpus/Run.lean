@@ -425,50 +425,15 @@ def producerPrograms (c : Config) (inp : Input) :
   let fir ← (IxCC.Fir.lower anf).mapError fun e => (Err.ofFir e).render
   pure (anf, IxCC.Cfg.lower (IxCC.Own.immortal fir))
 
-/-- The `natural` fixture of `phase1-machines`: numeric state machines whose
-library is written in the natural style, which the middle end makes first
-order (the shrink walk's pending join entry and the producer's inline-round
-retry; `docs/closures-design.md`, "Measured limits"). Per root: under `--rc
-auto` (`CompileClaim.produce`) the claim is zero RC and `verifyProgram` accepts
-it; the closures step leaves the program unchanged (no closure keys) and it is
-first order; and with the pending choice forced off (`Shrink.Budgets.pendForce
-:= some false`, a test-only switch of the producer) the program still gives
-the manifest's value on every case: the gain is an optimisation, not something
-correctness depends on. Where that producer's certificate is one the checker
-accepts (`compileInputRetry`: the producer, then the checker;
-`Natural.onMessage`), the values are checked after the middle end, at Cfg and
-(with `--native`) natively. On `Natural.fibMain` the checker refuses it, with
-and without the inline-round retry, as below, so the values are checked on that
-producer's own program (`producerPrograms`), after the middle end and at Cfg.
-(Until inline rounds pruned, `Natural.fibMain` compiled through the run without
-the retry: its second round listed a caller the roots no longer reached, whose
-walk passed the copy budget, so without the retry the rounds ended there, before
-the shrink step on which the two walks differ. A round no longer lists such a
-caller, so that run now takes the round, and the decided compile no longer
-needs the retry.) The main run covers the decided compile at every level.
+/-- Both natural-style machines are first order and need no closure keys.
+Check every frozen value with the pending choice forced off, including a
+native run when requested. The checker independently computes the choice
+because the certificate records shrink round counts alone.
 
-The choice is not in the certificate (its shrink steps record round counts
-only), so the checker makes its own, and a producer that deviates from it is
-judged by what the checker's walk derives from its certificate:
-
-* **Refused** where that is another program: on `Natural.fibMain` the producer
-  with the choice forced off makes a certificate whose middle end, replayed by
-  the checker, is not the producer's program (without the inline-round retry),
-  or whose closures step is not (with it: the closure round makes the two
-  middle ends agree, and the post-P8 shrink steps still deviate,
-  `closuresAlike`); the checker refuses it at allocation (`alloc:
-  alloc.shape`: the allocation certificate made for the producer's program
-  does not fit the checker's), and `verifyProgram` refuses a claim carrying
-  it, while the honest claim verifies.
-* **Accepted, less optimised (non-adaptive) / recovered (adaptive)**, where it is
-  the same program: on `Natural.onMessage` the walk without the pending entry
-  refuses the rounds the entry gains, so the non-adaptive producer only counts
-  fewer rounds, which the checker replays alike; P8 introduces 6 closure keys
-  (`compileInputRetry` above), while `RcReplay.produceFir` / `CompileClaim.produce`
-  (`produceAnfAdaptive`) recovers 0 closure keys via `Anf.DictSpec`, so its
-  zero-RC claim verifies, and (with `--native`) its object as an executable gives
-  the manifest's values. So a producer gets nothing accepted that the checker
-  does not derive itself, and remains free to do less. -/
+The current producer gives the same certificate as the default walk with
+the choice forced off. Force it on to exercise a genuine disagreement.
+Require a different program, an allocation-shape refusal and rejection of
+the corresponding claim. Both roots must exercise both outcomes. -/
 def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) := do
   let m ← Family.read "fixtures/corpus/phase1-machines/corpus.json"
   let some f := m.fixtures.find? (·.name == "natural")
@@ -551,46 +516,46 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
       out := out.push s!"{label}: zero RC, claim verified, the closures step has nothing to do; pending forced off: \
         {closuresLine cert art}, {r.cases.length} cases agree at {", ".intercalate levels}\
         {if nat > 0 then s!" and natively" else ""}"
-  -- the pending choice is re-derived by the checker (it is not in the certificate): a producer
-  -- deviating from it (the choice forced off) is refused where the checker's own walk reaches
-  -- another program, and accepted, less optimised, where it reaches the same one
-  let dev (n : String) : Config := { names := [n], budgets := { shrink := { pendForce := some false } } }
-  if let some r := f.roots.find? (·.name == "Natural.fibMain") then
-    let label := s!"natural/{r.name}, a producer with the pending choice forced off"
+  for name in ["Natural.fibMain", "Natural.onMessage"] do
+    let some r := f.roots.find? (·.name == name)
+      | throw (IO.userError s!"missing natural replay control {name}")
     let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
-    -- the checker derives another program: from its middle end, or (since the closure
-    -- round makes the two middle ends agree) from its closures step's post-P8 shrink steps
-    expect a ((replaysAlike (dev r.name) inp matches .ok false) ||
-        (closuresAlike (dev r.name) inp matches .ok false))
-      s!"{label}: the checker's replay of its middle end and of its closures step give its program"
-    match CompileClaim.produce cfg inp, produceWith (dev r.name) inp with
-    | .ok (claim, cert, _), .ok p =>
-      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert) s!"{label}: the honest claim is refused"
+    let forced (b : Bool) : Config := { cfg with budgets := { shrink := { pendForce := some b } } }
+    let label := s!"natural/{r.name}, pending forced on"
+    expect a (replaysAlike (forced true) inp matches .ok false)
+      s!"{label}: expected a different middle-end program"
+    expect a (closuresAlike (forced true) inp matches .ok false)
+      s!"{label}: expected a different program after the closures step"
+    match CompileClaim.produce cfg inp, produceWith (forced true) inp, produceWith (forced false) inp with
+    | .ok (claim, cert, _), .ok p, .ok same =>
+      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert)
+        s!"{label}: the honest claim is refused"
+      expect a (same.cert.toBytes == cert && p.cert.toBytes != cert)
+        s!"{label}: expected only the forced-on certificate to differ"
       match IxCC.Recheck.run cfg inp.program p.cert with
       | .ok _ => expect a false s!"{label}: the checker accepts its certificate"
       | .error e =>
         expect a (e.stage.name == "alloc" && e.code == "alloc.shape")
           s!"{label}: refused at {e.stage.name}: {e.code}, expected alloc: alloc.shape"
-      expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program { claim with policy := .immortal } claim.policy.stdRoute p.cert.toBytes)
+      expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program { claim with policy := .immortal }
+          claim.policy.stdRoute p.cert.toBytes)
         s!"{label}: verifyProgram accepts a claim carrying its certificate"
-      out := out.push s!"{label}: its middle end or its closures step, replayed by the checker, is another \
-        program; refused (alloc: alloc.shape), and the claim carrying it too; the honest claim verified"
-    | .error e, _ | _, .error e => expect a false s!"{label}: {e.render}"
-  if let some r := f.roots.find? (·.name == "Natural.onMessage") then
-    let label := s!"natural/{r.name}, a producer with the pending choice forced off"
-    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
-    let cfg : Config := { names := [r.name] }
-    expect a (replaysAlike (dev r.name) inp matches .ok true)
-      s!"{label}: the checker's replay of its middle end is not its program"
-    match CompileClaim.produce (dev r.name) inp, RcReplay.produceFir (dev r.name) inp with
+      out := out.push s!"{label}: replay differs before and after closures, refused at alloc.shape, claim rejected"
+    | .error e, _, _ | _, .error e, _ | _, _, .error e => expect a false s!"{label}: {e.render}"
+    let label := s!"natural/{r.name}, pending forced off"
+    expect a (replaysAlike (forced false) inp matches .ok true)
+      s!"{label}: the middle end disagrees with the checker"
+    expect a (closuresAlike (forced false) inp matches .ok true)
+      s!"{label}: the closures step disagrees with the checker"
+    match CompileClaim.produce (forced false) inp, RcReplay.produceFir (forced false) inp with
     | .ok (claim, cert, _), .ok front =>
       expect a (claim.policy matches .zeroRc && IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert)
         s!"{label}: its claim is not a verified zero-RC claim"
       let keys := front.anf.ctors.length -
         ((Anf.Pipeline.run front.mid front.lam).toOption.map (·.ctors.length)).getD front.anf.ctors.length
       expect a (keys == 0) s!"{label}: {keys} closure keys, expected 0"
-      match RcReplay.produceImmortal (dev r.name) inp front with
+      match RcReplay.produceImmortal (forced false) inp front with
       | .error e => expect a false s!"{label}: {e.render}"
       | .ok (_, art) =>
         expect a (Ixon.Address.blake3Pure art.backend.object == claim.elfHash) s!"{label}: another object than its claim's"

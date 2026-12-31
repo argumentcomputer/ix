@@ -2595,7 +2595,7 @@ theorem aligned_nonDep_compat {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.
               cases ha1 : alignExpr _ pTy _ with
               | none => rw [ha1] at halign; cases halign
               | some ty' =>
-                rw [ha1] at halign; try dsimp only at halign
+                rw [ha1] at halign; dsimp only at halign
                 cases hr1 : alignRecRules _ _ _ _ _ _ _ _ with
                 | none => rw [hr1] at halign; cases halign
                 | some rs' =>
@@ -2610,7 +2610,7 @@ theorem aligned_nonDep_compat {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.
             cases ha1 : alignExpr cv.levelParams pTy cv.type with
             | none => rw [ha1] at halR; cases halR
             | some ty' =>
-              rw [ha1] at halR halign; try dsimp only at halR halign
+              rw [ha1] at halR halign
               cases hv1 : alignExpr cv.levelParams pVal v with
               | none => rw [hv1] at halR; cases halR
               | some val' =>
@@ -2733,7 +2733,7 @@ theorem aligned_ind_mem {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.Env}
             cases ha1 : alignExpr _ pTy _ with
             | none => rw [ha1] at halign; cases halign
             | some _ =>
-              rw [ha1] at halign; try dsimp only at halign
+              rw [ha1] at halign
               cases hv1 : alignExpr _ pVal _ with
               | none => rw [hv1] at halign; cases halign
               | some _ =>
@@ -2892,7 +2892,7 @@ theorem aligned_rec_mem {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.Env}
                       cases hx : alignExpr _ _ _ with
                       | none => rw [hx] at halR0; cases halR0
                       | some _ =>
-                        rw [hx] at halR0; try dsimp only at halR0
+                        rw [hx] at halR0
                         cases hy : alignExpr _ _ _ with
                         | none => rw [hy] at halR0; cases halR0
                         | some _ => rw [hy] at halR0; simp only [Option.some.injEq] at halR0; cases halR0)
@@ -2921,7 +2921,7 @@ theorem aligned_rec_mem {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.Env}
             cases ha1 : alignExpr lps p rl.rhs with
             | none => rw [ha1] at h1; cases h1
             | some rhs' =>
-              rw [ha1] at h1 h2; try dsimp only at h1 h2
+              rw [ha1] at h1 h2
               cases hf2 : small.find? rl.ctor with
               | none => rw [hf2] at h2; cases h2
               | some cC =>
@@ -2999,7 +2999,7 @@ theorem aligned_rec_mem {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.Env}
               cases ha1 : alignExpr cv0.levelParams pTy cv0.type with
               | none => rw [ha1] at halR; cases halR
               | some ty' =>
-                rw [ha1] at halR halign; try dsimp only at halR halign
+                rw [ha1] at halR halign; dsimp only at halR halign
                 cases hr1 : alignRecRules cEnv.find? cv0.name cv0.levelParams mI0 rP0 ty' rls0 pRls with
                 | none => rw [hr1] at halR; cases halR
                 | some rs1 =>
@@ -3029,7 +3029,7 @@ theorem aligned_rec_mem {callsA : Calls} {t : RoleTable} {R : _root_.Ixon.Env}
             cases hx : alignExpr _ _ _ with
             | none => rw [hx] at halign; cases halign
             | some _ =>
-              rw [hx] at halign; try dsimp only at halign
+              rw [hx] at halign
               cases hy : alignExpr _ _ _ with
               | none => rw [hy] at halign; cases halign
               | some _ => rw [hy] at halign; simp only [Option.some.injEq] at halign; cases halign)

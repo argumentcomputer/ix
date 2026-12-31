@@ -54,8 +54,8 @@ pub const fn quad_shape_code(structural: bool) -> u8 {
   if structural { QUAD_STRUCTURAL_SHAPE } else { QUAD_FLAT_SHAPE }
 }
 
-/// The packed `B2M16` digest of `bytes`: all sixteen little-endian `u32` words
-/// covering the full 64-byte digest (`MultiStark.digestGs`, `B2M16::pack_digest`).
+/// The packed `B2M16` digest of `bytes`: sixteen little-endian `u32` words
+/// (`MultiStark.digestGs`, `aggr_pack_digest`).
 pub fn packed_digest(bytes: &[u8]) -> Vec<u64> {
   crate::streams::digest_key(bytes)
 }
@@ -90,10 +90,10 @@ pub fn allowed_blob(
 }
 
 /// The version of the aggregate cache-key layout.
-pub const CACHE_VERSION: u64 = 2;
+pub const CACHE_VERSION: u64 = 3;
 
 /// Byte length of a Protocol `v7` (`Ext5` = 40 B) shard-range statement
-/// (`tag(1) || vk_b2m16(64) || count(4) || start(4) || end(4) || ext5(40) || active(4)`).
+/// (`tag(1) || preamble_b2m16(64) || lo(8) || hi(8) || ext5(40)`).
 pub const V7_RANGE_STATEMENT_LEN: usize = 121;
 
 /// Domain-separated cache-key FRI parameter encoding for Protocol `v7`
@@ -127,23 +127,19 @@ pub fn v7_fri_parameter_bytes(
 /// Encode a canonical 121-byte Protocol `v7` shard-range statement matching
 /// `AggregationV7::aggr_parse_range_v7` / `aggr_output_range_v7`.
 pub fn encode_v7_range_statement(
-  vk_b2m16: &[u8; 64],
-  count: u32,
-  start: u32,
-  end: u32,
+  preamble_digest: &[u8; 64],
+  lo: u64,
+  hi: u64,
   residual_ext5: [u64; 5],
-  active_count: u32,
 ) -> Vec<u8> {
   let mut out = Vec::with_capacity(V7_RANGE_STATEMENT_LEN);
-  out.push(0xE8);
-  out.extend_from_slice(vk_b2m16);
-  out.extend_from_slice(&count.to_le_bytes());
-  out.extend_from_slice(&start.to_le_bytes());
-  out.extend_from_slice(&end.to_le_bytes());
+  out.push(0x52);
+  out.extend_from_slice(preamble_digest);
+  out.extend_from_slice(&lo.to_le_bytes());
+  out.extend_from_slice(&hi.to_le_bytes());
   for limb in residual_ext5 {
     out.extend_from_slice(&limb.to_le_bytes());
   }
-  out.extend_from_slice(&active_count.to_le_bytes());
   debug_assert_eq!(out.len(), V7_RANGE_STATEMENT_LEN);
   out
 }

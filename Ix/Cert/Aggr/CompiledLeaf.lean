@@ -4,6 +4,7 @@ import Ix.Cert.Aggr.Security128Audit
 import Ix.Cert.Aggr.MonolithicRom
 import Ix.Cert.MultiStark.VerifierRefinement.Batch
 import Ix.Aggr.Protocol
+import Ix.Cert.IxVMBridge.Digest
 
 /-! # Compiled-Leaf Aggregation Soundness & 128-Bit Static Cap Audit (`Ix.Cert.Aggr.CompiledLeaf`)
 
@@ -112,6 +113,36 @@ theorem packDigest8F_size (a : Address) : (packDigest8F a).size = 8 := by
 
 theorem packDigest16F_size (a : Address) : (packDigest16F a).size = 16 := by
   simp [packDigest16F]
+
+/-- Exact correspondence between `packDigest16F` and `IxVM.Refinement.packDigest`. -/
+theorem baseToFp_packDigest16F_eq_packDigest (a : _root_.Address) :
+    (packDigest16F a).toList.map Ix.Cert.MultiStark.baseToFp =
+      List.ofFn (IxVM.Refinement.packDigest a) := by
+  apply List.ext_getElem
+  · simp [packDigest16F]
+  · intro i hi1 hi2
+    simp only [packDigest16F, Array.toList_map, List.map_map, List.getElem_map,
+      Array.toList_range, List.getElem_range, Function.comp_apply, List.getElem_ofFn,
+      Ix.Cert.MultiStark.baseToFp, Goldilocks.toZMod_ofUInt64, IxVM.Refinement.packDigest]
+    have hlt256 : ∀ k, (a.hash.data.getD k 0).toNat < 256 := fun k => UInt8.toNat_lt _
+    have hw_lt : (a.hash.data.getD (4 * i) 0).toNat +
+        256 * (a.hash.data.getD (4 * i + 1) 0).toNat +
+        65536 * (a.hash.data.getD (4 * i + 2) 0).toNat +
+        16777216 * (a.hash.data.getD (4 * i + 3) 0).toNat < 2 ^ 64 := by
+      have h0 := hlt256 (4 * i)
+      have h1 := hlt256 (4 * i + 1)
+      have h2 := hlt256 (4 * i + 2)
+      have h3 := hlt256 (4 * i + 3)
+      omega
+    rw [UInt64.toNat_ofNat_of_lt' hw_lt]
+    rfl
+
+/-- Equality of the sixteen public limbs identifies the complete address. -/
+theorem packDigest16F_inj {a b : Address} (ha : a.hash.size = 64) (hb : b.hash.size = 64)
+    (heq : packDigest16F a = packDigest16F b) : a = b := by
+  apply IxVM.Refinement.packDigest_inj ha hb
+  apply List.ofFn_injective
+  rw [← baseToFp_packDigest16F_eq_packDigest, ← baseToFp_packDigest16F_eq_packDigest, heq]
 
 theorem compiledLeafClaimWords_size (verifyIdx : Nat) (claimDigest : Address) :
     (compiledLeafClaimWords verifyIdx claimDigest).size = 18 := by
@@ -252,6 +283,15 @@ theorem RunHashedCollision.of_address_eq {hashedBlobs refs : List ByteArray}
     (hne : a ≠ b) (heq : Address.blake3Pure a = Address.blake3Pure b) :
     RunHashedCollision hashedBlobs refs :=
   ⟨a, ha, b, hb, hne, congrArg packDigest16F heq⟩
+
+/-- Every run-scoped collision in packed claim words is a collision of full B2M16 addresses. -/
+theorem RunHashedCollision.address_eq {hashedBlobs refs : List ByteArray}
+    (h : RunHashedCollision hashedBlobs refs) :
+    ∃ a ∈ hashedBlobs, ∃ b ∈ hashedBlobs ++ refs,
+      a ≠ b ∧ Address.blake3Pure a = Address.blake3Pure b := by
+  obtain ⟨a, ha, b, hb, hne, heq⟩ := h
+  exact ⟨a, ha, b, hb, hne,
+    packDigest16F_inj (Address.b2m16Pure_size a) (Address.b2m16Pure_size b) heq⟩
 
 /-- `RunHashedCollision` is monotone in both the hashed-blob and reference lists. -/
 theorem RunHashedCollision.mono {h₁ h₂ r₁ r₂ : List ByteArray}

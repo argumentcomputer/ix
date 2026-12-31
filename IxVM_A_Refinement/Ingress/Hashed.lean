@@ -35,7 +35,7 @@ open IxVM.Refinement.Obs
 theorem hashed_of_call {cs : List (Call F)} {inp : SourceValue F} {m : Heap F}
     {bytes : List UInt8} (hc : (⟨"B2M16::hash", [inp], m⟩ : Call F) ∈ cs)
     (hs : Stream64 m bytes inp) : Hashed cs ⟨bytes.toArray⟩ :=
-  ⟨_, hc, rfl, inp, rfl, by first | exact hs | simpa using hs⟩
+  ⟨_, hc, rfl, inp, rfl, hs⟩
 
 theorem load_of_cell {h : Heap F} {ty : Aiur.Ty} {n : Nat} {v raw : SourceValue F}
     (cell : h[n]? = some v) (hl : loadValue h (.ptr ty n) = .ok raw) : raw = v := by

@@ -211,7 +211,7 @@ structure LedgerSummary where
   -- =========================================================================
   { id := "R01"
     group := .ixVerifyDirect
-    command := "ix verify P (default ixvm-c, LRP + checkFixed, pinned keys)"
+    command := "ix verify P (default ixvm-c, v7 key-only check, pinned keys)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
@@ -450,13 +450,17 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 production schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), framed `v7ClaimDigest64`, in-circuit contractive `PcsFriExt5::assert_cdhz25_params`, 512-bit `[Field; 16]` claim widening across `ixvm-a`/`ixvm-c`/`aggregation-v7*`/`FixedHopV7Full`, and 128-bit PQ QROM-Q1 forgery bound (`exec_qrom_soundness_hop4_v7J_m23_transparent_128`); remaining Option D2 boundaries (`Hop3Rom` Phase 3 `hProgSound`, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open."
+      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -464,7 +468,11 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
        "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkBytes_outerKeyCheckPinnedVk",
        "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2BalancedVkBytes_outerKeyCheckPinnedVk",
@@ -478,7 +486,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`, `verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`, and `exec_qrom_soundness_hop4_v7J_m23_transparent_128` (zero `¬ WhirVerDagPushOk` disjuncts across all 9 prod schedules), with in-circuit `PcsFriExt5::assert_cdhz25_params`, framed `v7ClaimDigest64`, and 512-bit `[Field; 16]` claim widening landed; remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
+      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -493,7 +501,11 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
+       "Ix.Cert.Whir.V7FirstDraw.accepted_draw",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
@@ -502,7 +514,7 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have live `verifyWhirZkWithWeightWith` 128-bit PQ QROM-Q1 forgery bounds (`exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128`), Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 prod schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), framed `v7ClaimDigest64`, in-circuit contractive `PcsFriExt5::assert_cdhz25_params`, 512-bit `[Field; 16]` claim widening, and `hwLo`-free shipped unindexed-leaf `Fp5Model + Salt64` ROM HVZK (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23`, `V7ZkRomHvzkGuarantee`); remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, Rust/CUDA prover hiding, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans` refresh for Lean v4.37.1) remain open."
+      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the first circuit header. The remaining node, lookup and circuit decoder is required for the first challenge. Success stores the installed challenge, while exhaustion of the pure sampler remains explicit. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
@@ -534,48 +546,88 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R35"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 canonical environment root, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R36"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P (Pure v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R37"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 pure-Lean, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"

@@ -1,3 +1,4 @@
+import Tests.Ix.V7Pair
 import Ix.Cli.FormalAiur
 import Ix.IxVM.ClaimHarness
 import Ix.Aiur.Invocation
@@ -10,6 +11,7 @@ import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-aiur-tests [PATH]` writes the real claim fixtures, plus
 independently specified evaluation inputs, which run through the Rust host.
+`formal-aiur-tests v7-pair LEAF_DIR ROOT_DIR LEAF_IDX ROOT_IDX` checks a real transparent wrapper pair.
 `formal-aiur-tests pins ROOT` checks acceptance against the pinned verifying
 keys (`Tests/FormalPins.lean`). -/
 open Lean IxVM.ClaimHarness
@@ -32,10 +34,25 @@ private def evalCases : Except String (Array Ix.AiurInvocation.Case) := do
   let env := ({} : Ixon.Env).storeConst ia input |>.storeConst oa output
   let env := { env with anonHints := env.anonHints.insert ia (.regular 0) |>.insert oa (.regular 0) }
   let ctx ← Ix.ClaimContext.ofDefaultTable
-  let good ← buildClaimWitness env (.eval ctx ia oa none)
+  let claim := Ix.Claim.eval ctx ia oa none
+  let good ← buildClaimWitness env claim
   let unreduced ← buildClaimWitness env (.eval ctx ia ia none)
-  return #[claimCase "Eval beta normal form" good,
+  let mut cases := #[claimCase "Eval beta normal form" good,
     claimCase "Eval rejects an unreduced claimed result" unreduced false]
+  -- Move channel 0 to the mutated public key as well. The circuit must
+  -- reject the bytes at its digest comparison, after a successful lookup.
+  unless good.input.size == 16 do throw "expected a complete B2M16 claim digest"
+  -- Only channel 0 is read before the assertion. Omit the large role
+  -- table and referenced constants from these negative fixtures.
+  let payload := (Ix.Claim.ser claim).data.map Aiur.G.ofUInt8
+  for i in [:16] do
+    let some word := good.input[i]? | throw "missing digest word"
+    let input := good.input.set! i (.ofNat (word.n ^^^ 1))
+    let buffer := (default : Aiur.IOBuffer).extend 0 input payload
+    let bad := claimCase s!"Eval rejects changed claim digest limb {i}"
+      { good with input, inputIOBuffer := buffer } false
+    cases := cases.push { bad with rejectsWith := some "bytes do not hash to the public claim digest" }
+  return cases
 
 /-- Small, dependency-bearing environment for the orchestration gate. This
 exercises real IxVM checking and cross-record calls without importing Init.
@@ -236,9 +253,9 @@ private def claimRevealCPrj (ixonEnv : Ixon.Env) : IO (String × ClaimWitness) :
   pure ("Claim Reveal CPrj (all fields)", witness)
 
 private def claimContains : IO (String × ClaimWitness) := do
-  let a : Address := ⟨⟨Array.replicate 32 0x11⟩⟩
-  let b : Address := ⟨⟨Array.replicate 32 0x22⟩⟩
-  let c : Address := ⟨⟨Array.replicate 32 0x33⟩⟩
+  let a : Address := ⟨⟨Array.replicate 64 0x11⟩⟩
+  let b : Address := ⟨⟨Array.replicate 64 0x22⟩⟩
+  let c : Address := ⟨⟨Array.replicate 64 0x33⟩⟩
   let some tree := Ix.AssumptionTree.canonical #[a, b, c]
     | throw <| IO.userError "Contains tree build failed"
   let witness ← IO.ofExcept <| buildClaimWitness ({} : Ixon.Env)
@@ -254,6 +271,10 @@ private def checkCase (leanEnv : Lean.Environment) (name : Lean.Name) : IO Ix.Ai
   return claimCase s!"Check {name}" witness
 
 def main (args : List String) : IO Unit := do
+  if let ["v7-pair", leaf, root, i, j] := args then
+    let some leafIdx := i.toNat? | throw (IO.userError "invalid VM entry index")
+    let some rootIdx := j.toNat? | throw (IO.userError "invalid aggregate entry index")
+    return ← Tests.Ix.V7Pair.run leaf root leafIdx rootIdx
   if let ["pins-fixed-a", root] := args then return ← FormalPins.run root true true
   if let ["pins-fixed", root] := args then return ← FormalPins.run root true
   if let ["pins", root] := args then return ← FormalPins.run root
@@ -293,6 +314,9 @@ def main (args : List String) : IO Unit := do
   -- `Char.all.eq_1` compares two identical terms whose unfolding reaches
   -- `Nat.all 1056767 …`. Def-eq must accept them by structural identity
   -- rather than evaluate that loop, which exhausts memory.
-  cases := cases.push (← checkCase env ``Char.all.eq_1)
+  -- This generated equation is realized on demand in the imported environment.
+  let ctx : Core.Context := { fileName := "<formal-aiur-tests>", fileMap := default }
+  let (_, state) ← ((Meta.getEqnsFor? ``Char.all).run' {} {}).toIO ctx { env }
+  cases := cases.push (← checkCase state.env ``Char.all.eq_1)
   IO.FS.writeBinFile path (Ix.AiurInvocation.encodeCases cases)
   IO.println s!"Wrote {cases.size} production claim cases and .ixe fixture to {path}"

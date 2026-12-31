@@ -1,3 +1,25 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
+import Ix.Cert.Aggr.V7CatalogDerivation
+import Ix.Cert.Aggr.V7RangeInputs
+import Ix.Cert.Aggr.V7LinkInputs
+import Ix.Cert.Whir.FixedHopV7Claims
+import Ix.Cert.Whir.V7BatchFraming
+import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
+import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
+import Ix.Cert.Whir.V7FirstDraw
+import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
+import CryptixProofs.CertiWHIR.Exec.BridgedTrace
+import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
+import Ix.Cert.Whir.V7ClaimLink
+import IxCCAiur.Compression.Refine.EndToEnd.V7DirectCompiled
+import IxCCAiur.Compression.Refine.EndToEnd.V7ExtractedTree
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMV7Tree
+import IxCCAiur.IxVM.V7VerifiedChain
+import Ix.Cert.Aggr.V7QuadEntry
+import Ix.Cert.Aggr.V7PairEntry
+import Ix.Cert.IxVMBridge.WhirDispatch
+import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
+import Ix.Cert.IxVMBridge.V7Envelope
 import Ix.Ledger.AcceptPaths
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
@@ -34,7 +56,6 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.CellsGroundedBytesSound
 import IxCCCorrect.Ep1Bridge.CellsShipped
-import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
 /-! Check the CLI's theorem references against the built declarations.
 This complements CheckDocs, which also accepts module names and source files.
@@ -71,7 +92,9 @@ private def theoremReference? (s : String) : Option Name := do
       "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
       (base.startsWith ·) then
     return base.toName
-  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E."].any
+  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E.",
+      "Refine.EndToEnd.StreamDriverFixedRootedE2E.",
+      "Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E."].any
       (base.startsWith ·) && short.toList.head?.any Char.isLower then
     return base.toName
   none
@@ -224,6 +247,15 @@ run_cmd do
       `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone] do
     unless checked.contains required do
       throwError "Missing CLI coverage for {required}"
+  -- These historical 19-shape results remain mandatory while the CLI
+  -- cites them. They do not certify the 21-shape v7 public input.
+  for historical in [
+      `Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted,
+      `Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted,
+      `Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted,
+      `Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted] do
+    unless checked.contains historical do
+      throwError "Missing historical rooted CLI coverage for {historical}"
   logInfo m!"Resolved {checked.toList.length} CLI theorem citations against compiled declarations"
 
   -- Fail-closed enforcement of the 84-accept-path theorem ledger (`Ix.Ledger.AcceptPaths`, R20).

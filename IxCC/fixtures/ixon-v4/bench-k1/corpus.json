@@ -7,7 +7,7 @@
   "directory": "fixtures/ixon-v4/bench-k1",
   "source_root": "benchmarks/fixtures",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -83,18 +84,18 @@
       "protocol": "args",
       "closure": {
         "path": "fib.ixe",
-        "sha256": "47ef3467543b6af16ec5548a2dd3cc4f249fc4aeb9d320bf0371562ab5d27af9",
-        "bytes": 72267
+        "sha256": "a07fdc573b0b0c4a790a9e13d2898ed4f63687cbc16003e3656d944971c529b9",
+        "bytes": 125340
       },
-      "named_env_sha256": "8f95906c07d408e5b81457b63c026d03d8061d63a6c063086e9115bdc0e1b70d",
+      "named_env_sha256": "bfe9f8551bee93efd9ea9cf5fb96b4ba4ecfb37ff783d34d8e50de2601ac903e",
       "census": {
         "path": "fib.census.json",
-        "sha256": "2460b1184be89a64bcab670729fb010bdd01e0dfa3dfab349bdbc0bb9a0d90bb"
+        "sha256": "7d3ed27e11ba709b42616036b393a4232ac464263fe8ddc97772fcf4e85c7c77"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529",
+          "address": "f33109a51f4407415460ec918832f9b62ebc518f04f41f6d2e543e73c0186156460d37f2b9463f5c84f75306058a7c7537cdbc1d0ccdb3abfa692cd4cde97c6f",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -195,18 +196,18 @@
       "protocol": "args",
       "closure": {
         "path": "sum-loop.ixe",
-        "sha256": "682a55688a233bb383d2c3942488178aa338a0e10bf5697f4f4e70ede31f0b77",
-        "bytes": 2608862
+        "sha256": "5d4113af2a1f0ac826871e0b02b7d968e5e82d18f1ac66eb9d67fec31752ea10",
+        "bytes": 4303064
       },
-      "named_env_sha256": "df337281d9a9b76bbff76b6204a6f9480049d6fc3ad98b2fa44476cc6b093dbe",
+      "named_env_sha256": "3351215ee0ccb4713bc15ccfba55cdff4de093290dc99dc35a938ee2799f7410",
       "census": {
         "path": "sum-loop.census.json",
-        "sha256": "d719796d42bade3295ccbe9461c0cd049d01e2ece305310c92c0a95adfa2b50c"
+        "sha256": "b64a45c2deaef062827afe8f4e9851a9b96409d762ff360daf511d007e8deefe"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "2c8da25ad7bef90e78214dc4a60c278f235ff41754d9b8537d19cc7b4eb07c81",
+          "address": "c9474524652c8689435de5c2cfa9ab69798332fe7bcaf4f239b18673f75f2de14e99cd6d0952efd713d399fe4a7456da5d2c8e528570f5b62e77cddffd43e088",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -307,18 +308,18 @@
       "protocol": "args",
       "closure": {
         "path": "ackermann.ixe",
-        "sha256": "0bc8e2beffb24520382a3df423813a341f1a7b5035c7005ab8a260ec1dd0200b",
-        "bytes": 2568547
+        "sha256": "979a4a80daf0af48cbb26a12e85b1449f5903e3712baaff1f1bb9898cc0f2dd9",
+        "bytes": 4234036
       },
-      "named_env_sha256": "1c817e9a4ca279a29e5a494e90357ac2c836f0e48dcda919bd488fe2d5a37485",
+      "named_env_sha256": "5ad67dd2b91674d749a35a0c86741ccbdbc78564ee24bde6ccf82b43560618d5",
       "census": {
         "path": "ackermann.census.json",
-        "sha256": "7ba75545f97f6287a8e4a60afa3765d422514b3685d407199b5f336442a10a01"
+        "sha256": "fec05f0835c38b73a8eaaf5de69e16136780c2e028f8d0ac34ab019ff6616611"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "57add8fa2dc318d252939cb8fb1c476495fa0d3ee471dd2b5102895af884b868",
+          "address": "041f6fb22813d325cc4dbcb5f8306743a4da6c9328cd3a91c43e4a1c6d31e12cbce9100e370bc23678a66811cec01d14f8624a9669bf685ad659b45b221509c5",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -456,18 +457,18 @@
       "protocol": "args",
       "closure": {
         "path": "tak.ixe",
-        "sha256": "94e8bb7b7e849589c2afb122b0a0ae1b6a4e01778456ffe65ef363b43d9913ea",
-        "bytes": 132998
+        "sha256": "fbd916516739eb14758712e5352266540fd6f3ea94f32a5568a7a6850374d5bc",
+        "bytes": 241994
       },
-      "named_env_sha256": "6f868458631d1c5dd86d661f76745a0229508d817f309cd288a44dca4d1be34c",
+      "named_env_sha256": "986b6574d7d02f5e7f901e2466f39da5006d456defba11467b35069e82ea9992",
       "census": {
         "path": "tak.census.json",
-        "sha256": "3651f3b4998be8899aa18764b2ee214da5eba27fd0a75b4ee75054ddbd7afefd"
+        "sha256": "1d1ed2635196178e002ef5c1a8e69bcea6f903cd561c17331312f7d9119b888c"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "d47a12e5b4d81f97e52450207809399efc8f47de6d13fb304d14199aa2b5858f",
+          "address": "be5e4e810d48983d2e60ba7f50b8b13d63b778c8ae1a80567a75a9bab2991bc555b10a18e7856e99c1c9255249eea72e975e5e74c1380b89e50c34146553442b",
           "params": 4,
           "result": "nat",
           "oracles": [
@@ -594,18 +595,18 @@
       "protocol": "args",
       "closure": {
         "path": "gcd.ixe",
-        "sha256": "2f2e4b1ee9d6797d4223e87478b497f09660cfc158c52933ce4c32683d34a5b7",
-        "bytes": 234567
+        "sha256": "0615d9e96b037950bc6edd9e14d8426b4d04b51427c0d2824cd0e3f1f6dc17e3",
+        "bytes": 409652
       },
-      "named_env_sha256": "c7a693fc485f6b21f6f4a0ff2af1d21eba42dd96062f8156133939adaaec2f93",
+      "named_env_sha256": "e42138ccd976c17049e505d9b5e4ccecb7f37f7f42a201c9e68523622e073d68",
       "census": {
         "path": "gcd.census.json",
-        "sha256": "ba0db54ff072057bb1ece45ed5b6049cea122d5e68160cb7c7db923b98fef1bc"
+        "sha256": "32ac14b78343656c7e445e65fc7a79920863b40ddac85a063db70f08d1d784ae"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "45f86d62ec27981c402f48c00981902db81f0726d723a39c4d08211d03f992f8",
+          "address": "d849e2d8e41c318381128399b026fc67f3d917648da80a0a6441d5c58ed869789dcb0a64da21475872d68d60d1e35203b3bd137fff01854a4c60d791be668b89",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -741,18 +742,18 @@
       "protocol": "args",
       "closure": {
         "path": "collatz.ixe",
-        "sha256": "f7a698d4d2d87f7fbd67526821084fec47dbbbf77960dc924969313b887743d6",
-        "bytes": 2616984
+        "sha256": "0a6de375ebbe91a3621a2a17633e44061ebbef7183edfb1939dc3e4f346c05a9",
+        "bytes": 4316805
       },
-      "named_env_sha256": "fd3b70b00a86aa90bc4a29656724fc2e05596cd595e76d7510382f30ca1a3bba",
+      "named_env_sha256": "e17255a59a3f9e92dfda2376dd53d30e7cb5b7583054f0d939465ed3035fd1e7",
       "census": {
         "path": "collatz.census.json",
-        "sha256": "2023e6a9231288acf7341d003f2b391834a713b2e3d4a0ed7dcfa1de23bce59d"
+        "sha256": "7c60ef211be6f2f5e736ffc4867203702f2966bd6395253ecdef24bed77cae93"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "b1d430d5de7fa08f3fb5944de2419d67dc5e1bb12d8a7fda9ddec1cfb197f851",
+          "address": "08f5959f5dde932a97e79b7cb448d23177cf1aef03eb0647a92463797b173b53883800c79069c48900cec47b9286e3f7a854e0584de1711d8cedc03fd16afa06",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -836,18 +837,18 @@
       "protocol": "args",
       "closure": {
         "path": "prime-count.ixe",
-        "sha256": "eea49854c568c8c8dac458ed8c8856aacfdbbe63cd67890f5c50affc022be10c",
-        "bytes": 2617002
+        "sha256": "83b036959114c3b23428acc8ba17c0ac4e5d6c1e53485bed7520e8822553b405",
+        "bytes": 4316788
       },
-      "named_env_sha256": "baa0f26b989cb16071c3677b2c7aa3ec1cec048b084e33dedf97d0ed6fa5291c",
+      "named_env_sha256": "7b33dbf7babca98e81c340fd5f9488f9d635b7790cac00a44481318d316c8053",
       "census": {
         "path": "prime-count.census.json",
-        "sha256": "8cb397d0e2ac5528bf91e43f0e407377280ef895cfbb9647002b8078896d782f"
+        "sha256": "b43a869b92b8a995e30e9974b75a63c9c32829fca2dd7e930f6a2d7ef823370d"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "ac6ae17ed59e145366a4da1815c4d253733096fabab4491ddcdeeff75b65af08",
+          "address": "20911fef226f00671b87e106a5c675698a99c60bc54617d3a7c92b95fbc966bbd33cf1a7738a52f01597efc43625f0821296f5f2f303ab8147c9e787436db23c",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -927,18 +928,18 @@
       "protocol": "args",
       "closure": {
         "path": "even-odd.ixe",
-        "sha256": "bf3b34e3a17290bd198754cf47edba2de43f4b0606166607bdcdedcf90ca7c65",
-        "bytes": 86426
+        "sha256": "316cd1c6f153ff4137a76fef396133c18270219717ebdcd4a7b2d1f018f46e78",
+        "bytes": 160759
       },
-      "named_env_sha256": "de328880b2ae0dd58e2b6bdae6ed4b5f9f85e6f1adf281ed4f86f615b4b1f105",
+      "named_env_sha256": "982dd8ba7d166d6f5cda3fd485bca390c252375707a2c05a8ea4397d6603c54e",
       "census": {
         "path": "even-odd.census.json",
-        "sha256": "9eb4f84599acad1e872f8cfd68610fa7e6e63bc02b47e9e877fb7e74335e9e61"
+        "sha256": "70fffaabf03efc95ae0ccbcf8f2940b4a2c83062caf1a321a208c47e62cfc767"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "029a844c11e0d4862cb5552678b7e3f1ecd237073a03d2822a7020bc978eaa25",
+          "address": "6cf64728f1f6406ce642abd401f51088f6b5c6b728ccc12d33a20a34c8736f94ed51732c99fa3581be5fc32250488e8cbdf2e6289e4740749d8c487f96f691db",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1025,18 +1026,18 @@
       "protocol": "args",
       "closure": {
         "path": "sfib.ixe",
-        "sha256": "f0880fcf0159745c5bafe7dba6bfd5f72e679191d87a0eeeeb8783595f52e47b",
-        "bytes": 125341
+        "sha256": "08f9a8a805817cc478056a11f99e7d360efd946c18b5999fc193364e1f8eeb73",
+        "bytes": 229585
       },
-      "named_env_sha256": "352be4b0b012744f9d7a7c83bb5d6d252825cf05ac4ed6741dfd2d5603e4a609",
+      "named_env_sha256": "108a8189e9a7d2ae1cedccf4bcf19ba6a8e0a09707d35e91119802139d4cfd73",
       "census": {
         "path": "sfib.census.json",
-        "sha256": "bffae2b7b814026ff8cbbe8eb13c820e50ecfe9833ce908c25ca82e84c692a34"
+        "sha256": "2926ad14938359af733fd2b8b8ad5fc0be91d52e42a6b5cbeef14e45867d419d"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "2bc1d3f54c103cd39ec59046b73048dc8f7ab8fdb3bd31549fb20403474b3695",
+          "address": "cb29752b1db31a7e9b52656f33101061f07644e88e950653c64f25cc047cf7a3c7217f83617f53afd2c846b5f6699e23dac597708529f61b35062634c2513231",
           "params": 1,
           "result": "nat",
           "oracles": [

@@ -1099,6 +1099,48 @@ def verifyProtocolV7ZkBytesWith (policy : V7RomPolicy)
     | some k, some expected => verifyProtocolV7ZkDecodedWith policy k expected proofBytes
     | _, _ => false
 
+/-- Recover public rows using the exact bounded body decoder and shard order
+used by verification. The envelope header is excluded. -/
+def bodyClaims (zk : Bool) (body : ByteArray) : Option (Array (Array Goldilocks)) :=
+  if zk then (decodeV7ZkProofBytes body).map v7BatchClaims
+  else (decodeV7ProofBytes body).map v7BatchClaims
+
+theorem verifyProtocolV7BytesWith_claims (policy : V7RomPolicy) {vk wire body : ByteArray}
+    (ok : verifyProtocolV7BytesWith policy vk wire body = true) :
+    ∃ rows, decodeClaims wire = some rows ∧ bodyClaims false body = some rows := by
+  unfold verifyProtocolV7BytesWith at ok
+  split at ok
+  · cases ok
+  split at ok
+  · rename_i k expected hk hc
+    unfold verifyProtocolV7DecodedWith at ok
+    split at ok
+    · rename_i pb hp
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ok
+      refine ⟨expected, hc, ?_⟩
+      simp only [bodyClaims, Bool.false_eq_true, ↓reduceIte, hp]
+      exact congrArg some ok.1.1.2
+    · cases ok
+  · cases ok
+
+theorem verifyProtocolV7ZkBytesWith_claims (policy : V7RomPolicy) {vk wire body : ByteArray}
+    (ok : verifyProtocolV7ZkBytesWith policy vk wire body = true) :
+    ∃ rows, decodeClaims wire = some rows ∧ bodyClaims true body = some rows := by
+  unfold verifyProtocolV7ZkBytesWith at ok
+  split at ok
+  · cases ok
+  split at ok
+  · rename_i k expected hk hc
+    unfold verifyProtocolV7ZkDecodedWith at ok
+    split at ok
+    · rename_i pb hp
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at ok
+      refine ⟨expected, hc, ?_⟩
+      simp only [bodyClaims, ↓reduceIte, hp]
+      exact congrArg some ok.1.1.2
+    · cases ok
+  · cases ok
+
 def verifyProtocolV7Bytes (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   verifyProtocolV7BytesWith defaultV7RomPolicy vkBytes claimsBytes proofBytes
 

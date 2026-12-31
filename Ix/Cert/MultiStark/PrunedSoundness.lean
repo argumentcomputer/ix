@@ -626,7 +626,8 @@ theorem basePoly_of_eval_c1_c2_zero {P : K[X]} {d : ℕ} (hdeg : P.degree < (d +
       rwa [Polynomial.degree_eq_natDegree hne, Nat.cast_lt] at hdeg2
     omega
   refine ⟨hzero1, hzero2, ?_⟩
-  apply Polynomial.ext
+  apply AddMonoidAlgebra.ext
+  apply DFunLike.ext
   intro k
   rw [Polynomial.coeff_map, coeff_polyC0]
   have hc1 : Fp3Model.c1 (P.coeff k) = 0 := by

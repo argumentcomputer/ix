@@ -1,11 +1,8 @@
 /-!
-One field past the widest cell a header counts, from source (the
-`phase1-boundary` family): a structure of 255 `Nat` fields. Its `mk255`,
-which the root reaches, is 257 deep, past IxCC's expression-depth budget (256,
-a `share` node a leaf), so ingress declines the root (`ingress: decode`) before
-`Rt.lower`'s `rt.layout` (a cell of more than 254 scanned fields) could.
-`genInjectivity` is off, as in `Fields254.lean`: `mk.inj` and `mk.injEq` at
-this width cost `ix compile` minutes and the fixture needs neither.
+A structure with 255 Nat fields exceeds the scanned-field count of a
+cell header. The 257-deep constructor application fits the expression
+budget, so the layout check must refuse it. The neighboring 254-field
+case must compile and run. Injectivity declarations are unused here.
 -/
 
 set_option genInjectivity false

@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/phase2-closures",
   "source_root": "fixtures/corpus/phase2-closures/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -81,18 +82,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "closures.ixe",
-        "sha256": "92b6e0615e9f321c82840b825dc53a3668541ede6aacf0a58c21c82e2df5b69c",
-        "bytes": 307558
+        "sha256": "d9a4b051e25e7070ed0602b4d70f29ae5054733ca749759c614574744890039a",
+        "bytes": 540011
       },
-      "named_env_sha256": "7f3261c509559ad8fb32c1fb009c78494051a5614fbc9a1486ffce9ca099817c",
+      "named_env_sha256": "93e2805cce8a96a00b8b5f9ac79de4d7857cf79c47f7671a32d56d53a73a1ff6",
       "census": {
         "path": "closures.census.json",
-        "sha256": "0c29ca785d92fbb3d88e5f5fa2b257b75a691e6a37baba198f52c1f5ee613c82"
+        "sha256": "b0107fb92353692401db9c5c25d1538a19f47084799496db0b28b675355aef3b"
       },
       "roots": [
         {
           "name": "Closures.composeClosure",
-          "address": "46bb0e02bf940ad5fb203bc2fc93a2192cdf9641719cab6a1ca08da72a2fb2a3",
+          "address": "3cfa7cc469dc979b2be4f7ab0de54232235ded955e04347860d61e79da9b49c5ac119be24bef362fabd7d573dbe6b53b42724ecc959b1e2de8ffd3001e3c40d8",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -132,7 +133,7 @@
         },
         {
           "name": "Closures.polyRec",
-          "address": "5fe7da8505499bc0ceb92ca6e60825d932ab8a66ffab85276cc4ccbd3735f10c",
+          "address": "90af27bd7e7309e8a2870b6ef77e97060843674594cf7e666e8a0e62f1ffcdf5afd8645d9db96d706b9b9343485dbb726991a2071363458c0fe2d7cc420b004b",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -179,7 +180,7 @@
         },
         {
           "name": "Closures.stateLoop",
-          "address": "d6f8bd3529cc26daa1f2ed97514b12a5d63079a792a6ef2b0e7e149bec9ba9b3",
+          "address": "caa45f081f472c8302e3d779d5436265afdedca84d57262c9600c5903b530534ca85f9c43979c5d24301272c5219554c224f73bba46f0191518168f3a8ef01b8",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -247,7 +248,7 @@
         },
         {
           "name": "Closures.stateLoopSE",
-          "address": "d352679fc172cde905aa7bb16a9fd898b3244443e729e6f1b1da765f4eaed476",
+          "address": "7ea7d41fcf0d061aea2f18c8731e6248f41bc33c3693abe83853f636c814614a7a45c68f6635cd4afd49d2126a76e80c720d2d9001f40a17fb761683a5491f47",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -294,7 +295,7 @@
         },
         {
           "name": "Closures.storedApply",
-          "address": "e5462cd89bc46a4bc965e4a87676d154b3875c5ac03df1316943ef9707a3b111",
+          "address": "37b8ea4abe40b94b7935eacab91d44926f09d35f3547276abfb7ea4593b9cfb1d840b2609519bbc650d7043e0d2573b0743e088623a988b077df2c50f12b7c5b",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -334,7 +335,7 @@
         },
         {
           "name": "Closures.knot",
-          "address": "07f01eaab86f16125d7bcc68b0b1f96a3f21b99c305f621a09fab4e48c19e2ef",
+          "address": "d5490f4b46b3cf24ef106f6796890a570d497b59f547ced3d26ebb3ccc75006f546fe81934d06725835a5245220e75b983d45ec2c818118037820ec747f42209",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -405,18 +406,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "sparse.ixe",
-        "sha256": "0208642ba873845dcbe9a9291c495e13cdfdbdcccf92e67d2957501c471e451c",
-        "bytes": 436214
+        "sha256": "d47298e3e80e4a53c6a748cc0c7442d3cc18d1cc92ac6a5e554f023317ee0efe",
+        "bytes": 749014
       },
-      "named_env_sha256": "a6fb55bc16017d154acf883f3588649427ecfca3ca05fc60628b21d5dcf184e8",
+      "named_env_sha256": "173b5d17db65cef70f0f2064df1d12e078f2295dda7d0615cf1db583a55010e6",
       "census": {
         "path": "sparse.census.json",
-        "sha256": "5abaec007d99f0e92a615be3bb6e96b0246590e2b9775036c8c8f5e849233c66"
+        "sha256": "ef74083c5bb26a32882af212cacac61b18de16a294fc4612957960ace3026475"
       },
       "roots": [
         {
           "name": "Sparse.minS",
-          "address": "add57547e687fe1b41ad3ff5dc653c32aa6d5f1b3a06301d678b717a5f93b06d",
+          "address": "c4bfa9a65766a9c26a7ed4f31e92d3c6dcf7d27336a2d6c5e99e2597cb095385e3cbadd84aebaf02a9b29b77bc5f338d97d9f5c79790d52290a9dd2e98b0785e",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -464,7 +465,7 @@
         },
         {
           "name": "Sparse.minF",
-          "address": "308129cf15e71482a828a5b566f77b08b52d786f0052702380dd75b4838720af",
+          "address": "ee642f45e56fed365e57593756717d828573ef23a88ebf8f031634e7c9235e46c742ddf95f6baef0ec4c2ff81a8c47234ed0f609d5292640507344276ec06d38",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -498,7 +499,7 @@
         },
         {
           "name": "Sparse.minO",
-          "address": "e83bcdf36713abe38aaa7167003bf073fbdd524c273f96fe6881ed687b49e1ac",
+          "address": "9093706935543eeff8c7227e266345d9aceb54d7d75e8c3aecf600b437d00d8af854ae411be2b992ca8632677641664269d03ed98a307ffee618aeeea5240971",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -532,7 +533,7 @@
         },
         {
           "name": "Sparse.minE",
-          "address": "d9563735599d95ce0d018e50e168930ba7027cd1e98f0f46445a1bd3aa23f992",
+          "address": "d033c7d0e384ebefc2206d5b5bde462c85705c657c05ff787406380a7badad63b0bd9b75675d232f998862d5b19170823657adf5c65e65cf0eb478f2484ecf49",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -566,7 +567,7 @@
         },
         {
           "name": "Sparse.minN",
-          "address": "8b8cdb7c5591b8a01571732f02111776dea446f066a5a8b96d429a09b7f6d916",
+          "address": "5fc45ec8ab8e90e3170cd4a519b5c2bebeaa10999c4671b7c595cfe0fe5160dfcf3dcba4d52e88f53c20645cbc621fed84731ccee8d234a5c1f6ba0ce4bf0cbb",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -600,7 +601,7 @@
         },
         {
           "name": "Sparse.minD",
-          "address": "f7b3a575ba03364857db30a7ac6a164e7d4360330db1b08baefbb2514d367592",
+          "address": "aa9a6b40602c7d0e0e994476772223590ea94b4ce562971a0459f0ec953428fa2c50629767b7386da4a47b3624fd891fc41c5474d0898ad6860011b8068527c7",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -637,7 +638,7 @@
         },
         {
           "name": "Sparse.minH",
-          "address": "60a93c80527092fc955d6eb874c7a4d0b46de73097eb86af290945d1a34bf212",
+          "address": "476b105102a7460def8620e28bde0874d8272c5c81bb14916c1b1bf080aece081765d8a73deb2786e877e085232bb0e6272b106caad1acf926faf2cc2a24ab66",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -674,7 +675,7 @@
         },
         {
           "name": "Sparse.sumS",
-          "address": "3cb982110278344bf7c0274875b9d8d92f8d648c4c521008ff9d33d99783efe5",
+          "address": "51d29a4a552a1283c2ea2afdfbe62c89d69639a14043675bfa4293dda316ced6d435ee2b8aadd1afb87dc595466d2875156941ce652ab8961eac4c066cd8d490",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -715,7 +716,7 @@
         },
         {
           "name": "Sparse.sumF",
-          "address": "b3ce9c1d901d80c61d1c68c4ea6ef02cdba87c79907f806de2109a62593d0f4b",
+          "address": "664d3b81b2e6d87e5dd36a0627516a9e7cb9f2b589a7dd3dee2c425f8112ada994d88e6ffa94982188f01c1c2858d15a9095edab0838b7ec633a8291fbfbdcb8",
           "params": 2,
           "result": "nat",
           "oracles": [
@@ -742,7 +743,7 @@
         },
         {
           "name": "Sparse.minM",
-          "address": "0c01b8efaa6b06f1f0007fd02137ab5f87d63a1afd8c219003605fea9fe44dda",
+          "address": "f082c68fe6e59cb87c277e0333b7c8ba68d106a37dda2f3e40a2e667e5ce7f2ff7442085671bb0f0e0c7c81311a45ae236dc86a8ac4312369ca2f6ccf46d05ff",
           "params": 2,
           "result": "nat",
           "oracles": [

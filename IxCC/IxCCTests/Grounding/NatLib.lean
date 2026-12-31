@@ -147,8 +147,12 @@ def run : IO Bool := do
       let some hex := namedMap[nm]? | throw (IO.userError s!"natlib: missing name {nm} in .ixe")
       let some a := hexToAddr? hex | throw (IO.userError s!"natlib: bad hex for {nm}: {hex}")
       pure (a, some nm)
+    let accepted ← match Src.KernelFront.accept env0 with
+      | .ok accepted => pure accepted
+      | .error e => throw (IO.userError s!"natlib: kernel: {e.render}")
+    let pins := Src.KernelFront.pinsOfTable accepted.table
     let sidecar : Src.Hints :=
-      { roots := allRoots, proposals := Src.AutoHints.discoverWithLimbs env0 Src.Pins.fixed limbPins }
+      { roots := allRoots, proposals := Src.AutoHints.discoverWithLimbs env0 pins limbPins }
     let k ← match Recheck.ingressHints bytes sidecar natLibRoots with
       | .ok k => pure k
       | .error e => throw (IO.userError s!"natlib: ingress: {e.render}")

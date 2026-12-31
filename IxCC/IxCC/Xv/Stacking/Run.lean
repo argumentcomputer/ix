@@ -123,13 +123,25 @@ def coldBlocks (pl : Placed) : List Nat :=
 
 /-- Whether `f` calls external blob slot `id`. -/
 def funcUsesExtern (id : Nat) (f : Func Loc) : Bool :=
-  f.blocks.any fun b => b.body.any fun | .externCall id' _ _ => id' == id | _ => false
+  f.blocks.toList.any fun b => b.body.toList.any fun | .externCall id' _ _ => id' == id | _ => false
 
 /-- Distinct valid `(id, blob)` entries from `p.externs` referenced by `p`, in slot order
 (empty if `p.externs` is empty or no function invokes `.externCall`). -/
 def usedExterns (p : LProgram) : List (Nat × X86.ExternBlob) :=
   (p.externs.toList.zipIdx.map fun (b, id) => (id, b)).filter fun (id, _) =>
-    p.funcs.any (funcUsesExtern id)
+    p.funcs.toList.any (funcUsesExtern id)
+
+/-- The list traversal used by kernel replay visits the same calls
+and retains the original slot order. -/
+theorem funcUsesExtern_eq (id : Nat) (f : Func Loc) :
+    funcUsesExtern id f =
+      f.blocks.any (fun b => b.body.any fun | .externCall id' _ _ => id' == id | _ => false) := by
+  simp only [funcUsesExtern, Array.any_toList]
+
+theorem usedExterns_eq (p : LProgram) :
+    usedExterns p = ((p.externs.toList.zipIdx.map fun (b, id) => (id, b)).filter fun (id, _) =>
+      p.funcs.any (funcUsesExtern id)) := by
+  simp only [usedExterns, Array.any_toList]
 
 /-- Map from each used extern slot `id` to `(blockIdx, blob)` starting at `base`. -/
 def externBlocksOf (base : Nat) (xs : List (Nat × X86.ExternBlob)) :

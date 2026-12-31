@@ -7,7 +7,7 @@
   "directory": "fixtures/ownership",
   "source_root": "fixtures/ownership/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -76,18 +77,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS01-annotated.ixe",
-        "sha256": "155f0928af73308ecd0c7744e7efe57287f5540c55fd8e719c2ac7c0f7fb4173",
-        "bytes": 66931
+        "sha256": "b8dbbcf768032b0ad6c369b60e17f9635ed3630e3020a82d8843ffd8dacc3b9c",
+        "bytes": 116571
       },
-      "named_env_sha256": "b814d1d349eb3e6126653edc22b707a072c9b835135c8b719518c9ba2a110393",
+      "named_env_sha256": "dd3c69e3282c815db5ff68b14d25227069aba6561ff66a11b9aadc15e3aa5964",
       "census": {
         "path": "OS01-annotated.census.json",
-        "sha256": "d8b45f9a0ac1ba61041bf63b22ca0de550545b034d0ce2c936d8d3aa9161be08"
+        "sha256": "b90b8f70917dbf7dd71bb844734f7b92ce14d67cad565a762a5eb201fe48f7ad"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "d95ca194400734c0f2e2490634a1e19639df20a42a3a26b118f756eef64b3112",
+          "address": "f9b51ad9f373a602a9fd5c92d5900de69e87a868133407b1d1868fbc1b96f6b8cd4da3976c5c868914d0fad74ca7f8317e358dd2c4d0a6b968598c05d37a8f7a",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -217,18 +218,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS01-plain.ixe",
-        "sha256": "79a18ba16d077e5e78ffe45fc1fbf3978bab9ad8b3e4164745cf71718bf91aec",
-        "bytes": 66683
+        "sha256": "0aabda32a316727c93ee286d4c1ac867a9a24fa8feb1a56e7c6f38dc282f9343",
+        "bytes": 116163
       },
-      "named_env_sha256": "cfa1557a71a764b7664cb45a374c89181e7fbb7ed3906d5039e6ddfe66c12792",
+      "named_env_sha256": "64d68b91e4607f5d0cb2570302f428e28cc83a20f07d59b5aad51735e792a69a",
       "census": {
         "path": "OS01-plain.census.json",
-        "sha256": "1910cdd0a158119a0465d70541f9f0c2f1f4468519271e8fc99584e365613a29"
+        "sha256": "37d619977b4cbcfd3e9fe4de6852495bc4c012dd95b7f3d4269bbf1d8cd92655"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "7a6c67bccf9e0639e2b1335dc72a5cd5a2fb225720309c274053d86a7ffdc7f7",
+          "address": "d46b1f51e099d8d3b95dfa852f162ba50322ec324a3dea97e40570b2a1d5ab338f560e7c00f4260d83a04d407d2aa5c787ab47b244a50e14aa787a502bf63d9a",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -358,18 +359,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS02-plain.ixe",
-        "sha256": "e3ec10412b9ce772c7a67492656cb3874b946775a0ef2770f693a32dfb4b5c80",
-        "bytes": 121792
+        "sha256": "0c80fb9d820e77548f880aa5bdc7a325f3c06c58b6d63e7fba7867e6c7362e0b",
+        "bytes": 223427
       },
-      "named_env_sha256": "fe8647a675aa61a719fe6bcca6dfe9a0771b6df9585d0aa1d3ccb10ca4ee37cb",
+      "named_env_sha256": "685e6934d2944e387b55a98d820c9f3cca648dcf58400513127ccea5a3bfb7bd",
       "census": {
         "path": "OS02-plain.census.json",
-        "sha256": "b45722b0ab419d5e10efd45c42423c38fd18e0fa0803e73724868a71c5f26cbe"
+        "sha256": "c30a3b5c5b2294adb977d67c1f51c8a49cf462c7ea174d0bde19dcd722584e54"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "647939bb3215784fa84de9b5568322727d175f743cee03c264e48591b5c57171",
+          "address": "d2a0940dc03f54c21c09e55cf672b6fc742af744f24c16f945c0ebdb3e297addef9aa8180c4e5efcd788e93e04c17da70dd696b1596152db2674e7637b79dbe9",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -503,18 +504,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS03-annotated.ixe",
-        "sha256": "b68fe6dca81b8c8037bc19a51268ffeae9eeda9b714c8422638460f6f50b1cbb",
-        "bytes": 66721
+        "sha256": "cababcc79703a9b7b354c7fa5c39f4c3f469e040c73e0c50296713986eea377b",
+        "bytes": 116170
       },
-      "named_env_sha256": "801daac17051d69196ee4ca10d0f816e52532bfc9c62bee4fa615c9b016cd0df",
+      "named_env_sha256": "6af7ab8ef8731137359da2c559d7c14950e10a34c0e75050b9a76046ab655d56",
       "census": {
         "path": "OS03-annotated.census.json",
-        "sha256": "8b051bc8706db658f2cd0b3af842fd69679f121dbd880c392494c1b54a7c36d2"
+        "sha256": "a19793c259be351c6612c872784a25ae2ade550c03c95c29c05c24d51b39dd5e"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "4013b01fc04de8911d72500ed9680396a8c4d21045c21cc983564184e62ad27a",
+          "address": "3eb5b36394096da002c3e2e2319714180d29b83cf167e4e966f4eb7383736fd13f08d987f33b502139cf59ba6893db5195193708e33f15d6f8ffb8685dd5c4d1",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -644,18 +645,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS03-plain.ixe",
-        "sha256": "a8ac7d876ac2802db2c74b5766c46bbcc199d64329573df6fdd6a316e8c5344e",
-        "bytes": 66473
+        "sha256": "e27fbf3bbfb1f6576929a3b8b4c14b9aaf8108b06fcd39df796442d876bb36b3",
+        "bytes": 115762
       },
-      "named_env_sha256": "ce5a68480bd81bfa4644387a60b45272d2d02d9e670d2277fd7302dbba8aa1e0",
+      "named_env_sha256": "07d463ade7772bacb15892ff27cb8d49ae790fa2efad2dc1b7fde996bf5ecc0b",
       "census": {
         "path": "OS03-plain.census.json",
-        "sha256": "12de669587e39592595c12024606e8135046c20dce275893d9c303453bf857be"
+        "sha256": "118bcca4e2884d6ae87bb807565d132cd709fe1c5caebf8f21ecc3d14672b7b8"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "12a72726763a172f540641602f8b4d8b6641e902ae768fbc6640b5ebab43ba59",
+          "address": "c7179ec53389f91cdbf8bb9a1bcb1b79f22ea6162934a57ebecf3b6ec9827f103fc99f67dcb0e880e04e497e79e7e021c992f5290ffc9f804ccd2bfc0caf1ad5",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -785,18 +786,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS03b-annotated.ixe",
-        "sha256": "de0a6fb7316d431fb2ae29128e105af5454fd732f30a33ce7954e74f63425d64",
-        "bytes": 72098
+        "sha256": "0877e970e7987edd11e0473012136f7cbd0b922236ae54a990256e1ce756a036",
+        "bytes": 125192
       },
-      "named_env_sha256": "ebead1519dc904551f6eff0588a4c90eb922d9a3b9d98dcf11a3dc8e6a4361da",
+      "named_env_sha256": "6a7f3e18ec0d5f3ab98ae2f653a180d839ff829677781323098af778db2c61db",
       "census": {
         "path": "OS03b-annotated.census.json",
-        "sha256": "d2121adfb0bce34a134658bb98718c4223322dfff1a195e46bb1678e507c2b10"
+        "sha256": "c127298af01f3c50eaf257e2888eabb0ca99b5123f1e9466e10bd0f8bf45f638"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "bd85bafc4e91ee5575695e882ce8c3a2466a3d164dc0c146a41ef7d50a4b7fd0",
+          "address": "645e082e00ad130bbf94f1ee6e9a182c02c28670a07a482ac28327598c32b9796e28611387fe406c639820eb1f54f8e5bc51f4f61bece8c266acee98515cfdea",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -926,18 +927,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS03b-plain.ixe",
-        "sha256": "cd71e0a91b8cb4078bac68f884a46ab018941b535cb7d8d5c4f8267c987906f2",
-        "bytes": 71850
+        "sha256": "50673707544ea42b20cdf09fa4198da955c722610222b7a76b5a65f37ffc73d6",
+        "bytes": 124784
       },
-      "named_env_sha256": "df1993a043cf9b8986745507bb032de543d79058465bb969af8e69fa0fe9826b",
+      "named_env_sha256": "77e7875af3f150298cca8c34a3372c0549b2c3f960c53d15501860f16de36e20",
       "census": {
         "path": "OS03b-plain.census.json",
-        "sha256": "dd2f34fc93bc553b357412a354066cc0c4f422c8740e669efc4ff2bb1387101b"
+        "sha256": "231d3516cf7186453d91251a4cff98eb73361e8491f51fdfa9cafb5fec86267e"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "715905ecbd0782cebca69dcfcb2beab57edbae3e204dce7b056234f0e4872e2e",
+          "address": "fd4ebf2f469daa8e2a5d9072f691d7e26de26289c26f5ca6a647f55842246f8b435040d00f8ef8f659f680022a7ca00514909acfa8480b41650c0fe1584402b7",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1067,18 +1068,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS14-annotated.ixe",
-        "sha256": "3c7a1736af52d60f1f8fc1b7780f91ab2ab30ff80ac0297976c975e67266fccf",
-        "bytes": 67072
+        "sha256": "24bd9344f5688793a2d57199a1cf9929b1fe59550835c15b53c8bbf2c16c29b9",
+        "bytes": 116747
       },
-      "named_env_sha256": "dbbf568d0b1bff4afe5169f94b7448b5751b8644213a9d515550e95886b6e1bd",
+      "named_env_sha256": "1377f346454f798731b93d0a809b99046a1489f280e62fb5f8f4f9bfbe5425e3",
       "census": {
         "path": "OS14-annotated.census.json",
-        "sha256": "74750894cf1c125cd4e852c9304a12144ecc4b4415c39e0149529b8582073c69"
+        "sha256": "0c868e4169309347179185a609d63e5de60901befb3bd99e60804f2704a49010"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "cbefe7e35d6750efae038476811bcb1d802354d09118d1aaebf288daa9a3a1a7",
+          "address": "df7b960a003cbb10c5152677e05a286a4972dfe00b11ee40b9c2ee8464e66b7041e735d078fb37bfd7b4c9127160025b6feffcd0229e1ee748e67d6423944858",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1212,18 +1213,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS14-plain.ixe",
-        "sha256": "5a6e668078ff2cbcb548e50ffe09aeccd2c48e76e2f73484336a02f8903f1357",
-        "bytes": 66824
+        "sha256": "b4bbbf75000804aa246f9d21a370cf6d4af900e8a426bc3ce5b564081869bcdd",
+        "bytes": 116339
       },
-      "named_env_sha256": "8c2b08c726fc728a90b714b0b0bb0ec3d8e44729e6faa551d16712f43e177db8",
+      "named_env_sha256": "63f0fc9a10a9ad3e9a9733d458eb459656692464704b52f1bd428d2f837327b4",
       "census": {
         "path": "OS14-plain.census.json",
-        "sha256": "12eb3e3475857c116bd8883f0e7a0578ae45cb04e319db379bb341655e2e128d"
+        "sha256": "cf01eddb4e353500a4d943e599a7f1f212225904161071c9e31cbdf043a272e7"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "6e8345084dc7eb66393c4faf4b0d06b51d58475f9ec4eae8878e1ffd7255e2ed",
+          "address": "5cf72732c9ab40284398eb7ef70bbdfdf28ee182aa0ac0bfaaa96974a7faded57e880d8a396513bf23eeb6005e9e277b2edb8c61e7454d2060dc38c976202a63",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1353,18 +1354,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS16-plain.ixe",
-        "sha256": "08d08e1e913b67f9dba84c722a5f76536a2974f5118220ef2a9ca6988c1c41c4",
-        "bytes": 89843
+        "sha256": "ce72c28bab5ed97d07de7cfb7cc587f4864f2350bc0aca765316412253ffaa94",
+        "bytes": 154382
       },
-      "named_env_sha256": "ff505f337fcac51c9ee888b06f004fce59616b57af760f62f20a6d06d2d07c1b",
+      "named_env_sha256": "d58f459d18601e06e514be74290e9de22c96548f81305c18dd8da21c0ac4d4cb",
       "census": {
         "path": "OS16-plain.census.json",
-        "sha256": "ae47f42f8eaf2cd6adc7476061fb48329a8b72cca1e77f337690ffe62d8fc76c"
+        "sha256": "74309b931f6a92af3711e830c6d35820aa567f00e3ec49712eb033cf757fc988"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "9af2422849809a8f7143ada167a3aab46be9fc2b588287d8281654cda76923f7",
+          "address": "35f4db8808e313eb545f4eb7485999534fb4c1ba875dd73357d11fab176a975f64d60e5057a08c9f479f6ebbbfcfcb115ffd6dbe56cfea7dc0b3128dfc2dfb0e",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1418,18 +1419,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS22-annotated.ixe",
-        "sha256": "d33a27bf020aba3c335cabc39b62c01e4be7afcc859376dcbb6ccf72cc4e89b2",
-        "bytes": 66457
+        "sha256": "e050b1d687edf841b24598d9f218c86bc2d12f2bbbfea895b433b76ab9e3e277",
+        "bytes": 115675
       },
-      "named_env_sha256": "52b42d56845c7d734aac74170fbfee12c91bc1336d0059083ff8a1ab63a5de88",
+      "named_env_sha256": "0f0f72f381102344371c3bdd042d3e489031f54dc6fabe902c1079bec9b6fac5",
       "census": {
         "path": "OS22-annotated.census.json",
-        "sha256": "23a0c6812d0d1b66442023bf600044f3168284498d524bd8cb82dbb322267aa3"
+        "sha256": "a1ae989f232f4a353b9f9b0de2651d3f07bc7dfa942dd7e7b11944166f1c96e8"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "a9d336dc76b7dab1242e14ecd7c51d412456078bc49e6f6beb68bfb3a75bf1f7",
+          "address": "45924eda0229a6a7b3ee16379a5d58d7863f95ca33af0ad70a40852e5002acf50b0b70631595128c1683e44a550a4b7566d5242381099a24c4669a73ae4f6006",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -1563,18 +1564,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "OS22-plain.ixe",
-        "sha256": "7b2b3f642764c3ea10a194be4473d2e40c15439cc765e6d7d832c2bcbef26c54",
-        "bytes": 66209
+        "sha256": "3d3b7d76ea8b73d4a1c7c2be507bf430b69ce8d40e9435b0a9bb757911d8abcb",
+        "bytes": 115267
       },
-      "named_env_sha256": "62aa2f775d0c0238151344bac43364ac6dac105e99f0b903e2c9d2ff5b2f6ffa",
+      "named_env_sha256": "1b109c2403867fb560c0c1a42881ded9c341fea84af59cd822c211f17287647a",
       "census": {
         "path": "OS22-plain.census.json",
-        "sha256": "5be1d2e457010d8d6bb69d35b97984b25352fb69d9185d541f55fb36c7917525"
+        "sha256": "7aeb4b23c5621ac4a39695dce399d422a193cb63d48b8255ea49e15df4cde05d"
       },
       "roots": [
         {
           "name": "entry",
-          "address": "db925848c56b7890a17c2f92e5fbb03f3b061f0a755cacee402c36adc7783f5d",
+          "address": "3ab14f3ca2ef1f155db81a80eb77117caf7d950eafb94fbde9690ae477d6ab532c0df748e74b1892f6b304bba39dd3af1d9b7e91e048ec1665270a3214a1a7d1",
           "params": 1,
           "result": "nat",
           "oracles": [

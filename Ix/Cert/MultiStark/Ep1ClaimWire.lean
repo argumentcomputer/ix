@@ -6,7 +6,7 @@ import Ix.Aggr.Protocol
 import Ix.MultiStark.Wire
 import Ix.Address.Pure
 
-/-! # Endpoint 1 Claim Wire-Format & Pure-BLAKE3 Equivalence (`Ix.Cert.MultiStark.Ep1ClaimWire`)
+/-! # Legacy v6 Endpoint 1 Claim Wire Format (`Ix.Cert.MultiStark.Ep1ClaimWire`)
 
 Proof-only bridge connecting the Mathlib-free, IxCC-compilable specification in
 `Ix.Cert.MultiStark.Ep1Claim` (`ep1Allowed`, `ep1StatementWith`, `ep1Statement`, `ep1OuterClaims`)
@@ -20,19 +20,9 @@ validator:
    `statementBytesForRaw_addressBlake3_eq_ep1StatementWith`):** `_root_.MultiStark.serializeClaims`
    applied to `#[_root_.Aiur.buildClaim aggrIdx (digestGsWith h allowed ++ digestGsWith h claimBytes) #[]]`
    equals `ep1StatementWith h allowed aggrIdx claimBytes` for every hash function
-   `h : ByteArray → ByteArray` and every canonical `aggrIdx < Goldilocks.order`. This matches the
-   exact body of `Ix.Cli.FormalAggregate.VerifyContext.statementBytesForRaw`
-   (`Ix/Cli/FormalAggregate.lean:163-166`) — namely
-   `MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index (Aggr.pubInput ctx.allowed outClaimBytes) #[]]` —
-   without importing `Ix.Cli.FormalAggregate` (keeping `Ix.Cert.MultiStark.*` free of `Ix.Cli`
-   dependencies) and without pulling in `Blake3.HasherOps.hash._native.native_decide.ax_1` from
-   `Ix/MultiStark/Wire.lean:29` (`MultiStark.digestGs` currently calls `Blake3.Rust.hash` directly
-   instead of `Address.blake3`, see `Ix/Address.lean:14-46`).
-3. **Pure-BLAKE3 parity (`ep1Statement_pure_eq`, `ep1Statement_addressPure_eq`,
-   `ep1StatementWith_blake3_eq_pure`, `ep1OuterClaims_pure_eq`):** `ep1Statement` and
-   `ep1StatementWith Cryptix.CertiFRI.P3.blake3` equal `ep1StatementWith` at
-   `fun bs => (Blake3.Pure.hash bs).val` (definitionally `fun bs => (_root_.Address.blake3Pure bs).hash`),
-   via `Ix.Cert.MultiStark.blake3_eq_pure`.
+   `h : ByteArray → ByteArray` and every canonical `aggrIdx < Goldilocks.order`. The v6 EP1 digest arguments are eight limbs each.
+3. **Pure-hash parity** uses `Address.b2m16Pure` for the inner statement and
+   `Blake3.Pure.hash` for the v6 outer compression step.
 4. **Outer-claim codec & `OuterCompact` (`decodeClaims_serializeSingleClaimWords`,
    `encodeClaims_of_decodeClaims`, `ep1OuterClaims_eq_outerCompact`,
    `outerClaimOkWideWithEntry_iff_eq_ep1OuterClaims`):** `serializeSingleClaimWords` and
@@ -248,11 +238,9 @@ theorem allowedOfDigests_eq_ep1Allowed :
       ep1Allowed :=
   allowedOfDigests_eq (digest64Bytes pinnedIxvmCVkB2m16) 0 (digest64Bytes pinnedAggrCVkB2m16) 0
 
-/-! ## Section 2: Host `serializeClaims` / `buildClaim` / `pubInput` Equivalence -/
+/-! ## Section 2: Legacy v6 statement encoding -/
 
-/-- `MultiStark.digestGs` parameterized over an arbitrary hash function `h : ByteArray → ByteArray`
-(at `h := fun bs => (Address.blake3 bs).hash`, the axiom-clean Rust BLAKE3 equivalent of
-`MultiStark.digestGs`, which invokes `Blake3.Rust.hash` at `Ix/MultiStark/Wire.lean:29`). -/
+/-- Pack bytes 0–31 of `h bytes` for EP1, independent of the v7 public-input encoder. -/
 def digestGsWith (h : ByteArray → ByteArray) (bytes : ByteArray) : Array _root_.Aiur.G :=
   let d := (h bytes).data
   (Array.range 8).map fun i =>
@@ -303,10 +291,8 @@ theorem ep1StatementWith_congr {h₁ h₂ : ByteArray → ByteArray}
   unfold ep1StatementWith
   rw [hAllowed, hClaim]
 
-/-- Wire-format equivalence for the host statement builder
+/-- Wire-format equivalence for the legacy v6 EP1 statement builder
 `MultiStark.serializeClaims #[Aiur.buildClaim aggrIdx (digestGsWith h allowed ++ digestGsWith h outClaimBytes) #[]]`
-(the layout of `Ix.Cli.FormalAggregate.VerifyContext.statementBytesForRaw` at
-`Ix/Cli/FormalAggregate.lean:163-166`, parameterized over any hash `h : ByteArray → ByteArray`):
 for every canonical `aggrIdx < Goldilocks.order`, `allowed`, and `outClaimBytes`, it equals
 `Ep1Claim.ep1StatementWith h allowed aggrIdx outClaimBytes`. -/
 theorem statementBytesForRaw_eq_ep1StatementWith
@@ -323,8 +309,8 @@ theorem statementBytesForRaw_eq_ep1StatementWith
     Nat.mod_eq_of_lt one_lt_order, Nat.mod_eq_of_lt hIdx,
     digestGsWith_toNat, List.append_assoc]
 
-/-- Specialization of `statementBytesForRaw_eq_ep1StatementWith` at `Address.blake3` (the
-`native_decide`-free Rust BLAKE3 wrapper of `Ix/Address.lean:45`). -/
+/-- Specialization of `statementBytesForRaw_eq_ep1StatementWith` at `Address.blake3`,
+the compatibility name for `Address.b2m16`. -/
 theorem statementBytesForRaw_addressBlake3_eq_ep1StatementWith
     (allowed outClaimBytes : ByteArray) (aggrIdx : Nat)
     (hIdx : aggrIdx < Goldilocks.order) :

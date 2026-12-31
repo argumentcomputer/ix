@@ -118,18 +118,14 @@ fn bind_streams_with<'a, B: FieldBackend>(
     |_, key| key.len() == 64,
     false,
   )?);
+  // The retired v6 circuit still declares an eight-word channel. Select
+  // by the program entry, never by the width supplied by the witness.
+  let width = if program.entry(v7::V7_AGGR_ENTRY).is_ok() { 16 } else { 8 };
   data.extend(arenas.metadata(
     "stark.io.digest",
-    &Type::Tuple { items: vec![Type::Field; 8] },
+    &Type::Tuple { items: vec![Type::Field; width] },
     Some(4),
-    |channel, key| channel == 4 && key.len() == 8,
-    false,
-  )?);
-  data.extend(arenas.metadata(
-    "stark.io.digest",
-    &Type::Tuple { items: vec![Type::Field; 16] },
-    Some(4),
-    |channel, key| channel == 4 && key.len() == 16,
+    |channel, key| channel == 4 && key.len() == width,
     false,
   )?);
   let prepared = program.prepare_hint_channels(&data, &channels)?;
@@ -232,41 +228,42 @@ mod tests {
     };
     use multi_stark::p3_field::PrimeField64;
 
-    let build_probe = |width: usize| -> CheckedProgram<NativeField<Val>> {
-      let key_ty = Type::Tuple { items: vec![Type::Field; width] };
-      let pair = Type::Tuple { items: vec![Type::Field; 2] };
-      Program {
-        version: VERSION,
-        modulus: Val::ORDER_U64,
-        functions: vec![Function {
-          name: "probe".into(),
-          params: vec![Type::Field; width],
-          result: pair.clone(),
-          registers: width + 2,
-          code: vec![
-            Instruction::Hint {
-              channel: "stark.io.digest".into(),
-              key_type: key_ty,
-              r#type: pair,
-              key: (0..width).collect(),
-              dest: vec![width, width + 1],
-            },
-            Instruction::Ret { value: vec![width, width + 1] },
-          ],
-        }],
-        enums: vec![],
-        tables: vec![],
-        maps: vec![],
-        entries: vec![Entry {
-          name: "probe".into(),
-          function: 0,
-          inputs: vec![IoType::Field; width],
-          output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
-        }],
-      }
-      .check_field::<Val>()
-      .unwrap()
-    };
+    let build_probe =
+      |entry: &str, width: usize| -> CheckedProgram<NativeField<Val>> {
+        let key_ty = Type::Tuple { items: vec![Type::Field; width] };
+        let pair = Type::Tuple { items: vec![Type::Field; 2] };
+        Program {
+          version: VERSION,
+          modulus: Val::ORDER_U64,
+          functions: vec![Function {
+            name: "probe".into(),
+            params: vec![Type::Field; width],
+            result: pair.clone(),
+            registers: width + 2,
+            code: vec![
+              Instruction::Hint {
+                channel: "stark.io.digest".into(),
+                key_type: key_ty,
+                r#type: pair,
+                key: (0..width).collect(),
+                dest: vec![width, width + 1],
+              },
+              Instruction::Ret { value: vec![width, width + 1] },
+            ],
+          }],
+          enums: vec![],
+          tables: vec![],
+          maps: vec![],
+          entries: vec![Entry {
+            name: entry.into(),
+            function: 0,
+            inputs: vec![IoType::Field; width],
+            output: Some(IoType::Tuple { items: vec![IoType::Field; 2] }),
+          }],
+        }
+        .check_field::<Val>()
+        .unwrap()
+      };
 
     let field = NativeField::<Val>::new();
     let v7_key = v7::b2m16_digest_words(b"v7-preimage").to_vec();
@@ -276,18 +273,37 @@ mod tests {
       Stream { channel: 4, key: v6_key.clone(), values: vec![9, 8] },
     ]);
 
-    let prog16 = build_probe(16);
+    let prog16 = build_probe(v7::V7_AGGR_ENTRY, 16);
     let rec16 = prepare(&prog16, &streams)
       .unwrap()
-      .execute("probe", field.decode(&v7_key).unwrap())
+      .execute(v7::V7_AGGR_ENTRY, field.decode(&v7_key).unwrap())
       .unwrap();
     assert_eq!(rec16.output, field.decode(&[0, 5]).unwrap());
 
-    let prog8 = build_probe(8);
+    let prog8 = build_probe("probe", 8);
     let rec8 = prepare(&prog8, &streams)
       .unwrap()
       .execute("probe", field.decode(&v6_key).unwrap())
       .unwrap();
     assert_eq!(rec8.output, field.decode(&[5, 2]).unwrap());
+
+    // Entry-selected width refuses mismatched hint channel lookups.
+    let wrong_v7 = build_probe(v7::V7_AGGR_ENTRY, 8);
+    assert!(
+      prepare(&wrong_v7, &streams)
+        .and_then(|h| {
+          h.execute(v7::V7_AGGR_ENTRY, field.decode(&v6_key)?)
+            .map_err(|e| e.to_string())
+        })
+        .is_err()
+    );
+    let wrong_v6 = build_probe("probe", 16);
+    assert!(
+      prepare(&wrong_v6, &streams)
+        .and_then(|h| {
+          h.execute("probe", field.decode(&v7_key)?).map_err(|e| e.to_string())
+        })
+        .is_err()
+    );
   }
 }

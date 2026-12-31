@@ -34,7 +34,7 @@ def wordsDir : String := "fixtures/ixon-v4/src-statement-words"
 def srcWordsDir : String := "fixtures/ixon-v4/src-words"
 
 /-- `UInt64.toNat`'s address in `src-words` (its `subject_address` in the sidecar). -/
-def u64ToNatAddr : String := "b15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2"
+def u64ToNatAddr : String := "f25aa1ba096440e32c538ed0a9c99eb75552861ae930adbe0e3752bb427f12e5e1ed3e32ef5bbc870caaf3f0ce971f8880b0f8dcff5f8c5a4825c49ad4b3e43f"
 
 /-- The x86 model's driver for the object runs below. -/
 def driver : X86.Driver where

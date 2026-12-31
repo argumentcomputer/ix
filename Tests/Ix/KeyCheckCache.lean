@@ -57,15 +57,15 @@ def run : IO UInt32 := do
   let good : ByteArray := ⟨#[7]⟩
   let other : ByteArray := ⟨#[8]⟩
   let batch (cfg : Config) (src : ByteArray) : IO Bool :=
-    passes (checkFixed "batch" 18 key (pure src) (cfg := cfg) (memo? := some memo))
+    passes (checkFixed "batch" aggregationClaimLength key (pure src) (cfg := cfg) (memo? := some memo))
   let goodFixedCfg := mkCfg { fixedChecker? := some fun _ _ s => s == good }
   let rejectFixedCfg := mkCfg { fixedChecker? := some fun _ _ _ => false }
   expect (← batch goodFixedCfg good) "the accepted batch check failed"
   expect (← batch rejectFixedCfg good) "a repeated batch check is not answered in process"
   expectNot (← batch goodFixedCfg other) "a pass for one program source satisfied another in process"
-  expectNot (← passes (checkFixed "batch" 10 key (pure good)
+  expectNot (← passes (checkFixed "batch" ixvmClaimLength key (pure good)
     (cfg := rejectFixedCfg) (memo? := some memo)))
-    "a pass for claim length 18 satisfied claim length 10"
+    "a pass for claim length 34 satisfied claim length 18"
   -- Clearing caller-local memoization must rerun the checker (zero disk fallback)
   memo.set #[]
   expectNot (← batch rejectFixedCfg good)

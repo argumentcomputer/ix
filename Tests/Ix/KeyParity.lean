@@ -441,7 +441,8 @@ def run : List String → IO UInt32
     let key ← IO.FS.readBinFile keyFile
     let src ← IO.FS.readBinFile sourceFile
     let claimLength := match p with
-      | .ixvm => Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength
+      | .ixvm => Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLengthV7
+      | .aggregationV7 => Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLengthV7
       | _ => Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength
     let t0 ← IO.monoMsNow
     let pkc ← IO.lazyPure fun _ => Ix.Cert.MultiStark.FixedTables.programKeyCheckCore key src
@@ -473,8 +474,9 @@ def run : List String → IO UInt32
       -- The claim the in-circuit aggregator accepts from a child of this key
       -- (`Aggregation.lean`, `aggr_child_check_env_digest`).
       let claimLen? : Option Nat := match p with
-        | .ixvm => some 10
-        | .aggregation | .aggregationV7 => some 18
+        | .ixvm => some 18
+        | .aggregationV7 => some 34
+        | .aggregation => some 18
         | .verifier => none
       let claimOk := claimLen?.all (Ix.Cert.MultiStark.KeyBounds.claimLenOk key)
       let some sys := key.toPinnedSystem

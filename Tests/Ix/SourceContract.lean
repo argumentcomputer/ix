@@ -446,6 +446,18 @@ public def presenceMemoTests : LSpec.Spec := do
        ⟨plain, SemanticPresence.spec plain, rfl⟩
      (SemanticPresence.probe seeded 0 marked).isNone &&
        SemanticPresence.runWith bucket marked && !SemanticPresence.runWith bucket hinted)
+  itBool "a colliding nested marker must not reuse the unmarked result"
+    (let absent := Expr.app plain hinted
+     let present := Expr.app plain marked
+     let (_, memo) := Id.run ((SemanticPresence.go bucket absent).run {})
+     (SemanticPresence.probe memo 0 absent).isSome &&
+       (SemanticPresence.probe memo 0 present).isNone &&
+       (Id.run ((SemanticPresence.go bucket present).run memo)).1.1)
+  itBool "the semantic scan traverses a deeply shared unmarked subtree and checks the sibling"
+    (let shared := (List.range 48).foldl (fun t _ => Expr.app t t) plain
+     !exprHasSemanticContracts shared &&
+       !exprHasSemanticContracts (.app shared hinted) &&
+       exprHasSemanticContracts (.app shared marked))
 
 public def suite : LSpec.Spec := do
   telescopeTests

@@ -3,15 +3,16 @@
 //! They use the production FRI parameters, as `stark-verifier fixture` does:
 //! the recursive verifier refuses a child key below its security floors
 //! (`StarkVerifier::verify_shard`, `aggr_assert_security_envelope`).
-use aiur::trace::stark::Parameters;
+use aggregate_controller::protocol::encode_v7_range_statement;
+use aiur::trace::stark::V7Parameters;
 use multi_stark::{
   batch::ShardInput,
   expr::Expr,
   lookup::Lookup,
-  p3_field::{PrimeCharacteristicRing, PrimeField64},
+  p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64},
   p3_matrix::dense::RowMajorMatrix,
   system::{CircuitInputs, System, SystemWitness},
-  types::{GoldilocksBlake3V6Config, Val},
+  types::{GoldilocksBlake2b512V7Config, Val},
 };
 use std::{error::Error, path::Path};
 
@@ -22,32 +23,44 @@ fn main() -> Result<(), Box<dyn Error>> {
     cli.get(1).ok_or("expected a digest-argument invocation")?.as_ref(),
   )?
   .args;
-  if ![8, 16].contains(&args.len()) || args.iter().any(|&x| x >= Val::ORDER_U64)
+  if ![16, 32].contains(&args.len())
+    || args.iter().any(|&x| x > u64::from(u32::MAX))
   {
-    return Err("expected eight or sixteen canonical field elements".into());
+    return Err("expected 16 or 32 canonical u32 digest words".into());
   }
   let out = Path::new(cli.get(2).ok_or("missing output directory")?);
   std::fs::create_dir_all(out)?;
-  let (cp, fp) = (Parameters::DEFAULT.commitment(), Parameters::DEFAULT.fri());
+  let params = V7Parameters::INNER_ARITY16_DEFAULT;
   let one = Expr::constant(Val::ONE);
   let mut lookup = vec![one.clone(), Expr::constant(Val::ZERO)];
   lookup.extend((0..u32::try_from(args.len())?).map(Expr::main));
+  // The active row carries the single public lookup. Pad the remaining
+  // rows so the codeword can fold to the production final polynomial.
+  let width = args.len() + 1;
+  let active = Expr::main(u32::try_from(args.len())?);
   let inputs = vec![CircuitInputs {
-    main_width: args.len(),
-    constraints: vec![],
-    lookups: vec![Lookup::pull(one, lookup)],
+    main_width: width,
+    constraints: vec![
+      active.clone() * (active.clone() - one.clone()),
+      Expr::IsFirstRow * (active.clone() - one),
+      Expr::IsTransition * Expr::main_next(u32::try_from(args.len())?),
+    ],
+    lookups: vec![Lookup::pull(active, lookup)],
     ..Default::default()
   }];
   let (system, pk) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    GoldilocksBlake2b512V7Config::new(params.commitment(), params.fri()),
     inputs,
   );
   let args: Vec<_> = args.into_iter().map(Val::from_u64).collect();
   let mut claim = vec![Val::ONE, Val::ZERO];
   claim.extend(&args);
   let claims = vec![claim];
+  let mut trace = args;
+  trace.push(Val::ONE);
+  trace.resize(width << (params.log_final_poly_len + 1), Val::ZERO);
   let witness = SystemWitness::from_stage_1(
-    vec![RowMajorMatrix::new(args.clone(), args.len())],
+    vec![RowMajorMatrix::new(trace, width)],
     &system,
   );
   let proof = system.prove_batch(
@@ -58,27 +71,43 @@ fn main() -> Result<(), Box<dyn Error>> {
   system
     .verify_batch(&proof)
     .map_err(|e| format!("fixture verification failed: {e:?}"))?;
-  std::fs::write(out.join("key.bin"), stark_key::to_bytes(&system, cp, fp))?;
+  std::fs::write(
+    out.join("key.bin"),
+    stark_verifier::v7::v7_vk_to_bytes(&system, params)?,
+  )?;
   std::fs::write(out.join("proof.bin"), proof.to_bytes()?)?;
   std::fs::write(
     out.join("claims.bin"),
     stark_verifier::claims_bytes(&claims),
   )?;
-  for hi in [0, 1] {
-    let preamble = stark_key::range::preamble_bytes(&proof)?;
-    let residual = stark_key::range::range_residual(&proof, 0, hi);
-    std::fs::write(out.join("preamble.bin"), &preamble)?;
-    std::fs::write(
-      out.join(format!("range-{hi}.bin")),
-      stark_key::range::proofs_slice_bytes(&proof, 0, hi)?,
-    )?;
+  // The range challenge commits to the headers, messages and claimed
+  // values at z0. The individual proofs are supplied separately.
+  let config =
+    bincode::config::standard().with_little_endian().with_fixed_int_encoding();
+  let preamble =
+    bincode::serde::encode_to_vec((&proof.preamble, &proof.pinned), config)?;
+  std::fs::write(out.join("preamble.bin"), &preamble)?;
+  let digest = ix_common::address::Address::hash(&preamble);
+  let [shard] = proof.proofs.as_slice() else {
+    return Err("expected a one-shard fixture".into());
+  };
+  let total =
+    shard.intermediate_accumulators.last().ok_or("missing residual")?;
+  let coeffs: &[Val] = total.as_basis_coefficients_slice();
+  let residual = <[Val; 5]>::try_from(coeffs)?.map(|v| v.as_canonical_u64());
+  for hi in [0u64, 1] {
+    let mut bytes = hi.to_le_bytes().to_vec();
+    if hi == 1 {
+      bytes.extend(shard.to_bytes()?);
+    }
+    std::fs::write(out.join(format!("range-{hi}.bin")), bytes)?;
     std::fs::write(
       out.join(format!("statement-{hi}.bin")),
-      stark_key::range::range_statement(
-        ix_common::address::Address::hash(&preamble).as_bytes(),
+      encode_v7_range_statement(
+        digest.as_bytes(),
         0,
         hi,
-        residual,
+        if hi == 1 { residual } else { [0; 5] },
       ),
     )?;
   }

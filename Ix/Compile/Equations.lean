@@ -34,6 +34,10 @@ public import Ix.Compile.StringEquations
 -- initializers run; without them it finds no unfolding theorem.
 import Lean.Elab.PreDefinition
 
+import Lean.Meta.Tactic.Cases
+import Lean.Meta.Tactic.Refl
+import Lean.AddDecl
+
 public section
 
 namespace Ix.Compile.Equations
@@ -45,6 +49,82 @@ structure Association where
   definition : Lean.Name
   equation : Lean.Name
   deriving Inhabited, Repr, BEq
+
+/-- Lean may abstract an instance over a proof under a local let. This can
+produce an application with a let at its head, hiding the proof binder from
+IxCC's syntactic relevance check. The inner application suffices to detect
+this shape even when there are additional arguments. -/
+private def appliedLet : Lean.Expr → Bool
+  | .app f _ => f.consumeMData.isLet
+  | _ => false
+
+/-- Move the arguments of `(let x := v; f) a₁ … aₙ` inside the let. Lifting
+their loose bound variables avoids capture and keeps the original sharing
+of `v`. The direct proof below checks the resulting equation in the kernel. -/
+private def floatAppliedLets (e : Lean.Expr) : CoreM Lean.Expr :=
+  Core.transform e (pre := fun a => do
+    if !a.isApp then return .continue
+    let .letE n ty rhs body nd := a.getAppFn.consumeMData | return .continue
+    let body := mkAppN body (a.getAppArgs.map (·.liftLooseBVars 0 1))
+    return .visit (.letE n ty rhs body nd))
+
+/-- Directly prove and synchronously kernel-check `f.eq_def` for a structurally
+recursive definition by splitting its recursive argument (`info.recArgPos`) and
+closing each constructor branch by reflexivity. Keeps the theorem name and universe
+parameters of `Lean.Elab.Structural.mkUnfoldEq`. The only statement change
+is commuting application through a let in the right-hand side.
+Returns `none` (restoring state cleanly) if the direct proof does not apply or
+fails kernel checking. -/
+private def tryDirectStructuralUnfold (declName : Lean.Name)
+    (info : Lean.Elab.Structural.EqnInfo) : MetaM (Option Lean.Name) := do
+  let env ← getEnv
+  let some (.defnInfo di) := env.find? declName | return none
+  if isMatcherCore env declName then
+    return none
+  if ← isProp di.type then
+    return none
+  let unfoldName := mkEqLikeNameFor env info.declName unfoldThmSuffix
+  if env.contains unfoldName then return none
+  let saved ← Core.saveState
+  tryCatchRuntimeEx (do
+    let result? ← withLCtx {} {} <| withNewMCtxDepth <| withoutExporting do
+      withEqnOptions declName do
+        lambdaTelescope info.value fun xs body => do
+          let us := info.levelParams.map mkLevelParam
+          let body ← floatAppliedLets body
+          let eqType ← mkEq (mkAppN (mkConst declName us) xs) body
+          let type ← mkForallFVars xs eqType
+          let type ← letToHave type
+          let mvar ← mkFreshExprSyntheticOpaqueMVar type
+          let (fvars, mvarId) ← mvar.mvarId!.introN xs.size
+          let some recFVar := fvars[info.recArgPos]? | return none
+          let subgoals ← mvarId.cases recFVar
+          for sg in subgoals do
+            sg.mvarId.withContext do
+              sg.mvarId.refl
+          let value ← instantiateMVars mvar
+          if value.hasExprMVar || value.hasLevelMVar then
+            return none
+          return some (type, value)
+    match result? with
+    | none =>
+      saved.restore
+      return none
+    | some (type, value) =>
+      addDecl <| Declaration.thmDecl {
+        name := unfoldName
+        levelParams := info.levelParams
+        type
+        value
+      }
+      if let some (.thmInfo _) := (← getEnv).checked.get.constants.find? unfoldName then
+        return some unfoldName
+      else
+        saved.restore
+        return none)
+    fun _ => do
+      saved.restore
+      return none
 
 /-- Convert a newly generated kernel `ConstantInfo` to a `Lean.Declaration` for
 kernel-checked replay via `Lean.Environment.addDeclCore`. Returns `none` for
@@ -116,6 +196,11 @@ private def realizeBatch (env : Lean.Environment) (names : Array Lean.Name)
       for name in slice do
         let some (.defnInfo _) := (← getEnv).find? name | continue
         try
+          if let some info := Lean.Elab.Structural.eqnInfoExt.find? (← getEnv) name then
+            if (info.value.find? appliedLet).isSome then
+              if let some equation ← tryDirectStructuralUnfold name info then
+                f := f.push { definition := name, equation }
+                continue
           if let some equation ← getUnfoldEqnFor? name then
             f := f.push { definition := name, equation }
         catch error =>

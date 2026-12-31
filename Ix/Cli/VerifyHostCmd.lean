@@ -304,7 +304,7 @@ def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
   let some expected := p.positionalArg? "statement"
     | p.printError "error: must specify <statement> address"; return 2
   let some address := Address.fromString (expected.as! String) | do
-    IO.eprintln "[verify-host] statement address must be 128 hexadecimal characters"
+    IO.eprintln s!"[verify-host] statement address must be {Address.hexLen} hexadecimal characters"
     return 2
   let some path := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe artifact"; return 2

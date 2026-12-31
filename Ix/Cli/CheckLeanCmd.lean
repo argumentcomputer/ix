@@ -448,6 +448,12 @@ elsewhere than the default role table: {"; ".intercalate (c.literal.toList.map (
 then runs under RolePins.trustAnchors, leaving {unpinnedRolesText} unpinned while keeping True \
 and True.intro pinned)"))
 
+/-- Keep the machine-readable verdict alone on stdout. All binding
+diagnostics, including the warnings on refusals, remain visible. -/
+private def printBindingLines (lines : Array String) (stdoutJson : Bool) : IO Unit := do
+  for line in lines do
+    if stdoutJson then IO.eprintln line else IO.println line
+
 /-- Print the binding's report lines, and refuse (an `artifact` error, exit 3):
 * unconditionally, a binding that puts `True` or `True.intro` elsewhere than the
   default table's record (even when `allowCustom` is true: `RolePins.trustAnchors`
@@ -457,10 +463,11 @@ With `allowCustom` (and `True`/`True.intro` pinned), the kernel's strict
 admission runs with `RolePins.trustAnchors` (`rolePins`): print a warning naming
 the literal-support roles left unpinned and noting that `True` and `True.intro`
 remain pinned. -/
-def bindingGate (c : BindingComparison) (tag : String) (allowCustom : Bool) :
+def bindingGate (c : BindingComparison) (tag : String) (allowCustom : Bool)
+    (stdoutJson : Bool := false) :
     IO (Except DriverError Unit) := do
   let (lines, result) := bindingGatePure c tag allowCustom
-  for line in lines do IO.println line
+  printBindingLines lines stdoutJson
   return result
 
 /-- The kernel's pinned-role admission (`Ix.Kernel.Admission.admitPinnedRoles`)
@@ -2364,7 +2371,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     if !fm.namedRows.isEmpty then
       if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows split.env fm.namedRows fm.rowIdx o.cfg.workers (namesHashSorted := true) then
         return some (← refuse out (.artifact s!"artifact: role binding: {e}"))
-    for line in gateLines do IO.println line
+    printBindingLines gateLines o.stdoutJson
     if let .error e := gateRes then return some (← refuse out e)
     if let .error e := pinsRes then return some (← refuse out e)
     return none
@@ -2447,7 +2454,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
   let _ := prepDoneMs
   let artifactMs := tWhole1 - tWhole0
   -- §4/§5 and role-binding passed: print buffered bindingGate lines now.
-  for line in gateLines do IO.println line
+  printBindingLines gateLines o.stdoutJson
   match certifyRes with
   | .ok res =>
     let tRep0 ← IO.monoMsNow
@@ -2541,7 +2548,7 @@ def runOptions (o : Options) (started : Nat) (fastExit : Bool := false) : IO UIn
     let comparison ← match prepared.bindingComparison with
       | .ok c => pure c
       | .error e => return (← finishCheckExit out fastExit (← refuse out (.infrastructure e)))
-    if let .error e ← bindingGate comparison "[check]" o.allowCustomLiteralSupport then
+    if let .error e ← bindingGate comparison "[check]" o.allowCustomLiteralSupport o.stdoutJson then
       return (← finishCheckExit out fastExit (← refuse out e))
     -- the kernel's pinned-role admission, for selected runs too (whole runs repeat it)
     if let .error e := prepared.admitPins then

@@ -95,7 +95,11 @@ def tcPrimitives (repo revision : String) : IO Unit := do
     s!"the two canonical tables have different fields: {path} has {missing.map (·.1)} that ix's {source} lacks, and lacks {extra.map (·.1)}"
   let mut changed := 0
   for ((name, old), (_, new)) in ours.zip theirs do
-    need (isHex 64 new) s!"{name}: {new}"
+    -- These three literals are identical in both current primitive tables.
+    -- No replacement or new address may use a short encoding.
+    let retained := ["reduceNat", "reduceBool", "eagerReduce"].contains name &&
+      old == new && isHex 64 new
+    need (IxCCTests.Corpus.isContentAddress new || retained) s!"{name}: {new}"
     if old != new then
       text := text.replace s!"  {name} := h \"{old}\"" s!"  {name} := h \"{new}\""
       changed := changed + 1
@@ -140,7 +144,7 @@ def foldInput : RcInput :=
       ("IxCCTests.Fold." ++ ·) }
 
 /-- An RC input's directory: the closure of its roots by `corpus rebuild`'s fixture step (the
-anonymous closure, the named twin, every root resolved with `ix addr-of`; the roots have no cases),
+anonymous closure, the named twin, every root resolved with `ix env addr`; the roots have no cases),
 then every hash of `manifest.sha256` (whose file list is kept). -/
 def rcInput (input : RcInput) (ix : String) (ixPath : List String) (work : FilePath) : IO Unit := do
   let rcDir := input.dir

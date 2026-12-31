@@ -1,19 +1,8 @@
 /-!
-The widest cell a header counts, from source (the `phase1-boundary` family;
-its README has the measurements): a structure of 254 `Nat` fields, allocated,
-kept through a recursion on a runtime count and read back. The closure ix
-selects holds the structure's whole logical unit, whose `noConfusionType`,
-`noConfusion`, `rec`, `casesOn` and `sizeOf` lemmas are past IxCC's
-expression-depth budget (256, a `share` node a leaf); the root reaches none of
-them, only the block (255 deep) and `mk254` (256), so ingress does not read
-them. The constructor arguments are the variable in the first four positions
-and literals after them, which keeps `mk254` within the budget.
-
-`genInjectivity` is off: Lean then does not generate `mk.inj` and `mk.injEq`,
-which `ix compile` took about 12 minutes to compile at this width (each of the
-corpus tool's two compiles of the fixture; 2.5 seconds without them). The
-fixture needs neither, and the records above remain over the budget and
-unreached. In a file of its own, as is `Fields255.lean`.
+A structure with 254 Nat fields fills the scanned-field count of a cell
+header. The root allocates it, keeps it through recursion and reads it
+back. Its constructor application fits the current expression-depth limit.
+Disabling injectivity declarations avoids generating unused proofs.
 -/
 
 set_option genInjectivity false

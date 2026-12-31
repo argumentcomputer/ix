@@ -195,6 +195,20 @@ module AggregationV7 {
         + 65536 * UInt8::to_field(b2) + 16777216 * UInt8::to_field(b3)
     }
 
+  -- Pack the full hash in little-endian u32 limbs, matching the v7 public input and IO channel 4.
+  fn aggr_pack_digest(d: Blake2b512::Digest64) -> [Field; 16] {
+    [
+      Blake2b512::lo32(d[0]), Blake2b512::hi32(d[0]),
+      Blake2b512::lo32(d[1]), Blake2b512::hi32(d[1]),
+      Blake2b512::lo32(d[2]), Blake2b512::hi32(d[2]),
+      Blake2b512::lo32(d[3]), Blake2b512::hi32(d[3]),
+      Blake2b512::lo32(d[4]), Blake2b512::hi32(d[4]),
+      Blake2b512::lo32(d[5]), Blake2b512::hi32(d[5]),
+      Blake2b512::lo32(d[6]), Blake2b512::hi32(d[6]),
+      Blake2b512::lo32(d[7]), Blake2b512::hi32(d[7])
+    ]
+  }
+
   fn aggr_pack_address(addr: B2M16::Address64Ref) -> [Field; 16] {
       let a = (*(addr));
       [aggr_pack_le4(a[0], a[1], a[2], a[3]),
@@ -213,18 +227,6 @@ module AggregationV7 {
        aggr_pack_le4(a[52], a[53], a[54], a[55]),
        aggr_pack_le4(a[56], a[57], a[58], a[59]),
        aggr_pack_le4(a[60], a[61], a[62], a[63])]
-    }
-
-  -- Pack all 64 bytes of a `B2M16` `Digest64` as 16 little-endian `u32` Goldilocks fields.
-  fn aggr_pack_digest64(d: Blake2b512::Digest64) -> [Field; 16] {
-      [Blake2b512::lo32(d[0]), Blake2b512::hi32(d[0]),
-       Blake2b512::lo32(d[1]), Blake2b512::hi32(d[1]),
-       Blake2b512::lo32(d[2]), Blake2b512::hi32(d[2]),
-       Blake2b512::lo32(d[3]), Blake2b512::hi32(d[3]),
-       Blake2b512::lo32(d[4]), Blake2b512::hi32(d[4]),
-       Blake2b512::lo32(d[5]), Blake2b512::hi32(d[5]),
-       Blake2b512::lo32(d[6]), Blake2b512::hi32(d[6]),
-       Blake2b512::lo32(d[7]), Blake2b512::hi32(d[7])]
     }
 
   fn aggr_node_hash(left: B2M16::Address64Ref, right: B2M16::Address64Ref) -> B2M16::Address64Ref {
@@ -733,7 +735,7 @@ module AggregationV7 {
   fn aggr_load_preimage(digest: [Field; 16]) -> Bytes::Stream {
       let (idx, len) = hint::<(Field, Field)>("stark.io.digest", digest);
       let bytes = StarkIO::read_byte_stream(4, idx, len);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(bytes)), digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(bytes)), digest,
         "aggr v7: claim preimage digest mismatch");
       bytes
     }
@@ -750,23 +752,32 @@ module AggregationV7 {
       Goldilocks::gl_val(Lists::lookup(claim, index))
     }
 
+  -- The wire decoder checks Goldilocks canonicality. Digest words have the stricter u32 ABI.
+  fn aggr_claim_limb(claim: Lists::List<U64>, index: Field) -> Field {
+      let x = Lists::lookup(claim, index);
+      assert_eq!(UInt8::to_field(x[4]) + UInt8::to_field(x[5])
+        + UInt8::to_field(x[6]) + UInt8::to_field(x[7]), 0,
+        "aggr v7: digest limb must fit in 32 bits");
+      aggr_pack_le4(x[0], x[1], x[2], x[3])
+    }
+
   fn aggr_claim_digest(claim: Lists::List<U64>, start: Field) -> [Field; 16] {
-      [aggr_claim_field(claim, start),
-       aggr_claim_field(claim, start + 1),
-       aggr_claim_field(claim, start + 2),
-       aggr_claim_field(claim, start + 3),
-       aggr_claim_field(claim, start + 4),
-       aggr_claim_field(claim, start + 5),
-       aggr_claim_field(claim, start + 6),
-       aggr_claim_field(claim, start + 7),
-       aggr_claim_field(claim, start + 8),
-       aggr_claim_field(claim, start + 9),
-       aggr_claim_field(claim, start + 10),
-       aggr_claim_field(claim, start + 11),
-       aggr_claim_field(claim, start + 12),
-       aggr_claim_field(claim, start + 13),
-       aggr_claim_field(claim, start + 14),
-       aggr_claim_field(claim, start + 15)]
+      [aggr_claim_limb(claim, start),
+       aggr_claim_limb(claim, start + 1),
+       aggr_claim_limb(claim, start + 2),
+       aggr_claim_limb(claim, start + 3),
+       aggr_claim_limb(claim, start + 4),
+       aggr_claim_limb(claim, start + 5),
+       aggr_claim_limb(claim, start + 6),
+       aggr_claim_limb(claim, start + 7),
+       aggr_claim_limb(claim, start + 8),
+       aggr_claim_limb(claim, start + 9),
+       aggr_claim_limb(claim, start + 10),
+       aggr_claim_limb(claim, start + 11),
+       aggr_claim_limb(claim, start + 12),
+       aggr_claim_limb(claim, start + 13),
+       aggr_claim_limb(claim, start + 14),
+       aggr_claim_limb(claim, start + 15)]
     }
 
   fn aggr_assert_digest(actual: [Field; 16], expected: [Field; 16]) -> () {
@@ -825,11 +836,9 @@ module AggregationV7 {
       claims
     }
 
-  fn aggr_child_check_env_digest(kind: Field, key: Field,
-        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
+  -- Both generic and fixed-key verifiers, including range roots, use the same exact ABI.
+  inline fn aggr_checked_child_digest(kind: Field, claim: Lists::List<U64>,
         verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 16]) -> [Field; 16] {
-      let sys = aggr_load_sys_v7(kind, ixvm_vk_addr, self_vk_addr);
-      let claim = aggr_only_claim(aggr_verify_child_v7(sys, key));
       assert_eq!(aggr_claim_field(claim, 0), 1,
         "aggr v7: child has the wrong claim channel");
       match kind {
@@ -839,7 +848,7 @@ module AggregationV7 {
           assert_eq!(aggr_claim_field(claim, 1), verify_idx,
             "aggr v7: IxVM child has the wrong entrypoint");
           aggr_claim_digest(claim, 2) } ,
-        _ => {
+        1 => {
           assert_eq!(Lists::length(claim), 34,
             "aggr v7: recursive child must expose a 34-word ix_aggr_v7 claim");
           assert_eq!(aggr_claim_field(claim, 1), aggr_idx,
@@ -847,6 +856,14 @@ module AggregationV7 {
           aggr_assert_digest(aggr_claim_digest(claim, 2), allowed_digest);
           aggr_claim_digest(claim, 18) } ,
       }
+    }
+
+  fn aggr_child_check_env_digest(kind: Field, key: Field,
+        ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
+        verify_idx: Field, aggr_idx: Field, allowed_digest: [Field; 16]) -> [Field; 16] {
+      let sys = aggr_load_sys_v7(kind, ixvm_vk_addr, self_vk_addr);
+      let claim = aggr_only_claim(aggr_verify_child_v7(sys, key));
+      aggr_checked_child_digest(kind, claim, verify_idx, aggr_idx, allowed_digest)
     }
 
   fn aggr_wrap(kind: Field, ixvm_vk_addr: B2M16::Address64Ref, self_vk_addr: B2M16::Address64Ref,
@@ -872,7 +889,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -912,7 +929,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 structural: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(left_ctx, right_ctx);
@@ -1149,7 +1166,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 4));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 quad: output claim digest mismatch");
       let (out_ctx, out_root, out_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(ctx0, ctx1);
@@ -1213,7 +1230,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 4));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 quad structural: output claim digest mismatch");
       let (out_ctx, out_root, out_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context_base(ctx0, ctx1);
@@ -1270,7 +1287,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 discharge: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       aggr_assert_same_context((spec, binding, axioms, 3), output_ctx);
@@ -1315,8 +1332,43 @@ module AggregationV7 {
       }
     }
 
-  -- Tightened `bindingClass`: checks `[232, 3, version, 108]`, walks all 108 entries,
-  -- and rejects any trailing bytes (`Lists::Node::Nil = *(stop)`).
+  -- A binding section always ends with the evidence table, even when
+  -- its count is zero. Match RoleTable.decEvidence and decEntries.
+  fn aggr_skip_role_evidence(s: Bytes::Stream, n: Field) -> Bytes::Stream {
+      match n {
+        0 => { s },
+        _ => {
+          let (tag, tail) = aggr_read_byte(s);
+          match UInt8::to_field(tag) {
+            0 => { aggr_skip_role_evidence(tail, n - 1) },
+            1 => {
+              let (_proof, rest) = aggr_read_address(tail);
+              aggr_skip_role_evidence(rest, n - 1)
+            },
+          }
+        },
+      }
+    }
+
+  fn aggr_read_role_entries(s: Bytes::Stream, n: Field, next: Field) -> Bytes::Stream {
+      match n {
+        0 => { s },
+        _ => {
+          let (rb, tail) = aggr_read_byte(s);
+          let role = UInt8::to_field(rb);
+          assert_eq!(UInt32::less_than_fields(role, 108), 1,
+            "aggr v7 cross-binding: unknown evidence role");
+          assert_eq!(UInt32::less_than_fields(role, next), 0,
+            "aggr v7 cross-binding: evidence roles out of order");
+          let (count, entries) = aggr_read_byte(tail);
+          let rest = aggr_skip_role_evidence(entries, UInt8::to_field(count));
+          aggr_read_role_entries(rest, n - 1, role + 1)
+        },
+      }
+    }
+
+  -- Only the thirteen class addresses enter the literal-class digest.
+  -- The complete canonical section is already bound by the binding address.
   fn aggr_binding_class(binding: B2M16::Address64Ref) -> B2M16::Address64Ref {
       let bytes = aggr_load_preimage_addr(binding);
       let (tag0, s) = aggr_read_byte(bytes);
@@ -1327,7 +1379,9 @@ module AggregationV7 {
       let (count, s) = aggr_read_byte(s);
       assert_eq!(UInt8::to_field(count), 108,
         "aggr v7 cross-binding: the binding does not bind every role");
-      let (addrs, stop) = aggr_class_walk(s, 0, 108);
+      let (addrs, tail) = aggr_class_walk(s, 0, 108);
+      let (evidence_count, entries) = aggr_read_byte(tail);
+      let stop = aggr_read_role_entries(entries, UInt8::to_field(evidence_count), 0);
       let Lists::Node::Nil = (*(stop));
       let body = aggr_put_addresses(addrs, (&(Lists::Node::Nil)));
       ChallengerV7::b2m16_bytes_to_addr_v7((&(Lists::Node::Cons(UInt8::BYTE_232, (&(Lists::Node::Cons(UInt8::BYTE_4, body)))))))
@@ -1363,7 +1417,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 cross-binding: output claim digest mismatch");
       let (output_ctx, output_root, output_asm) = aggr_parse_check_env(output_bytes);
       let (_os, _ob, output_axioms, _ov) = output_ctx;
@@ -1413,7 +1467,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 catalog: output claim digest mismatch");
       let output = aggr_load_canonical_tree(aggr_parse_catalog(output_bytes));
       aggr_assert_union(left, right, output);
@@ -1612,7 +1666,7 @@ module AggregationV7 {
   fn aggr_output_range_v7(out_claim_digest: [Field; 16]) -> (B2M16::Address64Ref, U64, U64, Ext5) {
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 range: output statement digest mismatch");
       aggr_parse_range_v7(output_bytes)
     }
@@ -1689,13 +1743,8 @@ module AggregationV7 {
       let total = BatchVerifierV7::messages_acc_v7(r, messages, lch, fch);
       assert_eq!(BatchVerifierV7::ext5_is_zero(total), 1, "aggr v7 range: the batch does not balance");
       let claim = aggr_only_claim(BatchVerifierV7::batch_claims(headers));
-      assert_eq!(Lists::length(claim), 18,
-        "aggr v7 range: batch must carry an 18-word verify_claim claim");
-      assert_eq!(aggr_claim_field(claim, 0), 1,
-        "aggr v7 range: batch claim has the wrong channel");
-      assert_eq!(aggr_claim_field(claim, 1), verify_idx,
-        "aggr v7 range: batch claim has the wrong entrypoint");
-      aggr_assert_digest(aggr_claim_digest(claim, 2), out_claim_digest)
+      aggr_assert_digest(aggr_checked_child_digest(0, claim, verify_idx, aggr_idx, allowed_digest),
+        out_claim_digest)
     }
 
   -- Shape 17: Dynamic Circuit Linking (`aggr_dynamic_link`, tag 0xE8 0x0D)
@@ -1832,7 +1881,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 dynamic link: output statement digest mismatch");
       let (vk_digest, entry_idx, pub_inputs, pub_outputs, bridge) =
         aggr_parse_dynamic_link(output_bytes);
@@ -2056,6 +2105,8 @@ module AggregationV7 {
       }
     }
 
+  -- DynamicLink codec 1 has a separate eight-limb address ABI for its inputs/outputs.
+  -- This is independent of the full-width child claim and allowed-program hashes.
   fn aggr_assert_packed_addr_u64s(words: Lists::List<U64>, addr: B2M16::Address64Ref) -> () {
       let a = (*(addr));
       let Lists::Node::Cons(w0, r1) = (*(words));
@@ -2307,7 +2358,7 @@ module AggregationV7 {
 
       let (oidx, olen) = hint::<(Field, Field)>("stark.io.info", (2, 2));
       let output_bytes = StarkIO::read_byte_stream(2, oidx, olen);
-      assert_eq!(aggr_pack_digest64(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
+      assert_eq!(aggr_pack_digest(ChallengerV7::b2m16_hash_v7(output_bytes)), out_claim_digest,
         "aggr v7 discharge eval: output claim digest mismatch");
       let (out_ctx, out_target, out_asm, out_eval_opt, out_linked_opt) =
         aggr_parse_eval_discharge_out(output_bytes, c0_tag, c0_validator);

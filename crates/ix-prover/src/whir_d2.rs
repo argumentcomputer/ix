@@ -89,19 +89,19 @@ pub const HOP4_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop4/v2\0";
 pub const HOP3_PUB_IO_DOMAIN: &[u8; 16] = b"ix/whir/hop3/v2\0";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_VK64_HEX: &str = "e08a7e575d420fbda001862d34caa97b88628497bdd176d3ae1f45cd1f76a80f765de4e45997e1354d19979dde4557f60c02322acc24680a8d21ed7dc7cd2ed9";
+pub const AGGREGATION_V7_VK64_HEX: &str = "2c7f02f75e2826c3146373c47b39da7326ba06089075e4c447774f96aa2cce9c3fe0ea35790c7d15ade36f04f342054986a61d0aa37ea17f12a350efc3394502";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-a` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_A_VK64_HEX: &str = "c4f5845e60b3c1eebda74c4945409adb1ec0616f66fd4e884c45515cd9c14a29481e5b167705066f484e9ffae49d0ec5ca4a2acdbafcbb0eea2f7c79ba0307a0";
+pub const AGGREGATION_V7_A_VK64_HEX: &str = "00a0545cb6ce712d067efbc96e26111c7a811b6ec973f192a2c926ea2031a3b9ed7d8136abbed9c396783beeb373f1336c46570f74f178435885b2f9565ceabd";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-a` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-a`) authenticated VK hex digest from `tools/formal-aiur.keys`.
-pub const HOP25_TILING2_V7_A_VK64_HEX: &str = "d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf";
+pub const HOP25_TILING2_V7_A_VK64_HEX: &str = "e29c1245a7537e14dbc3ef8315f61074bf2e48a0183620fb2ef5d889ba41345c90ac13dc318bf501686bb36df2603103658ae6a7acbe8698272eda3192a5fcb6";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK hex digest from `tools/formal-aiur.keys` (§3.1).
-pub const AGGREGATION_V7_C_VK64_HEX: &str = "9372c113e244dc5ebfbbfbfb9df4b68e67e00951530516739a4e03eab09b1344d9e13cbed546e94cfbf270bbb7d1fae5e95a3ac6b49c35dfff3ec09d77112962";
+pub const AGGREGATION_V7_C_VK64_HEX: &str = "40d039f0d30b9ce5eda586e7551edcc78ceb4748cf708857602c2e86d5d34d8891c517162525b0cb9db9a401e0ce8ec0626e98bbef5424d31353de1a90abb88e";
 
 /// Pinned Option 1A (`DOM_V7_VK_AUTH`) `hop25-tiling2-v7-c` (`FixedHopV7Full` narrow-tiling shrinker for `aggregation-v7-c`) authenticated VK hex digest from `tools/formal-aiur.keys`.
-pub const HOP25_TILING2_V7_C_VK64_HEX: &str = "780ae5523ea63b43d909d7ba58a76fa360e441e1b24fa509a0dc9054c071ab7ec513f4bf5dad312f29e1c2baf1ad7c3fd4da2b4a17ca51969410b9e99a7d24a0";
+pub const HOP25_TILING2_V7_C_VK64_HEX: &str = "2bee9f707b099b568fb936e500ff9258aadd61bafcb44ea124923308387bc34d3d58da8b9d87d952ae2a5bc50ed6ac9ec70fc564d139fdf41dcfd7d5b7dbe65f";
 
 /// Optional alias for Option 1A (`DOM_V7_VK_AUTH`) `aggregation-v7-c` authenticated VK slot.
 pub const AGGREGATION_V7_C_VK64_HEX_OPT: Option<&str> = Some(AGGREGATION_V7_C_VK64_HEX);
@@ -2392,15 +2392,15 @@ mod tests {
     const KAT_CLAIM_DIGEST64_HEX: &str =
       "196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
     const KAT_HOP3_VK_S1_H25A_HEX: &str =
-      "fd89c88473a358017bcadbd2120be77b9bbab1696e5e8de0098109c6d089b6a4eac5acf7cce9f3babacb0747ad5ffca508b79a2147750b32be4a0ad386b6a316";
+      "4a91b05a975c3a4dfef3ed62259dcf682dd764aac396ff3a77c3522e234a43e2b69a232f530692080119ffb690139381c8c88084fcf4031d40842a47752285dd";
     const KAT_HOP3_VK_S5_H25A_HEX: &str =
-      "fcb266c0d1ec9e31443ac2dd9864cfdd9d915a8fc3cf284d1ddd9922c474cc214f4b3f3e3f323ae544064f3080924ff5a63162fa55d7648d4c9bfe96a0a51c45";
+      "b0c955b45b3fa79649442cc3340a95ae48b5002515301627dca71ff426ef9c9550708f09d38a94d1f3d18fa55425c8dd6c413303275629461a797508602e3b33";
     const KAT_HOP3_VK_S8_H25A_HEX: &str =
-      "0906708a1b11b12dbe400fbe56239769a07d6fe507161b0f116cc56db53372b623f4e889d324e568bc2dc1b977def37aac8999aeeb710d82ce26c0d7cdd1a628";
+      "e874a1ede7fb7999d7bd629198d02bd3fc3efd9d4a92939679eeae0ec6bde3cafb9893b2e4f6471638421fe6160043035ae776dec369553e1c40b4185f6642af";
     const KAT_HEADER141_CDHZ25_ZK_S5_H25A_HEX: &str =
-      "f9050006050217002214050240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
+      "f9050006050217002214050240e29c1245a7537e14dbc3ef8315f61074bf2e48a0183620fb2ef5d889ba41345c90ac13dc318bf501686bb36df2603103658ae6a7acbe8698272eda3192a5fcb6196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
     const KAT_PUB_IO_208_HASH_HEX: &str =
-      "af36f8f31ebc9d901707ba48862ee04b81a412e60154cd12c63b7822bbd49da4ef45e375f2cd52a9c068bee9fe772a47cd5c93ee2809c410932104950dd4da4f";
+      "7425317ab22ba1fc11f85bca783fd18d7738cd5436352eca94ed4e3d628425c03997491e2a48e4eba4886232137a8ef5c22100bbf47aeb24adf1e9d37f64b0f2";
 
     let bytes_to_hex = |bs: &[u8]| -> String {
       const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -2445,11 +2445,11 @@ mod tests {
 
     // Option A bridged header (`m_4 = 23`, `via_m24_bridge = true`, flags byte = 0x0D) & hop4aVk KAT locks:
     const KAT_HOP4A_VK_CDHZ25_S5_H25A_HEX: &str =
-      "49358f25da395f9497582db420cdbc746010a46f29655f340a7bc6d375aa5a1e1158aafdeab0e1639ad580fb71b0dfdb60e474a1846716952a3acf99afa8f411";
+      "c6d9fc41172dc0ffcb022461baf61264bc11c352adb21d8b276784c9ed97fd0555a05fa6877c5ea246e35e098a0afddda8625a6094abc83c4caf5fdc4806f7b5";
     const KAT_HOP4A_VK_V7J_S8_H25A_HEX: &str =
-      "01d6cbdb9ace998739dc777e62ad28326f90da35271dfb15b0a9249abfdea5e78f2717ab284369301de5f78ff87ed1975220db2a7674d8213fab51838f68aa94";
+      "1339b926cbd39d4a1b6c9759879a0fab70acb34b6520a7ae59756a313fdaec843fa685bcb1405c81f1726a6950f77f0039b297f5a60399eeee7e78319fcee55a";
     const KAT_HEADER141_BRIDGE_CDHZ25_ZK_S5_H25A_HEX: &str =
-      "f90500060502170022140d0240d162c9043425e16c5cf23d6729d23c62ad4c8e7a629fcdc4a4565086444129482588bd62102c3d72de213a77eb5d33efe4dc608df89366f8c6c91c13b35b91cf196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
+      "f90500060502170022140d0240e29c1245a7537e14dbc3ef8315f61074bf2e48a0183620fb2ef5d889ba41345c90ac13dc318bf501686bb36df2603103658ae6a7acbe8698272eda3192a5fcb6196c553fd83b95f4076dceeace76f0c1b907990ab9f6391392a1fc58821026a46afb1d7d8f7358b3d7aa6ff4398bdb82448ed763b6d2a4cfa60ceccba2d9464e";
 
     let hdr_b = WhirEnvelopeHeaderV2::new_prod(
       true,

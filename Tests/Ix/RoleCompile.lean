@@ -38,6 +38,27 @@ private def checkArtifact (artifact : Ixon.Env) (roots : Array Address) : IO Uni
     let key ← IO.ofExcept ((setup.cx.keyAt address).mapError reprStr)
     require (logical.find? key).isSome "a requested safe root was not installed in the logical environment"
 
+/-- Exercise the standalone exporter without importing any application verifier.
+The live check must see the exact same anonymous name table as the writer. -/
+public def checkAnonymousIdentity : IO Bool := IO.FS.withTempDir fun dir => do
+  let executable ← IO.FS.realPath ".lake/build/bin/ix-compile"
+  let source := dir / "Keep.lean"
+  let path := dir / "keep.ixe"
+  IO.FS.writeFile source "def keep (b : Bool) := b\n"
+  let result ← IO.Process.output {
+    cmd := executable.toString
+    args := #["--no-build", "--consts", "keep", "--anon", "--out", path.toString, source.toString]
+    env := #[("LD_LIBRARY_PATH", none)]
+  }
+  require (result.exitCode == 0) s!"anonymous export failed:\n{result.stdout}\n{result.stderr}"
+  let bytes ← IO.FS.readBinFile path
+  let (artifact, cm?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta bytes)
+  IO.ofExcept (Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes)
+  require (!(Ix.CompileM.LiveChecks.checkDecodedRoundTrip { artifact with names := {} } cm? bytes).isOk)
+    "round-trip check accepted an artifact missing the anonymous name"
+  return artifact.names.size == 1 && artifact.names[Ix.Name.mkAnon.getHash]? == some Ix.Name.mkAnon &&
+    artifact.named.isEmpty && artifact.comms.isEmpty && artifact.roleBinding.isSome
+
 private def check : IO Bool := IO.FS.withTempDir fun dir => do
   let executable ← IO.FS.realPath ".lake/build/bin/ix"
   for fixture in ["RoleCompileProof", "RoleCompileStructural"] do
@@ -120,7 +141,10 @@ private def check : IO Bool := IO.FS.withTempDir fun dir => do
     "a changed hint passed the finalized-artifact check"
   return true
 
-public def suite : LSpec.Spec :=
+public def suite : LSpec.Spec := do
+  it "strict anonymous export retains only the mandatory name at index zero" do
+    let ok ← checkAnonymousIdentity
+    LSpec.expect ok
   it "production artifact bindings: source certificates, both compilers and certified checking" do
     let ok ← check
     LSpec.expect ok

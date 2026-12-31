@@ -137,8 +137,7 @@ module B2M16 {
     ]
   }
 
-  -- Pack bytes 0..31 of a 64-byte `B2M16` digest as eight little-endian `u32` Goldilocks fields,
-  -- matching `MultiStark.digestGs` and `aggregate_controller::streams::digest_key`.
+  -- Legacy v6 only. Protocol v7 uses AggregationV7::aggr_pack_digest on all 64 bytes.
   fn pack_digest(d: Blake2b512::Digest64) -> [Field; 8] {
     [
       Blake2b512::lo32(d[0]), Blake2b512::hi32(d[0]),

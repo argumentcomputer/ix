@@ -228,4 +228,10 @@ theorem packDigest_injective {a b : Address}
 #guard_msgs (whitespace := lax) in
 #print axioms packDigest_injective
 
+/-- Alias for `packDigest_injective`. -/
+theorem packDigest_inj {a b : Address}
+    (ha : a.hash.size = 64) (hb : b.hash.size = 64)
+    (h : packDigest a = packDigest b) : a = b :=
+  packDigest_injective ha hb h
+
 end IxVM.Refinement

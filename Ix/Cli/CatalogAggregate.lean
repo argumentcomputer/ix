@@ -185,7 +185,9 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     | .checkEnv ctx _ asm => ctx.literalClass || ctx.bindingAssumed || asm.isSome ||
       some ctx.binding != Ix.Kernel.Reader.defaultTableAddress.toOption
     | _ => true
-  let conditionalIntro := "theorem: none; catalog root acceptance alone does not supply an accepted witness tree. \
+  let historical := "The historical v6 aggregation theorem does not establish full-width v7 acceptance. "
+  let conditionalIntro := "theorem: none. " ++ historical ++
+    "Catalog root acceptance alone does not supply an accepted witness tree. \
     Compiled leaves require checkLinked and clock checks for the same program. Conditional result: "
   if certiWhirV2 then
     let modeNote := if zk then "F9 05 ZOOK MSB ZK (< 560,000 B)" else "F9 04 transparent (< 512,000 B)"
@@ -283,7 +285,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
         Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed), \
-        Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), WellFounded Dep; R24 \
+        WellFounded Dep and R24. \
         MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 takes an open Relativized R \
         hypothesis in the relativized-ROM model, while \
         Oracle.RelativizedAggr.ixAggr_oracleGate_pcd_bits_123_rom_charged_closed covers \
@@ -291,7 +293,7 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
     else
       conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMAggrE2E \
         (compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip, over \
-        Ix.Cert.Aggr.MultiStarkAggrPcd, Pure Protocol v7 (`F9 00`/`F9 02`, Fp^5 + BLAKE2b-512), \
+        Ix.Cert.Aggr.MultiStarkAggrPcd, \
         WellFounded Dep; R24 \
         MultiStarkAggrPcd.handwritten_aggr_relativized_pcd_bits_123 takes an open Relativized R \
         hypothesis in the relativized-ROM model, while \
@@ -303,7 +305,8 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         " over Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123 + \
           Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed)"
       else ""
-    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
+    "theorem: none. " ++ historical ++
+    "An accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
     fixedSuffix ++ " (under dependency acyclicity \
       WellFounded Dep; R24 MultiStarkAggrPcd.{fixed_ixvm_aggr,handwritten_aggr}_relativized_pcd_bits_123 \
       take an open Relativized R hypothesis in the relativized-ROM model, while \

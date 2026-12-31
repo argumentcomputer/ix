@@ -77,8 +77,37 @@ def elaborate (dir : System.FilePath) (file : String) (text : String) : IO Envir
   IO.FS.writeFile path text
   getFileEnv path
 
+/-- Lean generates a proof argument applied to an instance under a let in
+the recursive branch. The exported equation must expose its lambda head
+and keep the argument bound to the same proof. -/
+private def appliedLetSource := "
+def first (q : Nat) (candidate : Nat → Nat) (i : Nat) : Nat → Option (Fin q)
+  | 0 => none
+  | n+1 =>
+    let x := candidate i
+    if h : x < q then some ⟨x,h⟩ else first q candidate (i+1) n
+"
+
+/-- Inspect the stored right-hand side from each independent elaboration. -/
+private def hasAppliedLet (type : Expr) : Bool :=
+  match type.getForallBody.eq? with
+  | some (_, _, rhs) => (rhs.find? fun e => e.isApp && e.getAppFn.consumeMData.isLet).isSome
+  | none => false
+
+private def appliedLetRegression (dir : System.FilePath) : IO Bool := do
+  let env ← elaborate dir "AppliedLet.lean" appliedLetSource
+  let (ours, _, found, failed) ← Ix.Compile.Equations.close env [`first]
+  let ref ← elaborate dir "AppliedLetReference.lean"
+    (appliedLetSource ++ "theorem forceEqn : True := by\n  have := @first.eq_def\n  trivial\n")
+  let some (.thmInfo original) := ref.checked.get.constants.find? `first.eq_def | return false
+  let some (.thmInfo emitted) := ours.checked.get.constants.find? `first.eq_def | return false
+  return failed.isEmpty && found.any (fun a => a.definition == `first && a.equation == `first.eq_def) &&
+    hasAppliedLet original.type && !hasAppliedLet emitted.type &&
+    (Kernel.isDefEq ours {} original.type emitted.type).toOption == some true
+
 def suite : IO LSpec.Spec := do
   IO.FS.withTempDir fun dir => do
+    let appliedLetOK ← appliedLetRegression dir
     let env ← elaborate dir "Equations.lean" source
     let before := structural.map fun d => env.contains (d ++ `eq_def)
     let (env, closed, found, failed) ← Ix.Compile.Equations.close env [`EqnFixture.entry] (words := true)
@@ -103,6 +132,7 @@ def suite : IO LSpec.Spec := do
       | .error _ => []
     let sorted := listed.map (·.1)
     return do
+      itBool "applied lets expose proof binders with a definitionally equal equation" appliedLetOK
       itBool "no structural unfolding theorem exists before the export" (before.all (!·))
       itBool "every local recursive definition is associated with its own eq_def"
         (recursive.all pairs.contains)

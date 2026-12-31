@@ -35,7 +35,7 @@ def readCounts (text : String) : Except String Counts := do
     if line.isEmpty then throw "empty checker record"
     let row ← Json.parse line
     let address ← row.getObjValAs? String "address"
-    unless isHex 64 address do throw "invalid record address"
+    unless isContentAddress address do throw "invalid record address"
     if seen.contains address then throw "duplicate record address"
     seen := seen.insert address
     let kind ← row.getObjValAs? String "kind"
@@ -174,21 +174,26 @@ def selfTest : IO Unit := do
   let row (address outcome : String) := (Json.mkObj [
     ("address", toJson address), ("kind", toJson "definition"),
     ("outcome", toJson outcome), ("reason", toJson ""), ("micros", toJson (0 : Nat))]).compress ++ "\n"
-  let a := String.ofList (List.replicate 64 'a')
-  let b := String.ofList (List.replicate 64 'b')
+  let a := String.ofList (List.replicate 128 'a')
+  let b := String.ofList (List.replicate 128 'b')
+  need (parseAddrOutput (a ++ "\n") == some a) "valid ix env addr output was refused"
+  let short := (a.take 64).toString
+  for bad in [short, a ++ "0", a ++ "\n" ++ b, "extra " ++ a, (a.drop 1).toString ++ "g"] do
+    need (parseAddrOutput bad).isNone "malformed ix env addr output was accepted"
   let good := row a "accept" ++ row b "decline"
   let done := "check-ixe: done in 1 ms; [(accept, 1), (decline, 1)]\n"
   let c ← checked (completed 0 done good)
   need (c == { accepted := 1, declined := 1 }) "valid mixed census"
   let rejected := fun (r : Except String Counts) => match r with | .error _ => true | .ok _ => false
   for bad in ["", "\n", (row a "accept").trimAscii.toString,
-      row a "accept" ++ row a "accept", row a "unexpected", row "bad" "accept"] do
+      row a "accept" ++ row a "accept", row a "unexpected", row "bad" "accept",
+      row short "accept"] do
     need (rejected (readCounts bad)) "malformed census was accepted"
   need (rejected (completed 124 done good)) "timeout was accepted"
   need (rejected (completed 1 done good)) "nonzero checker exit was accepted"
   need (rejected (completed 0 "" good)) "missing completion was accepted"
   need (rejected (completed 0 (done ++ done) good)) "duplicate completion was accepted"
-  IO.println "certified-census: 11 protocol checks passed"
+  IO.println "certified-census: address and protocol checks passed"
 
 def main (args : List String) : IO UInt32 := cli "certified-census" do
   if args == ["--self-test"] then selfTest

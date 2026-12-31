@@ -7,7 +7,7 @@
   "directory": "fixtures/corpus/phase1-resource",
   "source_root": "fixtures/corpus/phase1-resource/src",
   "lean": {
-    "version": "4.34.1",
+    "version": "4.37.1",
     "interpret": {
       "args": [
         "lean",
@@ -28,7 +28,7 @@
   },
   "producer": {
     "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
-    "ix_version": "4.34.1|0.0.1",
+    "ix_version": "4.37.1|0.6.0",
     "anonymous": [
       "ix",
       "compile",
@@ -54,10 +54,11 @@
     ],
     "address": [
       "ix",
-      "addr-of",
+      "env",
+      "addr",
+      "{name}",
       "--ixe",
-      "{named}",
-      "{name}"
+      "{named}"
     ]
   },
   "fixtures": [
@@ -85,18 +86,18 @@
       "protocol": "stdin",
       "closure": {
         "path": "resource.ixe",
-        "sha256": "38d954c0985f4829a4385c44d30feee8697f290f1592852203f15bd8063e006d",
-        "bytes": 2636026
+        "sha256": "8dc4c02ff54268b7dd430bfc057e3c88283d17e360583fba8c6fa1bed9df4ca3",
+        "bytes": 4348372
       },
-      "named_env_sha256": "9671e891c9bf8e9ad693bb24dbefcc74eb75872dc99131ea36d99442f0c5e721",
+      "named_env_sha256": "7ed47be63b631faee0a87d23685627f8d71346e8b0eaa9f5276bfb45615cb796",
       "census": {
         "path": "resource.census.json",
-        "sha256": "666fbaea78680b5b4a88fa05f2d3ef5096bb262e3c69e65c2d1edbf1a03c940b"
+        "sha256": "e138b02a536d5093e25bc4b806416ae66d4d42f2447bd472474c06abd821279d"
       },
       "roots": [
         {
           "name": "Resource.heapList",
-          "address": "ac60aac9fc0fda4082a7ec724ed700a66be1f7c712528180bb90a326d87c93f9",
+          "address": "697cfab45b43f266e2eed5c5633cb07ac15119de1739d9d79aeac907cec17a74d130afff774d1153edb84980983868ecb29245a7cfb0421f26c7833182457da8",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -154,7 +155,7 @@
         },
         {
           "name": "Resource.twoVars",
-          "address": "fc4c9a0a00edcc44782d94c3232a74d1a8559853340e1acfeb7c5c0a8b05327a",
+          "address": "15fb026f602fd3d1e58aaeff0fa7596530dbe8cc4f6c9321f832af4e0f1bfcf532b9b17ca8d92b5c7e973cea2b9d644fa288613edbb813022699f4e09e048319",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -221,7 +222,7 @@
         },
         {
           "name": "Resource.oneVar",
-          "address": "f7cdf54c7b311bd1ef18987b54a7d69458d1afe035a26ba9b2ee0d3f54d44fd9",
+          "address": "2b9acbd564a29c8e19f9f8c53bfee2f337bcb75dbeac397f67403040d1cab89eed58a6e1976e30a1c63b8e172de3077e082466436373fcce460397fe5daa1c49",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -251,7 +252,7 @@
         },
         {
           "name": "Resource.depth",
-          "address": "0334311d04579f08b4c66a4fee9e1a152b7eb37dd7b886b62a572cc96e16bbdb",
+          "address": "93457a468d87d38de0360fab5c899c0c23774de866b74e00fb48b83d9596618bb415d4666fdabcba5c0218dc67569d1b3c5916dc8223ee1789331737f0d58198",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -308,7 +309,7 @@
         },
         {
           "name": "Resource.tail",
-          "address": "7de6ac1a560dcb6b2716dd99b712b231ef83d33765543791e1f4f9eaf00005b1",
+          "address": "ac8746878e21c8b210dccd7a9742bfd3d832a30c0c51d32d62b2f02281ef251885576d0b747e2e801f9516958ccce0b9641413b6dbf7cd6744ce450d324d36ce",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -338,7 +339,7 @@
         },
         {
           "name": "Resource.isEven",
-          "address": "aa66a1c372d490f64fe358b52e1b9172a9ad300a44e74f196d8cf0751ba81d04",
+          "address": "4aa39cbd1f66e335840d8e7dcc6e3d769907361173b07adb4084f3f53935a230178c0abae34b6b0d212a1db56413ffa5e5c61dd21d4429f07a761f823310213d",
           "params": 1,
           "result": "bool",
           "oracles": [
@@ -368,7 +369,7 @@
         },
         {
           "name": "Resource.isOdd",
-          "address": "bf6e1c41cbbf92659668a89fb394297c2d697cef94c3420852a2b4ba49d1d876",
+          "address": "a467c968feb94980d9cb11e39a83ce774f1f275114cf7f74077002f730395010ee37b83911579b5639d53095d1dc40b04a59d67ea7c60568ad30c0aaf58bf83f",
           "params": 1,
           "result": "bool",
           "oracles": [
@@ -397,7 +398,7 @@
         },
         {
           "name": "Resource.trapEmpty",
-          "address": "13e9e9810b5916328765b31656e60a8fef7d9ebac4f97a2d7691ab137deb5604",
+          "address": "a5398173e9c2ca0b8bc01c2862162e0cf952c7d18b96a0db285449f513373c6c6fe28b4429644e500febeb839498d18cf531d007c153a034fb4e238283a3e44c",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -428,7 +429,7 @@
         },
         {
           "name": "Resource.trapFalse",
-          "address": "00ebf50189e5e1e9ec48aac697764238790e1102a0517dffca481cf74b5ffc88",
+          "address": "8c40241eb70755afc420b01bfdd0358f6dc149448fa537d6f2c0dd10a10a7213063f78ddeb21ae4638982807277cff9eafc5587ec1a1596034d1276deb7306c8",
           "params": 1,
           "result": "nat",
           "oracles": [
@@ -450,7 +451,7 @@
         },
         {
           "name": "Resource.trapAbsurd",
-          "address": "df3c3f759a4229a9322d2dd60cbdbc042317ce0bc6622ad2230efbdddd0af11e",
+          "address": "4b4543d976a06ee174a80a75defccff3034c43523f74a5f80d5db85bb42c9e2fcbdc1d90c5842d5e632d24de4baa279aac92de692656258d2205c549ff1199e5",
           "params": 2,
           "result": "nat",
           "oracles": [

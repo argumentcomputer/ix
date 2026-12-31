@@ -107,15 +107,15 @@ fn word_identity_has_stable_test_vectors() {
       ChildKind::Ixvm,
       &ixvm,
       "6d1003b4ba9c8a93039b81a4daada652539c86b1058f58d95acc27d1717dd964",
-      "111ef133e7608a04d9effd9a989335212916627f17221c8cdd0e89f4a5f5b648\
-       2ce69f8179ee8db6e8945e607ebde7c827641059e9a52f60eea0400198e67559",
+      "3ad42ad7f3a936cf3c23344e6caf82c245ec4880e25333d694f4966ef2cd8fff\
+       9e088074e9897649e3397c41093173ce42e593449d306fb5c407fdccf1504d9e",
     ),
     (
       ChildKind::Aggr,
       &aggr,
       "22a305357f81691cd05a53697272e4300c7654811c3c012884eb8c74eb4c1938",
-      "48999f1d3f9e5be986f866371b53dbbbb5d039fabdf56474d63b9409ff8e27f5\
-       44474ecfdd07163ed82831bad56bb1bfdf87183ca6a02dc7baf545f9fcb67ec7",
+      "610985cd61f399bac87909068d233b08348a5595f190b878d7b8132a62678b7b\
+       f3f034878bd38b17d9f7d23029f7719f7df97bd14eb747fd9e9ec9b3f96a319b",
     ),
   ] {
     assert_eq!(&words.outer_claim(kind, b"claim bytes"), outer);
@@ -128,8 +128,8 @@ fn word_identity_has_stable_test_vectors() {
   // Matches Lean `Aggr.aggregateCacheKey` (`Tests/AggrSemantics.lean`).
   assert_eq!(
     words_cache_key(b"vk", &[1, 2, 3]),
-    "4479a4dec2f96c7d5acba4d1d50605ec9ffb6300dbf868c757455016345ee395\
-     d612492f682cba8066489c76264a17fa820f50f32a29dd183c8039234a4d1fbb"
+    "78eb78a957afa0606d1135c185ae5cf2eec8306c4ad42bca9f82e36007d9cafa\
+     d76507a3eb44c07eb69648b3dcb53fca817f39650609f34c71720ccf14ce0911"
   );
 }
 
@@ -171,4 +171,25 @@ fn shard(id: u32, block: Address) -> ShardInfo {
     measured_peak_bytes: 0,
     measured_record_bytes: 0,
   }
+}
+
+#[test]
+fn v7_range_wire_matches_the_circuit() {
+  let digest = std::array::from_fn(|i| i as u8);
+  let lo = 1u64 << 33;
+  let hi = lo + 3;
+  let bytes = crate::protocol::encode_v7_range_statement(
+    &digest,
+    lo,
+    hi,
+    [2, 4, 6, 8, 10],
+  );
+  assert_eq!(bytes.len(), 121);
+  assert_eq!(bytes[0], 0x52);
+  assert_eq!(&bytes[1..65], &digest);
+  let decoded: Vec<_> = bytes[65..]
+    .chunks_exact(8)
+    .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+    .collect();
+  assert_eq!(decoded, [lo, hi, 2, 4, 6, 8, 10]);
 }

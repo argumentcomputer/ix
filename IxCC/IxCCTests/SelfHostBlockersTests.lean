@@ -116,6 +116,17 @@ example : X86.Exe.Cert.alignUp8 0 = 0 ∧ X86.Exe.Cert.alignUp8 7 = 8 ∧
 /-! ## B7 & B8-part1: Depth and Scaling Caps -/
 
 example : Ixon.V3.exprDepthLimit = 1024 := rfl
+
+private def nestedApps (n : Nat) : Ixon.V3.Expr :=
+  (List.range n).foldl (fun e _ => .app e (.var 0)) (.var 0)
+
+-- The starting variable contributes one level. Depth 257 exercises the
+-- constructor and field fixtures that previously failed at ingress.
+#guard (nestedApps 256).withinBudget
+#guard (nestedApps 1023).withinBudget
+#guard !(nestedApps 1024).withinBudget
+#guard (Ixon.V3.decodeExpr (Ixon.V3.exprBytes (nestedApps 1023))).isOk
+#guard (Ixon.V3.decodeExpr (Ixon.V3.exprBytes (nestedApps 1024))).toOption.isNone
 example : ({} : Src.AdmitConfig).maxConsts = 262144 := rfl
 example : Compile.maxShapeInsts = 32768 := rfl
 

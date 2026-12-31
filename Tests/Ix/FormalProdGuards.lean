@@ -32,7 +32,7 @@ Houses all 185 executable checks migrated out of the 17 formal / MultiStark / CL
 3. `Ix.Cert.MultiStark.OuterZkCompiled` (2)
 4. `Ix.Cert.MultiStark.Ep1Claim` (7, including 64B `B2M16` `pinnedIxvmCVkB2m16`/`pinnedAggrCVkB2m16`)
 5. `Ix.Cert.MultiStark.Ep1ClaimKeys` (15, including `B2M16` key-pin negative controls)
-6. `Ix.Cert.MultiStark.Ep1ClaimParity` (17, preserving 144B `B2M16` `Aggr.pubInput` parity)
+6. `Ix.Cert.MultiStark.Ep1ClaimParity` (17, including the legacy EP1 projection of full-width `Aggr.pubInput`)
 7. `Ix.Cert.MultiStark.Ep1ProfileSpec` (1)
 8. `Ix.Cert.MultiStark.Ep1PureVerifier` (3)
 9. `Ix.Cert.MultiStark.LookupsPlain` (8)
@@ -302,28 +302,23 @@ private def withBindingAssumedClaim : Ix.Claim :=
       bindingAssumed := true, literalClass := false }
     (mkAddr 0x33) none
 
+/-- Only the historical EP1 fixtures use two eight-word prefixes. Project
+them from the checked full input explicitly here, outside the verifier. -/
+private def legacyParity (claim : Ix.Claim) : Bool :=
+  let bytes := Ix.Claim.ser claim
+  let inputs := Aggr.pubInput ep1Allowed bytes
+  let legacy := inputs.extract 0 8 ++ inputs.extract 16 24
+  let wire := fun xs => MultiStark.serializeClaims #[Aiur.buildClaim pinnedAggrCEntry xs #[]]
+  inputs.size == 32 && (wire inputs).size == 288 && wire inputs != ep1Statement bytes &&
+    wire legacy == ep1Statement bytes
+
 def spec : LSpec.Spec :=
   LSpec.describe "Ix.Cert.MultiStark.Ep1ClaimParity" do
-    itBool "Aggr.pubInput 144B B2M16 parity on baseClaim"
-      (MultiStark.serializeClaims
-          #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser baseClaim)) #[]] ==
-        ep1Statement (Ix.Claim.ser baseClaim))
-    itBool "Aggr.pubInput 144B B2M16 parity on diffRootClaim"
-      (MultiStark.serializeClaims
-          #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser diffRootClaim)) #[]] ==
-        ep1Statement (Ix.Claim.ser diffRootClaim))
-    itBool "Aggr.pubInput 144B B2M16 parity on withAxiomsClaim"
-      (MultiStark.serializeClaims
-          #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAxiomsClaim)) #[]] ==
-        ep1Statement (Ix.Claim.ser withAxiomsClaim))
-    itBool "Aggr.pubInput 144B B2M16 parity on withAssumptionsClaim"
-      (MultiStark.serializeClaims
-          #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAssumptionsClaim)) #[]] ==
-        ep1Statement (Ix.Claim.ser withAssumptionsClaim))
-    itBool "Aggr.pubInput 144B B2M16 parity on withBindingAssumedClaim"
-      (MultiStark.serializeClaims
-          #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withBindingAssumedClaim)) #[]] ==
-        ep1Statement (Ix.Claim.ser withBindingAssumedClaim))
+    itBool "v7 and historical EP1 layouts on baseClaim" (legacyParity baseClaim)
+    itBool "v7 and historical EP1 layouts on diffRootClaim" (legacyParity diffRootClaim)
+    itBool "v7 and historical EP1 layouts on withAxiomsClaim" (legacyParity withAxiomsClaim)
+    itBool "v7 and historical EP1 layouts on withAssumptionsClaim" (legacyParity withAssumptionsClaim)
+    itBool "v7 and historical EP1 layouts on withBindingAssumedClaim" (legacyParity withBindingAssumedClaim)
     itBool "1-hop ep1OuterClaims sensitive to root mutation"
       (ep1OuterClaims (Ix.Claim.ser baseClaim) != ep1OuterClaims (Ix.Claim.ser diffRootClaim))
     itBool "1-hop ep1OuterClaims sensitive to axioms mutation"
