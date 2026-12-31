@@ -552,11 +552,16 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
        "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R35"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 canonical environment root, 21 shapes 0..20)"
@@ -569,11 +574,16 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
        "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R36"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P (Pure v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
@@ -586,11 +596,16 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
        "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R37"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 pure-Lean, 21 shapes 0..20)"
@@ -603,11 +618,16 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
        "Ix.Cert.Aggr.V7Child.remainingDispatch",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_join",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf",
+       "Ix.Cert.Aggr.V7Child.RangeChecks.verified_root",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic",
+       "Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation results require the observed bodies, checked functions and ordered rows. Their helper semantics and statement bindings still need verification. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"

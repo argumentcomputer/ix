@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
 import Ix.Cert.Aggr.V7CatalogDerivation
-import Ix.Cert.Aggr.V7RemainingDispatch
+import Ix.Cert.Aggr.V7RangeInputs
+import Ix.Cert.Aggr.V7LinkInputs
 import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
@@ -530,6 +531,18 @@ run_cmd do
     `Ix.Cert.Aggr.V7Child.installed_header,
     `Ix.Cert.Aggr.V7Child.PairChild.accepted_frame,
     `Ix.Cert.Aggr.V7Child.remainingDispatch_of_selected,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.output_of_obs,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.join,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.verified_join,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.leaf,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.root,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.verified_leaf,
+    `Ix.Cert.Aggr.V7Child.RangeChecks.verified_root,
+    `Ix.Cert.Aggr.V7Child.LinkChecks.dynamic,
+    `Ix.Cert.Aggr.V7Child.LinkChecks.evaluation,
+    `Ix.Cert.Aggr.V7Child.LinkChecks.verified_dynamic,
+    `Ix.Cert.Aggr.V7Child.LinkChecks.verified_evaluation,
+    `Ix.Cert.Aggr.V7Child.linkOne_eq,
     `Ix.Cert.Aggr.V7Child.remainingDispatch,
     `Refine.Aggr.FixedLoader.authenticated_read,
     `Refine.Aggr.children_accepted,

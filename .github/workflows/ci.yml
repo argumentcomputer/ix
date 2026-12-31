@@ -1996,7 +1996,7 @@ jobs:
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage Ix.Cert.Whir.V7BatchFraming \
             Ix.Cert.Whir.V7FirstDraw CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical \
             CryptixProofs.CertiWHIR.Exec.BridgedTrace \
-            Ix.Cert.Aggr.V7CatalogDerivation Ix.Cert.Aggr.V7RemainingDispatch \
+            Ix.Cert.Aggr.V7CatalogDerivation Ix.Cert.Aggr.V7RemainingAudit \
             IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E \
             IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge \
             IxCCAiur.Compression.Refine.EndToEnd.V7DirectCompiled \
