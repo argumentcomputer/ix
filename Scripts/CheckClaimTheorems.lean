@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMV7Tree
 import IxCCAiur.IxVM.V7VerifiedChain
 import Ix.Cert.Aggr.V7QuadEntry
 import Ix.Cert.Aggr.V7PairEntry
@@ -363,6 +364,24 @@ run_cmd do
     `Ix.Cert.Aggr.V7Child.pairInputs,
     `Ix.Cert.Aggr.V7Child.pairChildrenBinding,
     `Ix.Cert.Aggr.V7Child.verifiedPair,
+    `Ix.Cert.Aggr.V7Child.wrapDispatch,
+    `Ix.Cert.Aggr.V7Child.quadDispatch,
+    `Ix.Cert.Aggr.V7Child.quadSlotRows,
+    `Ix.Cert.Aggr.V7Child.quadChildrenBinding,
+    `Ix.Cert.Aggr.V7Child.verifiedQuadChildren,
+    `Ix.Cert.Aggr.V7Child.ReceiptTree.boundAt,
+    `Ix.Cert.Aggr.V7Child.ReceiptTree.wire_at,
+    `IxCCAiur.IxVM.V7VerifiedLeaf.wire_unique,
+    `IxCCAiur.IxVM.V7VerifiedLeaf.accepted_row,
+    `IxCCAiur.IxVM.V7VerifiedLeaf.compiled,
+    `IxCCAiur.IxVM.V7LeafMemo.matchesRoot_iff,
+    `IxCCAiur.IxVM.V7LeafMemo.replayed_iff,
+    `IxCCAiur.IxVM.V7LeafMemo.Replayed.applied,
+    `IxCCAiur.IxVM.V7VectorRun.run_of_checkMemo,
+    `IxCCAiur.IxVM.V7VectorRun.run_of_lowered,
+    `Refine.EndToEnd.CompiledIxVMV7Tree.at_leaf,
+    `Refine.EndToEnd.CompiledIxVMV7Tree.compiled_at_leaf,
+    `Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree,
     `Refine.Aggr.FixedLoader.authenticated_read,
     `Refine.Aggr.children_accepted,
     `Refine.Aggr.children_weakAccepted,

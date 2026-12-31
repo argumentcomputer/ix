@@ -1981,6 +1981,8 @@ jobs:
             IxCCCorrect.CellsGroundedBytesSound IxCCCorrect.Ep1Bridge.CellsShipped \
             Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
             Ix.Cert.Aggr.V7ChildAudit Ix.Cert.Aggr.V7ChildChainAudit Ix.Cert.Aggr.V7QuadAudit \
+            Ix.Cert.Aggr.V7QuadChildrenAudit Ix.Cert.Aggr.V7ReceiptAudit \
+            IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMV7Tree \
             Ix.Cert.Aggr.V7PairAudit IxCCAiur.Compression.Refine.Aggr.KeyIdentity \
             IxCCAiur.Compression.Refine.Aggr.ShapesStructural64 IxCCAiur.Compression.Refine.Aggr.ShapesClaims \
             IxCCAiur.Compression.Refine.Aggr.ShapesWrap IxCCAiur.Compression.Oracle.RefG.CombineG \
