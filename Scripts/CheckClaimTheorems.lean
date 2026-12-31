@@ -6,7 +6,7 @@ import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
-import Ix.Cert.Whir.V7Circuit
+import Ix.Cert.Whir.V7System
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
@@ -480,6 +480,19 @@ run_cmd do
     `Ix.Cert.Whir.V7Circuit.decoder,
     `Ix.Cert.Whir.V7Circuit.accepted_scan,
     `Ix.Cert.Whir.V7Circuit.accepted_draw,
+    `Ix.Cert.Whir.V7System.checks_entry,
+    `Ix.Cert.Whir.V7System.decoder,
+    `Ix.Cert.Whir.V7System.observed,
+    `Ix.Cert.Whir.V7System.accepted_draw,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.node_span,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_nodes_checked,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.finish_circuit,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.circuit_step,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.CircuitStep.Result.resident,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.CircuitStep.Prefix.advance,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.CircuitStep.Prefix.circuit,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.commitment,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_system,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.first_nodes,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_nodes,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_zeros_with_user,
