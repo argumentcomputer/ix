@@ -7,7 +7,7 @@ import IxCCTests.Src.Support
 Covers:
 1. `Hints.toK1Json` / `Hints.ofK1Json` canonical round-trip.
 2. `AutoHints.parseRootSpec` & `AutoHints.resolveRoots` on anonymous and named `.ixe` closures
-   (bare `<64-hex>`, `<NAME>=<64-hex>`, bare `<NAME>`, default `"entry"`, negative/invalid specs).
+   (bare `<128-hex>`, `<NAME>=<128-hex>`, bare `<NAME>`, default `"entry"`, negative/invalid specs).
 3. Synthetic competing-theorem tests: partial lemma `f 0 = 1`, reflexivity `f x = f x`,
    commutativity `g x y = g y x`, non-`Eq` theorem, real `f.eq_def`, `.share`-wrapped `eq_def`,
    and `Table.build` non-shadowing when an earlier `.eqn` proposal fails `checkEqn`.
@@ -21,6 +21,12 @@ namespace IxCCTests.Src.AutoHints
 
 open IxCC IxCC.Src IxCC.Src.AutoHints IxCC.Ixon IxCCTests.Src
 open System
+
+/-- Read real fixtures with the same admitted role table as `Src.loadAuto`. -/
+private def fixturePins (env : V3.Env) : IO Pins := do
+  match KernelFront.accept env with
+  | .ok accepted => return KernelFront.pinsOfTable accepted.table
+  | .error e => throw (IO.userError e.render)
 
 /-- Build a minimal §4/§5 metadata blob naming a list of `(name, addr)` pairs against
 `env.consts` (for testing named `.ixe` resolution without external tools). -/
@@ -91,15 +97,18 @@ def testRootResolution (a : Assert) : IO Unit := do
   let fibBytes ← IO.FS.readBinFile fibIxe
   let fibEnv ← IO.ofExcept (V3.decodeAnonymousEnv fibBytes)
   let fibRoots ← IO.ofExcept (resolveRoots fibEnv (← rootSpecsFor fibIxe []))
-  let fibSidecar : Hints := { roots := fibRoots, proposals := AutoHints.discover fibEnv Pins.fixed }
+  let fibSidecar : Hints := { roots := fibRoots, proposals := AutoHints.discover fibEnv (← fixturePins fibEnv) }
   let fibEqJson := Hints.toK1Json fibSidecar
   let some (entryAddr, _) := fibSidecar.roots[0]?
     | throw (IO.userError "fib corpus entry missing entry root")
   let entryHex := toString entryAddr
+  expectEq a entryHex.length 128 "full fixture address"
+  expect a (!(parseRootSpec s!"entry={entryHex.take 64}").isOk)
+    "a truncated fixture address must be refused"
   -- parseRootSpec positive cases
-  expect a ((parseRootSpec entryHex).toOption == some (.byAddr entryAddr none)) "parseRootSpec bare 64-hex"
+  expect a ((parseRootSpec entryHex).toOption == some (.byAddr entryAddr none)) "parseRootSpec bare 128-hex"
   expect a ((parseRootSpec s!"entry={entryHex}").toOption == some (.byAddr entryAddr (some "entry")))
-    "parseRootSpec NAME=64-hex"
+    "parseRootSpec NAME=128-hex"
   expect a ((parseRootSpec "K1.fib").toOption == some (.byName "K1.fib")) "parseRootSpec bare NAME"
   -- parseRootSpec negative cases
   for bad in ["", "=deadbeef", "entry=not-valid-hex", "entry=deadbeef",
@@ -118,7 +127,7 @@ def testRootResolution (a : Assert) : IO Unit := do
   | .error e => expect a ((e.splitOn "anonymous").length > 1) s!"expected anonymous error, got: {e}"
   -- omitted --root on anonymous .ixe without main must fail cleanly
   expect a (!(resolveRoots fibEnv []).isOk) "resolveRoots anon empty must fail"
-  -- absent valid 64-hex address must fail cleanly
+  -- absent valid 128-hex address must fail cleanly
   let absentHex := toString (Ixon.Address.replicate 0)
   expect a (!(resolveRoots fibEnv [s!"entry={absentHex}"]).isOk) "resolveRoots absent addr must fail"
   -- duplicate export name must fail cleanly
@@ -372,7 +381,7 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
 private def checkClosureDiscovery (a : Assert) (label : String) (ixe : FilePath) : IO String := do
   let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (V3.decodeAnonymousEnv bytes)
-  let pins := Pins.fixed
+  let pins ← fixturePins env
   let t0 ← IO.monoNanosNow
   let props ← IO.lazyPure fun _ => AutoHints.discover env pins
   let t1 ← IO.monoNanosNow
@@ -397,7 +406,7 @@ private def checkLoadAutoParity (a : Assert) (label : String) (ixe : FilePath)
   let env ← IO.ofExcept (V3.decodeAnonymousEnv bytes)
   let rootSpecs ← rootSpecsFor ixe []
   let resolvedRoots ← IO.ofExcept (resolveRoots env rootSpecs)
-  let eqJson := Hints.toK1Json { roots := resolvedRoots, proposals := AutoHints.discover env Pins.fixed }
+  let eqJson := Hints.toK1Json { roots := resolvedRoots, proposals := AutoHints.discover env (← fixturePins env) }
   let loadedEq ← match load bytes eqJson with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"{label} load: {d}")
@@ -453,7 +462,7 @@ def testStatementWordsAndLimbs (a : Assert) : IO String := do
   let swBytes ← IO.FS.readBinFile (fixtures / "src-statement-words/statement-words.ixe")
   let swEnv ← IO.ofExcept (V3.decodeAnonymousEnv swBytes)
   let swNames ← IO.ofExcept (extractNamedMap swEnv)
-  let swProps := AutoHints.discover swEnv Pins.fixed
+  let swProps := AutoHints.discover swEnv (← fixturePins swEnv)
   let expectedSW : List (String × String × WordOp) := [
     ("StatementWords.mulHi", "StatementWords.mulHi_eqn", .mulWideHi),
     ("StatementWords.mulHiRev", "StatementWords.mulHiRev_eqn", .mulWideHi),
@@ -506,7 +515,7 @@ def testStatementWordsAndLimbs (a : Assert) : IO String := do
     boolToNat := some (← bnAddrNat "Bool.toNat")
     cond := some (← bnAddrNat "cond")
   }
-  let bnProps := AutoHints.discoverWithLimbs bnEnv Pins.fixed limbPins
+  let bnProps := AutoHints.discoverWithLimbs bnEnv (← fixturePins bnEnv) limbPins
   for op in LimbOp.all do
     let some sa := bnNames[op.leanName]? | throw (IO.userError s!"natlib-ground: missing {op.leanName}")
     expect a (bnProps.any fun p => p.kind == .limb && p.subject == sa && p.theorem?.isSome)

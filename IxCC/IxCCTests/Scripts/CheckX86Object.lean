@@ -12,7 +12,7 @@ private structure Fixture where
   kind : String
   expected : Nat
   ixonRoot : String := "-"
-  ir1Root : String := String.join (List.replicate 32 "42")
+  ir1Root : String := String.join (List.replicate 64 "42")
 
 private def fixtures : List Fixture := [
   { name := "arithmetic", kind := "arithmetic", expected := 42 },
@@ -132,7 +132,7 @@ private def compiledSet : IO (List Compiled) := do
       exports := ["cx_init", "cx_StatementWords_mulLo"] },
     { name := "words-u64-tonat",
       args := ["fixtures/ixon-v4/src-words/words.ixe", "--root",
-        "UInt64.toNat=b15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2", "--no-opt"],
+        "UInt64.toNat=f25aa1ba096440e32c538ed0a9c99eb75552861ae930adbe0e3752bb427f12e5e1ed3e32ef5bbc870caaf3f0ce971f8880b0f8dcff5f8c5a4825c49ad4b3e43f", "--no-opt"],
       exports := ["cx_init", "cx_UInt64_toNat"] }
   ]
 

@@ -186,7 +186,7 @@ def tProg (fc rfc : AllMode) : IO TProg := do
 
 /-- Through the certified kernel: N5 mode-checking refuses at ingress, and bypassing N5 the
 producer's own relevance check refuses with every needle. -/
-def kernelThenRefused (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks) (label : String) (pr : TProg) (needles : Src.Program → Src.CId → List String) :
+def kernelThenRefused (a : Assert) (_hk : IxCCTests.Recheck.Erased.Hooks) (label : String) (pr : TProg) (needles : Src.Program → Src.CId → List String) :
     IO (Src.Program × Src.CId × String) := do
   let bs := IxCCTests.Support.Bound.write pr.env
   let js := sidecar pr.roots

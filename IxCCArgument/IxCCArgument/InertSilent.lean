@@ -121,7 +121,7 @@ theorem checkDeclC_silent (mode : CheckMode) (ev : Evidences md) (fe : FEnv md)
         split
         · next hpush => rw [hstd] at hpush; exact absurd hpush Bool.false_ne_true
         · yields
-          all_goals exact Yields.pure rfl
+          exact Yields.pure rfl
   | opaqueDecl cv value =>
     obtain ⟨r, hr, hname⟩ := hs
     have hc : cv.name.isCompilerTrustOpaque = true := by
@@ -414,15 +414,12 @@ theorem resolve_eq_member_singleton {store : Reader.Store} {x a : _root_.Address
     | dPrj p =>
       simp only [hi, Option.bind_eq_bind] at h
       obtain ⟨_, -, h1⟩ := option_bind_eq_some h
-      try dsimp only at h1
       obtain ⟨cb, hcb, h2⟩ := option_bind_eq_some h1
-      try dsimp only at h2
       cases hci : cb.info with
       | muts ms =>
         rw [hci] at h2
-        try dsimp only at h2
+        dsimp only at h2
         obtain ⟨m, -, h3⟩ := option_bind_eq_some h2
-        try dsimp only at h3
         cases m <;> simp at h3
         rw [← h3.1, hcb] at hx
         cases hx
@@ -431,15 +428,12 @@ theorem resolve_eq_member_singleton {store : Reader.Store} {x a : _root_.Address
     | iPrj p =>
       simp only [hi, Option.bind_eq_bind] at h
       obtain ⟨_, -, h1⟩ := option_bind_eq_some h
-      try dsimp only at h1
       obtain ⟨cb, hcb, h2⟩ := option_bind_eq_some h1
-      try dsimp only at h2
       cases hci : cb.info with
       | muts ms =>
         rw [hci] at h2
-        try dsimp only at h2
+        dsimp only at h2
         obtain ⟨m, -, h3⟩ := option_bind_eq_some h2
-        try dsimp only at h3
         cases m <;> simp at h3
         rw [← h3.1, hcb] at hx
         cases hx
@@ -448,15 +442,12 @@ theorem resolve_eq_member_singleton {store : Reader.Store} {x a : _root_.Address
     | rPrj p =>
       simp only [hi, Option.bind_eq_bind] at h
       obtain ⟨_, -, h1⟩ := option_bind_eq_some h
-      try dsimp only at h1
       obtain ⟨cb, hcb, h2⟩ := option_bind_eq_some h1
-      try dsimp only at h2
       cases hci : cb.info with
       | muts ms =>
         rw [hci] at h2
-        try dsimp only at h2
+        dsimp only at h2
         obtain ⟨m, -, h3⟩ := option_bind_eq_some h2
-        try dsimp only at h3
         cases m <;> simp at h3
         rw [← h3.1, hcb] at hx
         cases hx
@@ -465,22 +456,17 @@ theorem resolve_eq_member_singleton {store : Reader.Store} {x a : _root_.Address
     | cPrj p =>
       simp only [hi, Option.bind_eq_bind] at h
       obtain ⟨_, -, h1⟩ := option_bind_eq_some h
-      try dsimp only at h1
       obtain ⟨cb, -, h2⟩ := option_bind_eq_some h1
-      try dsimp only at h2
       cases hci : cb.info with
       | muts ms =>
         rw [hci] at h2
-        try dsimp only at h2
+        dsimp only at h2
         obtain ⟨m, -, h3⟩ := option_bind_eq_some h2
-        try dsimp only at h3
         cases m with
         | indc ind =>
-          try dsimp only at h3
+          dsimp only at h3
           obtain ⟨_, -, h4⟩ := option_bind_eq_some h3
-          try dsimp only at h4
           obtain ⟨_, -, h5⟩ := option_bind_eq_some h4
-          try dsimp only at h5
           simp at h5
         | _ => simp at h3
       | _ => rw [hci] at h2; simp at h2

@@ -111,7 +111,10 @@ def loadAll : IO (Loaded × Loaded × Std.HashMap String Ixon.Address × Array P
     let sa ← addr s
     subjectAddrs := subjectAddrs.push sa
     extra := extra.push { kind := .word, subject := sa, theorem? := some (← addr t), name? := some s }
-  let discovered := AutoHints.discover env Pins.fixed
+  let pins ← match KernelFront.accept env with
+    | .ok accepted => pure (KernelFront.pinsOfTable accepted.table)
+    | .error e => throw (IO.userError e.render)
+  let discovered := AutoHints.discover env pins
   let base := discovered.filter fun p => !(p.kind == .word && subjectAddrs.contains p.subject)
   let loadWith := fun (props : Array Proposal) => match loadEnv {} env { roots, proposals := props } with
     | .ok l => pure l
