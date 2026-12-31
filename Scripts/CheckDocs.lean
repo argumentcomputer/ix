@@ -283,6 +283,8 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
     (shortTargets : Std.HashSet String) : Array String := Id.run do
   let mut found : Array String := #[]
   let mut nsStack : Array String := #[]
+  -- A section consumes an `end` but contributes no namespace component.
+  let mut scopes : Array (String × Bool) := #[]
   let declKeywords : List String := [
     "theorem", "lemma", "def", "abbrev", "structure", "inductive", "class",
     "opaque", "axiom", "instance"
@@ -297,17 +299,28 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
       let rest := (trimmed.drop "namespace ".length).trimAsciiStart.toString
       let ns := (rest.splitOn " ").head?.getD ""
       if !ns.isEmpty then
+        scopes := scopes.push (ns, true)
         nsStack := nsStack.push ns
         let fullNs := ".".intercalate nsStack.toList
         if targets.contains fullNs then found := found.push fullNs
         if targets.contains ns then found := found.push ns
       continue
-    if trimmed == "end" || trimmed.startsWith "end " then
-      if nsStack.size > 0 then
-        let rest := (trimmed.drop 3).trimAscii.toString
-        if rest.isEmpty || rest == nsStack.back! then
-          nsStack := nsStack.pop
+    let scopeLine := ((trimmed.splitOn "--").headD "").trimAscii.toString
+    let scope := (scopeLine.splitOn " ").filter fun t => !t.isEmpty
+    match scope.dropWhile (fun t => t == "public" || t == "noncomputable" || t == "meta") with
+    | ["section"] =>
+      scopes := scopes.push ("", false)
       continue
+    | ["section", label] =>
+      if label.toList.all isIdentChar then scopes := scopes.push (label, false)
+      continue
+    | "end" :: rest =>
+      if let some (label, isNamespace) := scopes.back? then
+        if rest.isEmpty || rest == [label] then
+          scopes := scopes.pop
+          if isNamespace then nsStack := nsStack.pop
+      continue
+    | _ => pure ()
     -- Quick filter: skip lines that don't start with an attribute/modifier/decl keyword
     let tokens := ((trimmed.splitOn " ").filter (!·.isEmpty)).toArray
     let mut idx := 0
@@ -490,6 +503,15 @@ def resolveIdentifiers (items : Array (String × String)) : IO (Array (String ×
 /-- Built-in self-test verifying that broken links, stale patterns, and bogus `EndToEnd` names
     are all detected by the linter. -/
 def selfTest : IO Unit := do
+  let sample := String.intercalate "\n" ["namespace Test.Outer", "/- A document can describe a",
+    "section stored under an address. -/", "section", "noncomputable section Nested", "theorem first : True := trivial", "end Nested",
+    "end -- section", "theorem second : True := trivial", "end Test.Outer",
+    "theorem outside : True := trivial"]
+  let found := scanLeanFileForTargets sample
+    (.ofList ["Test.Outer.first", "Test.Outer.second", "Test.Outer.outside"])
+    (.ofList ["first", "second", "outside"])
+  unless found == #["Test.Outer.first", "Test.Outer.second"] do
+    throw <| IO.userError "self-test failed: sections corrupted the enclosing theorem namespace"
   let badLink ← checkMarkdownLinks "docs/claims.md" "See [broken](does-not-exist-xyz.md)."
   if badLink.isEmpty then
     throw <| IO.userError "self-test failed: broken relative link was not detected"

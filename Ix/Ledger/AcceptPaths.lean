@@ -211,7 +211,7 @@ structure LedgerSummary where
   -- =========================================================================
   { id := "R01"
     group := .ixVerifyDirect
-    command := "ix verify P (default ixvm-c, LRP + checkFixed, pinned keys)"
+    command := "ix verify P (default ixvm-c, v7 key-only check, pinned keys)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
