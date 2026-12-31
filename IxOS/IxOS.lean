@@ -85,6 +85,9 @@ import IxOS.Scheduler
 import IxOS.Monitor
 import IxOS.Proof
 import IxOS.CapProof
+import IxOS.ResourceCap
+import IxOS.ResourceCapProof
+import IxOS.Mail
 import IxOS.FormatProof
 import IxOS.RtMBridge
 import IxOS.NativeMonitor

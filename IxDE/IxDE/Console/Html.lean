@@ -4,6 +4,7 @@ import IxDE.Issues.Core
 import IxDE.Issues.Reviews
 import IxDE.Infra.Spec
 import IxDE.Infra.Machine
+import IxDE.Server.Proto
 
 /-!
 # `IxDE.Console.Html` — Strict-CSP `127.0.0.1` Read-Only HTML Projection (ZERO Inline Scripts / ZERO JSON)
@@ -36,6 +37,7 @@ open IxDE.Wiki
 open IxDE.Issues
 open IxDE.Issues.Reviews
 open IxDE.Infra
+open IxDE.Server.Proto
 
 /-! ## 1. Strict-CSP & Loopback-Only Read-Only HTTP Envelope -/
 
@@ -324,7 +326,7 @@ structure SpecAuditView where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 private def phase2NavHtml : String :=
-  "<nav><a href=\"/\">Fronts Dashboard</a> | <span>IxDE 0.7 Strict-CSP Read-Only Audit Console (ZERO JS / ZERO JSON)</span></nav>\n"
+  "<nav><a href=\"/\">Fronts Dashboard</a> | <a href=\"/resources\">Resources &amp; Mail</a> | <span>IxDE 0.7 Strict-CSP Read-Only Audit Console (ZERO JS / ZERO JSON)</span></nav>\n"
 
 /-- Render the Phase 2 live team-visible Fronts & Pending Approvals HTML dashboard. -/
 def renderFrontsDashboardHtml (fronts : List FrontSummaryView)
@@ -425,6 +427,118 @@ def renderSpecAuditHtml (a : SpecAuditView) : String :=
     s!"<section><h2>Materialized Surface Lean</h2><pre>{htmlEscape a.surfaceLeanText}</pre></section>\n" ++
     "</div>"
   wrapHtmlDocument s!"Spec Audit {a.declName}" body
+
+/-- Render the Phase 3 Hardware Resource Capabilities, Revocable Leases & Capability Mail HTML page
+    (100% XSS-escaped via proved `htmlEscape`, zero inline `<script>`, zero JSON, strict CSP). -/
+def renderResourcesHtml (capResp : RpcResponse) : String :=
+  let fOf (k : String) (d : String := "") : String :=
+    match capResp.payload.fields.find? (·.key == k) with
+    | some f => f.val
+    | none   => d
+  let numCores := fOf "num_cores" "0"
+  let hkCount := fOf "housekeeping_count" "0"
+  let hkMask := fOf "housekeeping_mask" "0x0"
+  let computeMask := fOf "compute_mask" "0x0"
+  let curTick := fOf "current_tick" "0"
+  let defPolicy := fOf "default_policy" "require-owner"
+  let liveLeases := fOf "live_leases" "0"
+  let unreadMail := fOf "unread_mail" "0"
+  let benchOwner := fOf "bench_owner" "owner"
+  let benchActive := fOf "bench_active" "false"
+  let benchHolder := fOf "bench_holder" "owner"
+  let benchEpoch := fOf "bench_epoch" "0"
+  let benchExclMask := fOf "bench_exclusive_mask" "0x0"
+  let benchBadge :=
+    if benchActive == "true" then "<span class=\"badge-warn\">ACTIVE (QUIET MODE)</span>"
+    else "<span class=\"badge-good\">IDLE</span>"
+  let coreRows := capResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "core" :: tokId :: owner :: mask :: effHolder :: leaseTag :: _ =>
+      some (s!"<tr><td><code>core:{htmlEscape tokId}</code></td>" ++
+            s!"<td>{htmlEscape owner}</td>" ++
+            s!"<td><code>{htmlEscape mask}</code></td>" ++
+            s!"<td><strong>{htmlEscape effHolder}</strong></td>" ++
+            s!"<td><code>{htmlEscape leaseTag}</code></td></tr>")
+    | _ => none
+  let gpuRows := capResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "gpu" :: gpuId :: owner :: vramEp :: scrubs :: quiesced :: effHolder :: leaseTag :: _ =>
+      let qBadge :=
+        if quiesced == "true" then "<span class=\"badge-good\">quiesced</span>"
+        else "<span class=\"badge-warn\">active</span>"
+      some (s!"<tr><td><code>gpu:{htmlEscape gpuId}</code></td>" ++
+            s!"<td>{htmlEscape owner}</td>" ++
+            s!"<td><code>{htmlEscape vramEp}</code></td>" ++
+            s!"<td><code>{htmlEscape scrubs}</code></td>" ++
+            s!"<td>{qBadge}</td>" ++
+            s!"<td><strong>{htmlEscape effHolder}</strong></td>" ++
+            s!"<td><code>{htmlEscape leaseTag}</code></td></tr>")
+    | _ => none
+  let leaseRows := capResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "lease" :: lid :: res :: lender :: borrower :: issued :: expires :: status :: _ =>
+      let stBadge :=
+        if status == "active" then "<span class=\"badge-ok\">active</span>"
+        else if status.startsWith "in-mail:" then s!"<span class=\"badge-warn\">{htmlEscape status}</span>"
+        else if status == "returned" then "<span class=\"badge-good\">returned</span>"
+        else s!"<span class=\"badge-bad\">{htmlEscape status}</span>"
+      some (s!"<tr><td><code>#{htmlEscape lid}</code></td>" ++
+            s!"<td><code>{htmlEscape res}</code></td>" ++
+            s!"<td>{htmlEscape lender}</td>" ++
+            s!"<td><strong>{htmlEscape borrower}</strong></td>" ++
+            s!"<td><code>{htmlEscape issued}..{htmlEscape expires}</code></td>" ++
+            s!"<td>{stBadge}</td></tr>")
+    | _ => none
+  let mailRows := capResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "mail" :: mid :: fromA :: toA :: tick :: claimed :: kindParts =>
+      let kindDetails := "|".intercalate kindParts
+      let clBadge :=
+        if claimed == "true" then "<span class=\"badge-good\">claimed</span>"
+        else "<span class=\"badge-warn\">unread</span>"
+      some (s!"<tr><td><code>#{htmlEscape mid}</code></td>" ++
+            s!"<td>{htmlEscape fromA}</td>" ++
+            s!"<td><strong>{htmlEscape toA}</strong></td>" ++
+            s!"<td><code>{htmlEscape tick}</code></td>" ++
+            s!"<td>{clBadge}</td>" ++
+            s!"<td><code>{htmlEscape kindDetails}</code></td></tr>")
+    | _ => none
+  let emptyRow (cols : Nat) (msg : String) : String :=
+    s!"<tr><td colspan=\"{cols}\"><em>{htmlEscape msg}</em></td></tr>"
+  let body :=
+    phase2NavHtml ++
+    "<h1>IxDE 0.7 — Hardware Resource Capabilities, Leases &amp; Capability Mail</h1>\n" ++
+    "<section><h2>Hardware Pool Overview</h2>\n" ++
+    s!"<p class=\"meta\">num_cores: <strong>{htmlEscape numCores}</strong> | " ++
+    s!"housekeeping_mask (reserved for control plane): <code>{htmlEscape hkMask}</code> ({htmlEscape hkCount} cores) | " ++
+    s!"compute_mask: <code>{htmlEscape computeMask}</code> | " ++
+    s!"current_tick: <strong>{htmlEscape curTick}</strong> | " ++
+    s!"default_policy: <code>{htmlEscape defPolicy}</code> | " ++
+    s!"live_leases: <strong>{htmlEscape liveLeases}</strong> | " ++
+    s!"unread_mail: <strong>{htmlEscape unreadMail}</strong></p></section>\n" ++
+    "<section><h2>BenchCap Quiet-Mode Status</h2>\n" ++
+    s!"<p>Status: {benchBadge} | owner: <code>{htmlEscape benchOwner}</code> | " ++
+    s!"holder: <strong>{htmlEscape benchHolder}</strong> | " ++
+    s!"bench_epoch: <code>{htmlEscape benchEpoch}</code> | " ++
+    s!"exclusive_core_mask: <code>{htmlEscape benchExclMask}</code></p>\n" ++
+    "<p class=\"meta\">Quiet-benchmark mode throttles competing compute fuel to 0 while never starving reserved housekeeping cores.</p></section>\n" ++
+    s!"<section><h2>CoreSetCap Tokens ({coreRows.length})</h2>\n" ++
+    "<table><thead><tr><th>Token ID</th><th>Owner</th><th>Mask</th><th>Effective Holder</th><th>Lease</th></tr></thead><tbody>" ++
+    (if coreRows.isEmpty then emptyRow 5 "No compute core-set tokens allocated." else "".intercalate coreRows) ++
+    "</tbody></table></section>\n" ++
+    s!"<section><h2>GpuExclusiveCap Devices ({gpuRows.length})</h2>\n" ++
+    "<table><thead><tr><th>GPU ID</th><th>Owner</th><th>VRAM Epoch</th><th>Scrub Count</th><th>Quiesced</th><th>Effective Holder</th><th>Lease</th></tr></thead><tbody>" ++
+    (if gpuRows.isEmpty then emptyRow 7 "No exclusive GPU devices configured." else "".intercalate gpuRows) ++
+    "</tbody></table></section>\n" ++
+    s!"<section><h2>Active &amp; Historical Revocable Leases ({leaseRows.length})</h2>\n" ++
+    "<table><thead><tr><th>Lease ID</th><th>Resource</th><th>Lender</th><th>Borrower</th><th>Issued..Expires</th><th>Status</th></tr></thead><tbody>" ++
+    (if leaseRows.isEmpty then emptyRow 6 "No resource leases recorded yet." else "".intercalate leaseRows) ++
+    "</tbody></table></section>\n" ++
+    s!"<section><h2>Capability Mail Queue ({mailRows.length})</h2>\n" ++
+    "<table><thead><tr><th>Mail ID</th><th>From</th><th>To</th><th>Tick</th><th>Claimed</th><th>Kind / Details</th></tr></thead><tbody>" ++
+    (if mailRows.isEmpty then emptyRow 6 "No capability mail entries yet." else "".intercalate mailRows) ++
+    "</tbody></table></section>"
+  wrapHtmlDocument "Resources & Capability Mail" body
 
 /-- Serve static CSS under loopback-only, read-only, strict-CSP headers (`style-src 'self'`). -/
 def renderCssProjection (bindHost : String) (method : HttpMethod) : Except String HttpResponse :=

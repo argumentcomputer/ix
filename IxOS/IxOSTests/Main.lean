@@ -31,6 +31,7 @@ import IxOSTests.Util.TrTest
 import IxOSTests.Util.SortTest
 import IxOSTests.Util.BytesTest
 import IxOSTests.AgentTest
+import IxOSTests.ResourceCapTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -4801,3 +4802,4 @@ def main : IO Unit := do
   IxOSTests.Util.SortTest.runTests
   IxOSTests.Util.BytesTest.runTests
   IxOSTests.AgentTest.runTests
+  IxOSTests.ResourceCapTest.runTests

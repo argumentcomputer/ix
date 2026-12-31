@@ -13,6 +13,7 @@ ZERO inline `<script>`, ZERO external resources):
 
 Routes:
 - `GET /` or `GET /fronts` — Team-visible Fronts Dashboard + pending owner approval queue
+- `GET /resources` — Hardware resource capabilities (`CoreSetCap`, `BenchCap`, `GpuExclusiveCap`), revocable leases & capability mail
 - `GET /front/<frontId>` — Front detail: active disjoint agents, approval log, clickable Store decls
 - `GET /spec/<workspace>/<declName>` — WYSIWYS `Ixsy` Rule R1 + elaborated `IxON v6` spec & axiom audit
 - `GET /static/ixde.css` — Built-in stylesheet (`style-src 'self'`)
@@ -91,6 +92,7 @@ def parseStoreDeclLine (line : String) : StoreDeclItemView :=
 
 inductive WebRoute where
   | dashboard
+  | resources
   | frontDetail (frontId : String)
   | specAudit (workspace declName : String)
   | staticCss
@@ -100,6 +102,7 @@ inductive WebRoute where
 /-- Pure route classifier for read-only loopback HTTP paths. -/
 def classifyRoute (path : String) : WebRoute :=
   if path == "/" || path == "/fronts" then .dashboard
+  else if path == "/resources" || path == "/resources/" then .resources
   else if path == "/static/ixde.css" then .staticCss
   else
     let segs := (path.splitOn "/").filter (!·.isEmpty)
@@ -143,6 +146,16 @@ def handleHttpRoute (sockPath : System.FilePath) (tok? : Option String)
       | .error e => return mkStrictErr 500 "Projection Error" e
     | .error e, _ => return mkStrictErr 500 "Server RPC Error" e
     | _, .error e => return mkStrictErr 500 "Server RPC Error" e
+  | .resources =>
+    match ← rpcCall sockPath tok? .capStatus with
+    | .error e => return mkStrictErr 500 "Server RPC Error" e
+    | .ok capResp =>
+      if !capResp.ok then
+        return mkStrictErr 500 "Resources Error" (capResp.error?.map (·.message) |>.getD "rpc error")
+      let html := renderResourcesHtml capResp
+      match renderHttpProjection LOOPBACK_BIND_HOST method html with
+      | .ok resp => return resp
+      | .error e => return mkStrictErr 500 "Projection Error" e
   | .frontDetail fid =>
     match ← rpcCall sockPath tok? (.frontStatus fid),
           ← rpcCall sockPath tok? (.frontApprovals (some fid) false),
@@ -260,8 +273,13 @@ theorem classifyRoute_root :
 theorem classifyRoute_fronts :
     classifyRoute "/fronts" = .dashboard := rfl
 
+theorem classifyRoute_resources :
+    classifyRoute "/resources" = .resources := rfl
+
 theorem classifyRoute_css :
     classifyRoute "/static/ixde.css" = .staticCss := rfl
+
+#guard classifyRoute "/resources/" == .resources
 
 #guard classifyRoute "/front/arith" == .frontDetail "arith"
 #guard classifyRoute "/spec/arith/top" == .specAudit "arith" "top"

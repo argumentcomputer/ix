@@ -7,10 +7,11 @@ import IxDE.Server.Fronts
 import IxDE.Server.Approval
 import IxDE.Server.SpecAudit
 import IxDE.Server.DevBuild
+import IxDE.Server.ResourceMail
 import IxDE.Server.Dispatcher
 
 /-!
-# `IxDE.Server` — Gate G2 + Phase 1/2 Multi-Agent `ixde-server` Control-Plane Barrel Module (ZERO JSON)
+# `IxDE.Server` — Gate G2 + Phase 1/2/3 Multi-Agent `ixde-server` Control-Plane Barrel Module (ZERO JSON)
 
 Re-exports:
 - `IxDE.Server.Unix`: `0o600` `AF_UNIX` sockets, loopback HTTP listener, length-prefixed binary framing, `dup2(2,1)`, `fsync`, `lstat`
@@ -22,5 +23,6 @@ Re-exports:
 - `IxDE.Server.Approval`: Owner-approved teammate↔agent interaction queue & per-front policies with soundness proofs
 - `IxDE.Server.SpecAudit`: WYSIWYS Rule R1 `Ixsy` + elaborated `IxON v6` spec, axiom fence, and dependency navigator
 - `IxDE.Server.DevBuild`: Server-wide `ixcc-dev` shared-cache compiler & confined seccomp `--exe` / 4-core `ixosd-native` SIP test runner
+- `IxDE.Server.ResourceMail`: Unique linear hardware capabilities (`CoreSetCap`, `BenchCap`, `GpuExclusiveCap`), revocable leases `(LeaseCap, RevokeCap)`, and zero-race capability mail
 - `IxDE.Server.Dispatcher`: Concurrent in-process & Unix-socket server engine
 -/

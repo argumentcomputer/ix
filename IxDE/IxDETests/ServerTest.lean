@@ -1,6 +1,8 @@
 import IxDE.Elab
 import IxDE.Server
 import IxDE.Console.Html
+import IxDE.Console.Web
+import IxDE.Console.Repl
 import IxDE.IxonData
 import IxCK.Kernel.Audit.Axioms
 
@@ -69,6 +71,47 @@ info: 'IxDE.Server.Approval.submitInteraction_pending_no_agent_delivery' depends
 /-- info: 'IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx
 
+/--
+info: 'IxDE.Server.ResourceMail.splitCoreSet_disjoint_and_union' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.splitCoreSet_disjoint_and_union
+
+/--
+info: 'IxDE.Server.ResourceMail.sendOfferLease_blocks_double_lend' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.sendOfferLease_blocks_double_lend
+
+/--
+info: 'IxDE.Server.ResourceMail.claimMailLease_rejects_wrong_recipient' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.claimMailLease_rejects_wrong_recipient
+
+/--
+info: 'IxDE.Server.ResourceMail.advanceTick_reclaims_expired_unread_mail' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.advanceTick_reclaims_expired_unread_mail
+
+/--
+info: 'IxDE.Server.ResourceMail.reclaimAgentOnCrash_clears_borrower_leases' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.reclaimAgentOnCrash_clears_borrower_leases
+
+/--
+info: 'IxDE.Server.ResourceMail.benchQuiet_preserves_housekeeping_cores' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.ResourceMail.benchQuiet_preserves_housekeeping_cores
+
+/-- info: 'IxDE.Console.Web.classifyRoute_resources' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Console.Web.classifyRoute_resources
+
 -- Compile-time Zero-JSON Import Fence across ALL `IxDE.Elab*` and `IxDE.Server*` modules!
 open Lean Elab Command in
 run_cmd do
@@ -114,8 +157,11 @@ open IxDE.Server.Fronts
 open IxDE.Server.Approval
 open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
+open IxDE.Server.ResourceMail
 open IxDE.Server.Dispatcher
 open IxDE.Console.Html
+open IxDE.Console.Web
+open IxDE.Console.Repl
 
 private def check (label : String) (ok : Bool) : IO Unit := do
   if !ok then
@@ -1420,8 +1466,315 @@ private def testPhase2ApprovalsSpecAuditAndHtml : IO Unit := do
   finally
     rmDirQuiet tmpRepo
 
+/-! ### Test 12: Phase 3 Unique Resource Capabilities, Revocable Leases, Capability Mail, Bench Attestation & `/resources` HTML -/
+
+private def findOptionalBin (relPaths : List System.FilePath) : IO (Option System.FilePath) := do
+  let cwd ← IO.currentDir
+  for rel in relPaths do
+    let cand := cwd / rel
+    if ← cand.pathExists then
+      return some (← IO.FS.realPath cand)
+  return none
+
+private def testPhase3ResourceCapsAndMail : IO Unit := do
+  IO.println "12. Phase 3 unique hardware capabilities, revocable leases, capability mail, bench attestation & /resources HTML..."
+  -- 1. Binary EA 13 wire codec roundtrip for ALL 16 Phase 3 `RpcOp`s!
+  let p3Ops : List RpcOp := [
+    .capStatus,
+    .capInit 8 2 1,
+    .capCoreSplit 1 0x3c,
+    .capCoreMerge 2 3,
+    .capBenchActivate 0x0c,
+    .capBenchDeactivate,
+    .capGpuCheck 0,
+    .capLeaseMint "alice/agent1" "gpu:0" 20,
+    .capLeaseReturn 1,
+    .capLeaseRevoke 1 "reclaiming for priority job",
+    .capTick 5,
+    .capReclaimAgent "alice/agent1",
+    .capMailRequest "owner" "gpu:0" 15 "need GPU for kernel bench",
+    .capMailOffer "alice/agent1" "gpu:0" 15,
+    .capMailRead (some "alice/agent1") true,
+    .capMailClaim 2
+  ]
+  check "Phase 3 wire roundtrip tests all 16 new RpcOps" (p3Ops.length == 16)
+  for op in p3Ops do
+    let req : RpcRequest := { requestId := 93, authToken? := none, op }
+    let dec ← expectOk "Phase3 RpcOp roundtrip" (RpcRequest.decode req.encode)
+    check "EA 13 roundtrip preserves Phase 3 op" (dec == req)
+
+  -- Verify CLI REPL closed-registry parser handles hex/decimal masks & Phase 3 commands cleanly!
+  check "Repl parseServerConsoleOp parses cap.core.split with 0x hex mask & cap.bench.activate"
+    ((parseServerConsoleOp .capCoreSplit ["1", "0x3c"]).toOption == some (.capCoreSplit 1 0x3c) &&
+     (parseServerConsoleOp .capBenchActivate ["0x0c"]).toOption == some (.capBenchActivate 0x0c) &&
+     (parseServerConsoleOp .capBenchActivate []).toOption == some (.capBenchActivate 0) &&
+     (parseServerConsoleOp .capTick []).toOption == some (.capTick 1) &&
+     (parseServerConsoleOp .mailRead ["--addr", "alice/agent1", "--unread"]).toOption == some (.capMailRead (some "alice/agent1") true))
+
+  let ixccDevPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/ixcc-dev",
+    System.FilePath.mk "../IxOS/.lake/build/bin/ixcc-dev"
+  ]
+  let frontendPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/lean-frontend-native",
+    System.FilePath.mk "../IxOS/.lake/build/bin/lean-frontend-native"
+  ]
+
+  let tmpRepo ← mkTempDir "phase3-resmail"
+  try
+    let srv ← expectOk "ServerHandle.init (Phase 3)"
+      (← ServerHandle.init tmpRepo none none ixccDevPath? frontendPath?)
+    let adminTok ← srv.adminToken
+
+    -- Create Front 'bench' and two disjoint agent sessions: alice/agent1 and bob/agent2
+    let fRes ← srv.dispatch { requestId := 1, authToken? := some adminTok,
+                              op := .frontCreate "bench" "alice" "Hardware cap & bench loop" none }
+    let rA1 ← srv.dispatch { requestId := 2, authToken? := some adminTok,
+                             op := .frontAgentRegister "bench" "agent1" "alice" "gpu + bench worker" }
+    let rA2 ← srv.dispatch { requestId := 3, authToken? := some adminTok,
+                             op := .frontAgentRegister "bench" "agent2" "bob" "peer worker" }
+    check "Phase 3 setup: created front 'bench' and registered alice/agent1 & bob/agent2"
+      (fRes.ok && rA1.ok && rA2.ok)
+    let some tokA1 := findFieldVal rA1 "token" | throw (IO.userError "missing alice/agent1 token")
+    let some tokA2 := findFieldVal rA2 "token" | throw (IO.userError "missing bob/agent2 token")
+
+    -- 2. capInit 8 2 1 (non-owner refused, owner succeeds), capCoreSplit (+ housekeeping negative control), capCoreMerge
+    let badInit ← srv.dispatch { requestId := 4, authToken? := some tokA1, op := .capInit 8 2 1 }
+    check "capInit refuses non-owner with unauthorized"
+      (!badInit.ok && badInit.error?.map (·.code) == some .unauthorized)
+    let initRes ← srv.dispatch { requestId := 5, authToken? := some adminTok, op := .capInit 8 2 1 }
+    check "capInit 8 2 1 sets hk=0x3, compute=0xfc, gpus=1"
+      (initRes.ok && findFieldVal initRes "housekeeping_mask" == some "0x3" &&
+       findFieldVal initRes "compute_mask" == some "0xfc" && findFieldVal initRes "gpus" == some "1")
+
+    -- Housekeeping overlap negative control on capCoreSplit
+    let badHkSplit ← srv.dispatch { requestId := 6, authToken? := some adminTok, op := .capCoreSplit 1 0x05 }
+    check "capCoreSplit refuses subMask overlapping housekeeping cores" (!badHkSplit.ok)
+
+    -- Positive split of core:1 (0xfc) by 0x3c -> core:2 (0x3c) + core:3 (0xc0)
+    let spRes ← srv.dispatch { requestId := 7, authToken? := some adminTok, op := .capCoreSplit 1 0x3c }
+    check "capCoreSplit 1 0x3c -> tok_a=2 (0x3c), tok_b=3 (0xc0)"
+      (spRes.ok && findFieldVal spRes "tok_a" == some "2" && findFieldVal spRes "tok_b" == some "3" &&
+       findFieldVal spRes "mask_a" == some "0x3c" && findFieldVal spRes "mask_b" == some "0xc0")
+
+    -- Merge core:2 + core:3 back into core:4 (0xfc)
+    let mgRes ← srv.dispatch { requestId := 8, authToken? := some adminTok, op := .capCoreMerge 2 3 }
+    check "capCoreMerge 2 3 -> tok_id=4 (0xfc)"
+      (mgRes.ok && findFieldVal mgRes "tok_id" == some "4" && findFieldVal mgRes "mask" == some "0xfc")
+
+    -- 3. Capability Mail workflow: request -> offer (vramEpoch 0 -> 1) -> double-lend refused ->
+    --    wrong-recipient claim refused -> rightful claim succeeds -> gpu.check -> lease.return (vramEpoch 1 -> 2)
+    let reqMail ← srv.dispatch {
+      requestId := 9, authToken? := some tokA1
+      op := .capMailRequest "owner" "gpu:0" 10 "bench <script>alert('xss')</script> | pipe"
+    }
+    check "capMailRequest from alice/agent1 creates mail #1"
+      (reqMail.ok && findFieldVal reqMail "mail_id" == some "1")
+
+    let offMail ← srv.dispatch {
+      requestId := 10, authToken? := some adminTok
+      op := .capMailOffer "alice/agent1" "gpu:0" 10
+    }
+    check "capMailOffer locks gpu:0 in-mail (#2), mints lease #1, and scrubs VRAM (vramEpoch 0 -> 1)"
+      (offMail.ok && findFieldVal offMail "mail_id" == some "2" &&
+       findFieldVal offMail "lease_id" == some "1" &&
+       findFieldVal offMail "vram_epoch" == some "1" &&
+       findFieldVal offMail "status" == some "in-mail:2")
+
+    -- Zero-race double-lend negative controls (both capMailOffer and capLeaseMint must fail closed!)
+    let dblOffer ← srv.dispatch {
+      requestId := 11, authToken? := some adminTok
+      op := .capMailOffer "bob/agent2" "gpu:0" 10
+    }
+    let dblMint ← srv.dispatch {
+      requestId := 12, authToken? := some adminTok
+      op := .capLeaseMint "bob/agent2" "gpu:0" 10
+    }
+    check "double-lend refused while gpu:0 is in capability mail"
+      (!dblOffer.ok && dblOffer.error?.map (·.code) == some .policyFailed &&
+       !dblMint.ok && dblMint.error?.map (·.code) == some .policyFailed)
+
+    -- Wrong-recipient claim negative controls (bob/agent2 AND owner both refused!)
+    let wrongClaimBob ← srv.dispatch { requestId := 13, authToken? := some tokA2, op := .capMailClaim 2 }
+    let wrongClaimOwner ← srv.dispatch { requestId := 14, authToken? := some adminTok, op := .capMailClaim 2 }
+    check "capMailClaim rejects wrong recipients (bob/agent2 and owner)"
+      (!wrongClaimBob.ok && wrongClaimBob.error?.map (·.code) == some .unauthorized &&
+       !wrongClaimOwner.ok && wrongClaimOwner.error?.map (·.code) == some .unauthorized)
+
+    -- Rightful recipient alice/agent1 claims mail #2 -> lease #1 becomes active!
+    let claimOk ← srv.dispatch { requestId := 15, authToken? := some tokA1, op := .capMailClaim 2 }
+    check "capMailClaim by rightful recipient alice/agent1 activates lease #1"
+      (claimOk.ok && findFieldVal claimOk "lease_id" == some "1" &&
+       findFieldVal claimOk "status" == some "active" && findFieldVal claimOk "holder" == some "alice/agent1")
+
+    -- Exclusive GPU check: succeeds for borrower alice/agent1, refused for bob/agent2 & owner!
+    let gpuOk ← srv.dispatch { requestId := 16, authToken? := some tokA1, op := .capGpuCheck 0 }
+    let gpuDenyBob ← srv.dispatch { requestId := 17, authToken? := some tokA2, op := .capGpuCheck 0 }
+    let gpuDenyOwner ← srv.dispatch { requestId := 18, authToken? := some adminTok, op := .capGpuCheck 0 }
+    check "capGpuCheck succeeds for active borrower alice/agent1 and refuses non-holders (bob & owner)"
+      (gpuOk.ok && findFieldVal gpuOk "vram_epoch" == some "1" &&
+       !gpuDenyBob.ok && gpuDenyBob.error?.map (·.code) == some .unauthorized &&
+       !gpuDenyOwner.ok && gpuDenyOwner.error?.map (·.code) == some .unauthorized)
+
+    -- Non-borrower return refused; borrower return succeeds and bumps vramEpoch 1 -> 2!
+    let badRet ← srv.dispatch { requestId := 19, authToken? := some tokA2, op := .capLeaseReturn 1 }
+    check "capLeaseReturn rejects non-borrower bob/agent2"
+      (!badRet.ok && badRet.error?.map (·.code) == some .unauthorized)
+    let retOk ← srv.dispatch { requestId := 20, authToken? := some tokA1, op := .capLeaseReturn 1 }
+    check "capLeaseReturn by alice/agent1 returns gpu:0 and scrubs VRAM (vramEpoch 1 -> 2)"
+      (retOk.ok && findFieldVal retOk "status" == some "returned" &&
+       findFieldVal retOk "vram_epoch" == some "2")
+
+    -- 4. BenchCap quiet mode + verified `bench_quiet_attestation` hook in `devTest`!
+    let mintBench ← srv.dispatch {
+      requestId := 21, authToken? := some adminTok
+      op := .capLeaseMint "alice/agent1" "bench" 20
+    }
+    check "capLeaseMint leases .bench to alice/agent1" (mintBench.ok && findFieldVal mintBench "lease_id" == some "2")
+    let badBenchHk ← srv.dispatch { requestId := 22, authToken? := some tokA1, op := .capBenchActivate 0x05 }
+    check "capBenchActivate refuses housekeeping core overlap (0x05)" (!badBenchHk.ok)
+    let actBench ← srv.dispatch { requestId := 23, authToken? := some tokA1, op := .capBenchActivate 0x0c }
+    check "capBenchActivate 0x0c by .bench borrower alice/agent1 succeeds (epoch=1)"
+      (actBench.ok && findFieldVal actBench "bench_epoch" == some "1" &&
+       findFieldVal actBench "holder" == some "alice/agent1")
+
+    -- Populate a simple PreDecl in bench--agent1 and run devTest under active BenchCap!
+    let benchDecl := "(def benchAdd ((x : Nat)) : Nat (form Core.binOp (tag +) x 5))"
+    let putBench ← srv.dispatch {
+      requestId := 24, authToken? := some tokA1
+      op := .storePutDecl "bench--agent1" benchDecl "bench kernel"
+    }
+    check "populated bench--agent1 with benchAdd" putBench.ok
+    if ixccDevPath?.isSome && frontendPath?.isSome then
+      let dtAtt ← srv.dispatch {
+        requestId := 25, authToken? := some tokA1
+        op := .devTest "workspace" "bench--agent1" "benchAdd" "exe" "native" ["7"] (some "12")
+      }
+      check "devTest under active BenchCap returns bench_quiet_attestation=verified"
+        (dtAtt.ok &&
+         findFieldVal dtAtt "bench_quiet_attestation" == some "verified" &&
+         findFieldVal dtAtt "bench_epoch" == some "1" &&
+         findFieldVal dtAtt "bench_holder" == some "alice/agent1" &&
+         findFieldVal dtAtt "bench_exclusive_cores" == some "0xc" &&
+         findFieldVal dtAtt "bench_housekeeping_mask" == some "0x3" &&
+         findFieldVal dtAtt "competing_compute_throttled" == some "true")
+      -- Non-holder running devTest gets bench_quiet_attestation=none
+      let dtNone ← srv.dispatch {
+        requestId := 26, authToken? := some adminTok
+        op := .devTest "workspace" "bench--agent1" "benchAdd" "exe" "native" ["7"] (some "12")
+      }
+      check "devTest by non-bench-holder returns bench_quiet_attestation=none"
+        (dtNone.ok && findFieldVal dtNone "bench_quiet_attestation" == some "none")
+    else
+      -- Fallback pure check if ixcc-dev is absent from build dir
+      let attCheck ← srv.state.atomically do
+        pure (checkBenchAttestation (← get).resPool
+          { participant := "alice", agent? := some "agent1", boundLane? := some "bench--agent1" })
+      check "checkBenchAttestation verifies active BenchCap holder"
+        (match attCheck with | some a => a.benchEpoch == 1 && a.holder == "alice/agent1" | none => false)
+
+    -- 5. capReclaimAgent simulates crash -> reclaims active GPU + bench leases, scrubs GPU (2 -> 3), deactivates bench!
+    let mintGpuCrash ← srv.dispatch {
+      requestId := 27, authToken? := some adminTok
+      op := .capLeaseMint "alice/agent1" "gpu:0" 20
+    }
+    -- mintGpuCrash scrubbed GPU 2 -> 3!
+    check "mint gpu:0 to alice/agent1 prior to crash (vramEpoch 2 -> 3)"
+      (mintGpuCrash.ok && findFieldVal mintGpuCrash "vram_epoch" == some "3")
+    let crashRes ← srv.dispatch {
+      requestId := 28, authToken? := some adminTok
+      op := .capReclaimAgent "alice/agent1"
+    }
+    check "capReclaimAgent reclaims both active leases (.bench + gpu:0), scrubs GPU (3 -> 4), & deactivates bench"
+      (crashRes.ok && findFieldVal crashRes "reclaimed_count" == some "2" &&
+       findFieldVal crashRes "bench_active" == some "false" &&
+       crashRes.payload.items.any (·.contains "vram_epoch=4"))
+    let ownerGpuAfterCrash ← srv.dispatch { requestId := 29, authToken? := some adminTok, op := .capGpuCheck 0 }
+    check "owner regains exclusive gpu:0 at vram_epoch=4 after crash reclamation"
+      (ownerGpuAfterCrash.ok && findFieldVal ownerGpuAfterCrash "vram_epoch" == some "4")
+
+    -- 6. Unread capability mail TTL expiration via capTick -> late capMailClaim refused!
+    let expOffer ← srv.dispatch {
+      requestId := 30, authToken? := some adminTok
+      op := .capMailOffer "bob/agent2" "gpu:0" 5
+    }
+    let some expMailId := (findFieldVal expOffer "mail_id").bind String.toNat?
+      | throw (IO.userError "missing expOffer mail_id")
+    check "capMailOffer gpu:0 to bob/agent2 with ttl=5 (vramEpoch 4 -> 5)"
+      (expOffer.ok && findFieldVal expOffer "vram_epoch" == some "5")
+    let tickRes ← srv.dispatch { requestId := 31, authToken? := some adminTok, op := .capTick 5 }
+    check "capTick 5 expires unread in-mail lease and scrubs GPU"
+      (tickRes.ok && findFieldVal tickRes "current_tick" == some "5" &&
+       findFieldVal tickRes "expired_count" == some "1")
+    let lateClaim ← srv.dispatch { requestId := 32, authToken? := some tokA2, op := .capMailClaim expMailId }
+    check "late capMailClaim after TTL expiration fails closed" (!lateClaim.ok)
+
+    -- 7. capLeaseRevoke: unauthorized refused; lender succeeds + sends revokeNotice mail + mailbox confinement!
+    let revMint ← srv.dispatch {
+      requestId := 33, authToken? := some adminTok
+      op := .capLeaseMint "alice/agent1" "gpu:0" 10
+    }
+    let some revLeaseId := (findFieldVal revMint "lease_id").bind String.toNat?
+      | throw (IO.userError "missing revLeaseId")
+    let badRevoke ← srv.dispatch {
+      requestId := 34, authToken? := some tokA2
+      op := .capLeaseRevoke revLeaseId "unauthorized steal"
+    }
+    check "capLeaseRevoke rejects unauthorized third party bob/agent2"
+      (!badRevoke.ok && badRevoke.error?.map (·.code) == some .unauthorized)
+    let okRevoke ← srv.dispatch {
+      requestId := 35, authToken? := some adminTok
+      op := .capLeaseRevoke revLeaseId "preempted for urgent proof"
+    }
+    check "capLeaseRevoke by owner succeeds and emits revokeNotice mail"
+      (okRevoke.ok && findFieldVal okRevoke "status" == some "revoked" &&
+       (findFieldVal okRevoke "mail_id").isSome)
+    -- Mailbox confinement: bob/agent2 REFUSED reading alice/agent1's mailbox!
+    let snoopMail ← srv.dispatch {
+      requestId := 36, authToken? := some tokA2
+      op := .capMailRead (some "alice/agent1") false
+    }
+    check "capMailRead refuses non-owner reading another agent's mailbox"
+      (!snoopMail.ok && snoopMail.error?.map (·.code) == some .unauthorized)
+    let aliceMail ← srv.dispatch {
+      requestId := 37, authToken? := some tokA1
+      op := .capMailRead none false
+    }
+    check "alice/agent1 capMailRead receives revokeNotice mail"
+      (aliceMail.ok && aliceMail.payload.items.any (fun s => s.contains "revoke-notice" && s.contains "preempted for urgent proof"))
+
+    -- 8. Auto-reclamation hook on finishLane: lease core:4 to bob/agent2, finish bench--agent2 -> auto-reclaimed!
+    let mintForFinish ← srv.dispatch {
+      requestId := 38, authToken? := some adminTok
+      op := .capLeaseMint "bob/agent2" "core:4" 25
+    }
+    check "minted core:4 to bob/agent2 before lane finish" mintForFinish.ok
+    let finBob ← srv.dispatch {
+      requestId := 39, authToken? := some tokA2
+      op := .finishLane "bench--agent2"
+    }
+    check "finishLane bench--agent2 succeeded" finBob.ok
+    let statusAfterFin ← srv.dispatch { requestId := 40, authToken? := some adminTok, op := .capStatus }
+    check "finishLane auto-reclaimed bob/agent2's core:4 lease (live_leases=0)"
+      (statusAfterFin.ok && findFieldVal statusAfterFin "live_leases" == some "0")
+
+    -- 9. Strict-CSP XSS-escaped `/resources` HTML view & `classifyRoute "/resources"`!
+    let resHtml := renderResourcesHtml statusAfterFin
+    check "renderResourcesHtml XSS-escapes <script> in mail reason and contains zero raw <script> tags"
+      (!resHtml.contains "<script>" && resHtml.contains "&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;" &&
+       resHtml.contains "CoreSetCap" && resHtml.contains "GpuExclusiveCap" &&
+       resHtml.contains "BenchCap" && resHtml.contains "Capability Mail Queue")
+    check "Web.classifyRoute routes /resources and /resources/ to .resources"
+      (classifyRoute "/resources" == .resources && classifyRoute "/resources/" == .resources)
+    -- Verify nav link to /resources exists in Fronts Dashboard HTML
+    let dashWithNav := renderFrontsDashboardHtml [] [] 0 0
+    check "renderFrontsDashboardHtml includes /resources navigation link"
+      (dashWithNav.contains "<a href=\"/resources\">Resources &amp; Mail</a>")
+  finally
+    rmDirQuiet tmpRepo
+
 def runAll : IO Unit := do
-  IO.println "=== IxDE 0.7 Gate G2 + Phase 1/2 (`ixde-server` + Fronts + Approvals + SpecAudit) Test Suite ==="
+  IO.println "=== IxDE 0.7 Gate G2 + Phase 1/2/3 (`ixde-server` + Fronts + Approvals + SpecAudit + ResourceMail) Test Suite ==="
   testProtoAndIxonRendering
   testWarmEnvCacheAndOverlay
   testDualFrontendVerifyElabV2
@@ -1433,7 +1786,8 @@ def runAll : IO Unit := do
   testUnixSocketAndFdHygiene
   testPhase1FrontsStoreAndIsolation
   testPhase2ApprovalsSpecAuditAndHtml
-  IO.println "=== ALL GATE G2 + PHASE 1/2 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
+  testPhase3ResourceCapsAndMail
+  IO.println "=== ALL GATE G2 + PHASE 1/2/3 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
 
 end IxDETests.ServerTest
 

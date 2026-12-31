@@ -65,6 +65,7 @@ inductive ConsoleSubsystem where
   | front
   | store
   | dev
+  | cap
   | wiki
   | issues
   | agent
@@ -78,6 +79,7 @@ def ConsoleSubsystem.render : ConsoleSubsystem → String
   | .front  => "front"
   | .store  => "store"
   | .dev    => "dev"
+  | .cap    => "cap"
   | .wiki   => "wiki"
   | .issues => "issues"
   | .agent  => "agent"
@@ -122,6 +124,22 @@ inductive ClosedCommandId where
   | inboxSend
   | inboxRead
   | inboxAck
+  | capStatus
+  | capInit
+  | capCoreSplit
+  | capCoreMerge
+  | capBenchActivate
+  | capBenchDeactivate
+  | capGpuCheck
+  | capLeaseMint
+  | capLeaseReturn
+  | capLeaseRevoke
+  | capTick
+  | capCrash
+  | mailRequest
+  | mailOffer
+  | mailRead
+  | mailClaim
   | wikiList
   | wikiRead
   | wikiBacklinks
@@ -185,6 +203,22 @@ def consoleRegistry : List ConsoleCommandSpec := [
   { id := .inboxSend,          name := "inbox.send",           subsystem := .server, readOnly := false, summary := "Send a typed message to a principal/agent inbox." },
   { id := .inboxRead,          name := "inbox.read",           subsystem := .server, summary := "Read messages from a principal/agent inbox." },
   { id := .inboxAck,           name := "inbox.ack",            subsystem := .server, readOnly := false, summary := "Advance inbox read cursor monotonically." },
+  { id := .capStatus,          name := "cap.status",           subsystem := .cap,    summary := "Inspect hardware core-set tokens, BenchCap quiet mode, GPUs, leases, and capability mail." },
+  { id := .capInit,            name := "cap.init",             subsystem := .cap,    readOnly := false, summary := "Initialize the hardware resource pool with reserved housekeeping cores and exclusive GPUs." },
+  { id := .capCoreSplit,       name := "cap.core.split",       subsystem := .cap,    readOnly := false, summary := "Split a compute CoreSetCap token into two disjoint non-empty sub-tokens (decimal or 0x hex mask)." },
+  { id := .capCoreMerge,       name := "cap.core.merge",       subsystem := .cap,    readOnly := false, summary := "Merge two disjoint unleased CoreSetCap tokens owned by the caller." },
+  { id := .capBenchActivate,   name := "cap.bench.activate",   subsystem := .cap,    readOnly := false, summary := "Activate BenchCap quiet-benchmark mode (never starves reserved housekeeping cores)." },
+  { id := .capBenchDeactivate, name := "cap.bench.deactivate", subsystem := .cap,    readOnly := false, summary := "Deactivate BenchCap quiet-benchmark mode." },
+  { id := .capGpuCheck,        name := "cap.gpu.check",        subsystem := .cap,    summary := "Verify caller holds exclusive GPU capability and report its VRAM scrub epoch." },
+  { id := .capLeaseMint,       name := "cap.lease.mint",       subsystem := .cap,    readOnly := false, summary := "Directly mint an active revocable lease (LeaseCap, RevokeCap) with mandatory handoff scrub." },
+  { id := .capLeaseReturn,     name := "cap.lease.return",     subsystem := .cap,    readOnly := false, summary := "Voluntarily return an active lease as borrower (scrubs resource and notifies lender)." },
+  { id := .capLeaseRevoke,     name := "cap.lease.revoke",     subsystem := .cap,    readOnly := false, summary := "Revoke a live lease via RevokeCap as lender or owner and send revokeNotice mail." },
+  { id := .capTick,            name := "cap.tick",             subsystem := .cap,    readOnly := false, summary := "Advance logical pool ticks and auto-reclaim expired active and unread in-mail leases." },
+  { id := .capCrash,           name := "cap.crash",            subsystem := .cap,    readOnly := false, summary := "Reclaim all live leases and deactivate BenchCap held by a crashed agent." },
+  { id := .mailRequest,        name := "mail.request",         subsystem := .cap,    readOnly := false, summary := "Send a capability-mail request asking to borrow a hardware resource." },
+  { id := .mailOffer,          name := "mail.offer",           subsystem := .cap,    readOnly := false, summary := "Atomically lock a resource in-transit, scrub handoff state, and offer a revocable lease via mail." },
+  { id := .mailRead,           name := "mail.read",            subsystem := .cap,    summary := "Read capability mail entries (non-owners are strictly confined to their own mailbox)." },
+  { id := .mailClaim,          name := "mail.claim",           subsystem := .cap,    readOnly := false, summary := "Claim an unexpired unread offerLease addressed to the caller." },
   { id := .wikiList,           name := "wiki.list",            subsystem := .wiki,   summary := "List materialized wiki pages." },
   { id := .wikiRead,      name := "wiki.read",      subsystem := .wiki,   summary := "Read a materialized wiki page." },
   { id := .wikiBacklinks, name := "wiki.backlinks", subsystem := .wiki,   summary := "Inspect deterministic wiki backlinks." },
@@ -332,8 +366,34 @@ def ClosedCommandId.isServerRpc : ClosedCommandId → Bool
   | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
   | .devCompile | .devTest
   | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit
-  | .inboxSend | .inboxRead | .inboxAck => true
+  | .inboxSend | .inboxRead | .inboxAck
+  | .capStatus | .capInit | .capCoreSplit | .capCoreMerge | .capBenchActivate | .capBenchDeactivate
+  | .capGpuCheck | .capLeaseMint | .capLeaseReturn | .capLeaseRevoke | .capTick | .capCrash
+  | .mailRequest | .mailOffer | .mailRead | .mailClaim => true
   | _ => false
+
+/-- Parse a decimal `Nat` OR a `0x`/`0X`-prefixed hexadecimal bitmask (pure, total). -/
+def parseNatOrHex? (s : String) : Option Nat :=
+  let t := s.trimAscii.toString
+  if t.startsWith "0x" || t.startsWith "0X" then
+    let hexPart := (t.drop 2).toString
+    if hexPart.isEmpty then none
+    else
+      hexPart.toList.foldlM (init := (0 : Nat)) fun acc c =>
+        if '0' ≤ c && c ≤ '9' then some (acc * 16 + (c.toNat - '0'.toNat))
+        else if 'a' ≤ c && c ≤ 'f' then some (acc * 16 + (c.toNat - 'a'.toNat + 10))
+        else if 'A' ≤ c && c ≤ 'F' then some (acc * 16 + (c.toNat - 'A'.toNat + 10))
+        else none
+  else
+    t.toNat?
+
+private def parseMailReadArgs (addr? : Option String) (unread : Bool) :
+    List String → Except String RpcOp
+  | [] => .ok (.capMailRead addr? unread)
+  | "--addr" :: a :: rest => parseMailReadArgs (some a) unread rest
+  | "--unread" :: rest => parseMailReadArgs addr? true rest
+  | bad :: _ =>
+    .error s!"mail.read: invalid argument '{bad}' (usage: mail.read [--addr <addr>] [--unread])"
 
 private def parseOptFlag (flag : String) : List String → Option String
   | [] => none
@@ -495,6 +555,109 @@ def parseServerConsoleOp (id : ClosedCommandId) (args : List String) : Except St
       | some cur => .ok (.inboxAck (parseOptFlag "--address" rest) cur)
       | none => .error s!"inbox.ack: invalid cursor '{curStr}'"
     | _ => .error "usage: inbox.ack <cursor> [--address <a>]"
+  | .capStatus =>
+    match args with
+    | [] => .ok .capStatus
+    | _ => .error "usage: cap.status"
+  | .capInit =>
+    match args with
+    | [ncStr, hkStr, ngStr] =>
+      match ncStr.toNat?, hkStr.toNat?, ngStr.toNat? with
+      | some nc, some hk, some ng => .ok (.capInit nc hk ng)
+      | _, _, _ => .error "cap.init: numCores, hkCount, and numGpus must be natural numbers"
+    | _ => .error "usage: cap.init <numCores> <hkCount> <numGpus>"
+  | .capCoreSplit =>
+    match args with
+    | [tidStr, maskStr] =>
+      match tidStr.toNat?, parseNatOrHex? maskStr with
+      | some tid, some mask => .ok (.capCoreSplit tid mask)
+      | _, _ => .error s!"cap.core.split: invalid tokId '{tidStr}' or subMask '{maskStr}'"
+    | _ => .error "usage: cap.core.split <tokId> <subMask|0xhex>"
+  | .capCoreMerge =>
+    match args with
+    | [aStr, bStr] =>
+      match aStr.toNat?, bStr.toNat? with
+      | some idA, some idB => .ok (.capCoreMerge idA idB)
+      | _, _ => .error s!"cap.core.merge: invalid token IDs '{aStr}' '{bStr}'"
+    | _ => .error "usage: cap.core.merge <idA> <idB>"
+  | .capBenchActivate =>
+    match args with
+    | [] => .ok (.capBenchActivate 0)
+    | [maskStr] =>
+      match parseNatOrHex? maskStr with
+      | some mask => .ok (.capBenchActivate mask)
+      | none => .error s!"cap.bench.activate: invalid exclusiveCoreMask '{maskStr}'"
+    | _ => .error "usage: cap.bench.activate [exclusiveCoreMask|0xhex]"
+  | .capBenchDeactivate =>
+    match args with
+    | [] => .ok .capBenchDeactivate
+    | _ => .error "usage: cap.bench.deactivate"
+  | .capGpuCheck =>
+    match args with
+    | [] => .ok (.capGpuCheck 0)
+    | [gidStr] =>
+      match gidStr.toNat? with
+      | some gid => .ok (.capGpuCheck gid)
+      | none => .error s!"cap.gpu.check: invalid gpuId '{gidStr}'"
+    | _ => .error "usage: cap.gpu.check [gpuId]"
+  | .capLeaseMint =>
+    match args with
+    | [borrower, res, ttlStr] =>
+      match ttlStr.toNat? with
+      | some ttl => .ok (.capLeaseMint borrower res ttl)
+      | none => .error s!"cap.lease.mint: invalid ttl '{ttlStr}'"
+    | _ => .error "usage: cap.lease.mint <borrower> <resource> <ttl>"
+  | .capLeaseReturn =>
+    match args with
+    | [lidStr] =>
+      match lidStr.toNat? with
+      | some lid => .ok (.capLeaseReturn lid)
+      | none => .error s!"cap.lease.return: invalid leaseId '{lidStr}'"
+    | _ => .error "usage: cap.lease.return <leaseId>"
+  | .capLeaseRevoke =>
+    match args with
+    | lidStr :: reasonParts =>
+      match lidStr.toNat? with
+      | some lid => .ok (.capLeaseRevoke lid (" ".intercalate reasonParts))
+      | none => .error s!"cap.lease.revoke: invalid leaseId '{lidStr}'"
+    | [] => .error "usage: cap.lease.revoke <leaseId> [reason...]"
+  | .capTick =>
+    match args with
+    | [] => .ok (.capTick 1)
+    | [dStr] =>
+      match dStr.toNat? with
+      | some d => .ok (.capTick d)
+      | none => .error s!"cap.tick: invalid delta '{dStr}'"
+    | _ => .error "usage: cap.tick [delta]"
+  | .capCrash =>
+    match args with
+    | [agentAddr] => .ok (.capReclaimAgent agentAddr)
+    | _ => .error "usage: cap.crash <agentAddr>"
+  | .mailRequest =>
+    match args with
+    | toAddr :: res :: ttlStr :: reasonParts =>
+      match ttlStr.toNat? with
+      | some ttl =>
+        if reasonParts.isEmpty then .error "usage: mail.request <toAddr> <resource> <ttl> <reason...>"
+        else .ok (.capMailRequest toAddr res ttl (" ".intercalate reasonParts))
+      | none => .error s!"mail.request: invalid ttl '{ttlStr}'"
+    | _ => .error "usage: mail.request <toAddr> <resource> <ttl> <reason...>"
+  | .mailOffer =>
+    match args with
+    | [borrower, res, ttlStr] =>
+      match ttlStr.toNat? with
+      | some ttl => .ok (.capMailOffer borrower res ttl)
+      | none => .error s!"mail.offer: invalid ttl '{ttlStr}'"
+    | _ => .error "usage: mail.offer <borrower> <resource> <ttl>"
+  | .mailRead =>
+    parseMailReadArgs none false args
+  | .mailClaim =>
+    match args with
+    | [midStr] =>
+      match midStr.toNat? with
+      | some mid => .ok (.capMailClaim mid)
+      | none => .error s!"mail.claim: invalid mailId '{midStr}'"
+    | _ => .error "usage: mail.claim <mailId>"
   | _ => .error "command is not a live ixde-server RPC command"
 
 /-- Pure closed-registry console command dispatcher (non-server commands).
@@ -517,7 +680,10 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
     | .storePut | .storeDecls | .storeDiff | .storeUndo | .storeResolve
     | .devCompile | .devTest
     | .laneNew | .laneFork | .laneDelegate | .laneFinish | .laneRead | .laneWrite | .laneSubmit
-    | .inboxSend | .inboxRead | .inboxAck =>
+    | .inboxSend | .inboxRead | .inboxAck
+    | .capStatus | .capInit | .capCoreSplit | .capCoreMerge | .capBenchActivate | .capBenchDeactivate
+    | .capGpuCheck | .capLeaseMint | .capLeaseReturn | .capLeaseRevoke | .capTick | .capCrash
+    | .mailRequest | .mailOffer | .mailRead | .mailClaim =>
       (ctx, { command := cmdName, ok := false,
               summary := s!"'{cmdName}' requires dispatchWithServer or --socket (live ixde-server)" })
     | .wikiList =>

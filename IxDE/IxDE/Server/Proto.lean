@@ -193,6 +193,23 @@ inductive RpcOp where
   | frontDecideApproval (interactionId : Nat) (approve : Bool) (note : String)
   | specAudit (workspace declName : String)
   | frontDashboard
+  -- Phase 3 Unique Resource Capabilities, Revocable Leases & Capability Mail
+  | capStatus
+  | capInit (numCores hkCount numGpus : Nat)
+  | capCoreSplit (tokId subMask : Nat)
+  | capCoreMerge (idA idB : Nat)
+  | capBenchActivate (exclusiveCoreMask : Nat)
+  | capBenchDeactivate
+  | capGpuCheck (gpuId : Nat)
+  | capLeaseMint (borrower resource : String) (ttl : Nat)
+  | capLeaseReturn (leaseId : Nat)
+  | capLeaseRevoke (leaseId : Nat) (reason : String)
+  | capTick (delta : Nat)
+  | capReclaimAgent (agentAddr : String)
+  | capMailRequest (toAddr resource : String) (ttl : Nat) (reason : String)
+  | capMailOffer (borrower resource : String) (ttl : Nat)
+  | capMailRead (addr? : Option String) (unreadOnly : Bool)
+  | capMailClaim (mailId : Nat)
   deriving BEq, Repr, Inhabited
 
 /-- Canonical binary `IxON v6` RPC request envelope (`EA 13 00 06 01`). -/
@@ -337,6 +354,23 @@ private def encRpcOp : RpcOp → List UInt8
   | .frontDecideApproval iid app note => 52 :: (encNat iid ++ encBoolP app ++ encString note)
   | .specAudit ws decl => 53 :: (encString ws ++ encString decl)
   | .frontDashboard => [54]
+  | .capStatus => [55]
+  | .capInit nc hk ng => 56 :: (encNat nc ++ encNat hk ++ encNat ng)
+  | .capCoreSplit tid mask => 57 :: (encNat tid ++ encNat mask)
+  | .capCoreMerge idA idB => 58 :: (encNat idA ++ encNat idB)
+  | .capBenchActivate mask => 59 :: encNat mask
+  | .capBenchDeactivate => [60]
+  | .capGpuCheck gid => 61 :: encNat gid
+  | .capLeaseMint bor res ttl => 62 :: (encString bor ++ encString res ++ encNat ttl)
+  | .capLeaseReturn lid => 63 :: encNat lid
+  | .capLeaseRevoke lid reason => 64 :: (encNat lid ++ encString reason)
+  | .capTick delta => 65 :: encNat delta
+  | .capReclaimAgent addr => 66 :: encString addr
+  | .capMailRequest toAddr res ttl reason =>
+    67 :: (encString toAddr ++ encString res ++ encNat ttl ++ encString reason)
+  | .capMailOffer bor res ttl => 68 :: (encString bor ++ encString res ++ encNat ttl)
+  | .capMailRead addr? uo => 69 :: (encOpt encString addr? ++ encBoolP uo)
+  | .capMailClaim mid => 70 :: encNat mid
 
 private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
   | 0 :: r => some (.ping, r)
@@ -475,6 +509,39 @@ private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
     pure (.frontDecideApproval iid app note, r3)
   | 53 :: r => do let (ws, r1) ← decString r; let (d, r2) ← decString r1; pure (.specAudit ws d, r2)
   | 54 :: r => some (.frontDashboard, r)
+  | 55 :: r => some (.capStatus, r)
+  | 56 :: r => do
+    let (nc, r1) ← decNat r; let (hk, r2) ← decNat r1; let (ng, r3) ← decNat r2
+    pure (.capInit nc hk ng, r3)
+  | 57 :: r => do
+    let (tid, r1) ← decNat r; let (mask, r2) ← decNat r1
+    pure (.capCoreSplit tid mask, r2)
+  | 58 :: r => do
+    let (idA, r1) ← decNat r; let (idB, r2) ← decNat r1
+    pure (.capCoreMerge idA idB, r2)
+  | 59 :: r => do let (mask, r1) ← decNat r; pure (.capBenchActivate mask, r1)
+  | 60 :: r => some (.capBenchDeactivate, r)
+  | 61 :: r => do let (gid, r1) ← decNat r; pure (.capGpuCheck gid, r1)
+  | 62 :: r => do
+    let (bor, r1) ← decString r; let (res, r2) ← decString r1; let (ttl, r3) ← decNat r2
+    pure (.capLeaseMint bor res ttl, r3)
+  | 63 :: r => do let (lid, r1) ← decNat r; pure (.capLeaseReturn lid, r1)
+  | 64 :: r => do
+    let (lid, r1) ← decNat r; let (reason, r2) ← decString r1
+    pure (.capLeaseRevoke lid reason, r2)
+  | 65 :: r => do let (delta, r1) ← decNat r; pure (.capTick delta, r1)
+  | 66 :: r => do let (addr, r1) ← decString r; pure (.capReclaimAgent addr, r1)
+  | 67 :: r => do
+    let (toAddr, r1) ← decString r; let (res, r2) ← decString r1
+    let (ttl, r3) ← decNat r2; let (reason, r4) ← decString r3
+    pure (.capMailRequest toAddr res ttl reason, r4)
+  | 68 :: r => do
+    let (bor, r1) ← decString r; let (res, r2) ← decString r1; let (ttl, r3) ← decNat r2
+    pure (.capMailOffer bor res ttl, r3)
+  | 69 :: r => do
+    let (addr?, r1) ← decOpt decString r; let (uo, r2) ← decBoolP r1
+    pure (.capMailRead addr? uo, r2)
+  | 70 :: r => do let (mid, r1) ← decNat r; pure (.capMailClaim mid, r1)
   | _ => none
 
 private def encRpcField (f : RpcField) : List UInt8 :=
@@ -762,7 +829,53 @@ def commands : List CommandSpec := [
     summary := "Inspect or decide owner-gated teammate interactions." },
   { name := "spec-audit", group := "Teammate Interaction & Audit", takesLane := false
     args := "<workspace> <declaration>"
-    summary := "WYSIWYS Rule R1 Ixsy + elaborated IxON v6 spec, axiom fence, and dependency navigator." }
+    summary := "WYSIWYS Rule R1 Ixsy + elaborated IxON v6 spec, axiom fence, and dependency navigator." },
+  { name := "cap.status", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true
+    summary := "Inspect hardware core-set tokens, BenchCap quiet mode, exclusive GPUs, leases, and mail." },
+  { name := "cap.init", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := false, mutates := true
+    args := "<numCores> <hkCount> <numGpus>"
+    summary := "Initialize the hardware resource pool with reserved housekeeping cores and exclusive GPUs." },
+  { name := "cap.core.split", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<tokId> <subMask|0xhex>"
+    summary := "Linearly split an owned compute CoreSetCap token into two disjoint non-empty sub-tokens." },
+  { name := "cap.core.merge", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<idA> <idB>"
+    summary := "Merge two disjoint unleased CoreSetCap tokens owned by the caller." },
+  { name := "cap.bench.activate", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "[exclusiveCoreMask|0xhex]"
+    summary := "Activate exclusive BenchCap quiet-benchmark mode (never starves housekeeping cores)." },
+  { name := "cap.bench.deactivate", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    summary := "Deactivate BenchCap quiet-benchmark mode." },
+  { name := "cap.gpu.check", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true
+    args := "[gpuId]"
+    summary := "Verify caller holds exclusive access to gpu:<gpuId> and report its VRAM scrub epoch." },
+  { name := "cap.lease.mint", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<borrower> <resource> <ttl>"
+    summary := "Directly mint an active revocable lease (LeaseCap, RevokeCap) with mandatory handoff scrub." },
+  { name := "cap.lease.return", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<leaseId>"
+    summary := "Voluntarily return an active lease as borrower (scrubs GPU / deactivates bench and notifies lender)." },
+  { name := "cap.lease.revoke", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<leaseId> [reason...]"
+    summary := "Exercise RevokeCap as lender or owner to reclaim a live lease and send a revokeNotice mail." },
+  { name := "cap.tick", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := false, mutates := true
+    args := "[delta]"
+    summary := "Advance logical pool ticks and auto-reclaim expired active and unread in-mail leases." },
+  { name := "cap.crash", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := false, mutates := true
+    args := "<agentAddr>"
+    summary := "Simulate or trigger crash reclamation of all live leases and BenchCap held by an agent." },
+  { name := "mail.request", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<toAddr> <resource> <ttl> <reason...>"
+    summary := "Send a capability-mail request asking to borrow a hardware resource." },
+  { name := "mail.offer", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<borrower> <resource> <ttl>"
+    summary := "Atomically lock a resource into in-mail transit, scrub handoff state, and deliver a lease offer." },
+  { name := "mail.read", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true
+    args := "[--addr <addr>] [--unread]"
+    summary := "Read capability mail entries (non-owners are strictly confined to their own mailbox)." },
+  { name := "mail.claim", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
+    args := "<mailId>"
+    summary := "Claim an unexpired unread offerLease addressed to the caller, activating the lease." }
 ]
 
 def find? (name : String) : Option CommandSpec :=

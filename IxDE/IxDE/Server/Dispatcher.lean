@@ -11,6 +11,7 @@ import IxDE.Server.Fronts
 import IxDE.Server.Approval
 import IxDE.Server.SpecAudit
 import IxDE.Server.DevBuild
+import IxDE.Server.ResourceMail
 
 /-!
 # `IxDE.Server.Dispatcher` — Concurrent In-Process & `0o600` Unix-Socket `ixde-server` Engine
@@ -44,6 +45,7 @@ open IxDE.Server.Fronts
 open IxDE.Server.Approval
 open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
+open IxDE.Server.ResourceMail
 open IxDE.PreIxon
 open IxDE.Store
 
@@ -58,6 +60,7 @@ structure ServerInner where
   store           : IxStoreRepo := initRepo
   fronts          : FrontStore := FrontStore.empty
   approvals       : ApprovalQueue := ApprovalQueue.empty
+  resPool         : ResourcePool := ResourcePool.empty
   defaultEnv?     : Option FrozenImportBase := none
 
 structure ServerHandle where
@@ -114,6 +117,7 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
     store := initRepo
     fronts := FrontStore.empty
     approvals := ApprovalQueue.empty
+    resPool := ResourcePool.empty
     defaultEnv? := none
   }
   let warmCache ← WarmEnvCache.new 64
@@ -334,7 +338,45 @@ private def isStatusOnlyOp : RpcOp → Bool
   | .frontApprovals _ _ => true
   | .specAudit _ _ => true
   | .frontDashboard => true
+  | .capStatus => true
+  | .capMailRead _ _ => true
   | _ => false
+
+/-- Reclaim any live hardware resource leases (and active `BenchCap`) held by or in-flight to
+    principals bound to `laneId` or its descendant subtree so finished, discarded, submitted,
+    or revoked agents never strand hardware. -/
+private def reclaimLaneResources (st : ServerInner) (lanes : Std.HashMap String LaneRecord)
+    (laneId : String) : ResourcePool := Id.run do
+  let mut addrs : List String := []
+  for (_, tok) in st.tokens.activeTokens.toList do
+    if isInLaneSubtree lanes laneId tok.boundLane then
+      let addr := s!"{tok.participant}/{tok.agent}"
+      if !addrs.contains addr then addrs := addr :: addrs
+  for (_, tok) in st.tokens.retiredTokens.toList do
+    if isInLaneSubtree lanes laneId tok.boundLane then
+      let addr := s!"{tok.participant}/{tok.agent}"
+      if !addrs.contains addr then addrs := addr :: addrs
+  for fr in st.fronts.listAll do
+    for ag in fr.agents do
+      if isInLaneSubtree lanes laneId ag.laneId then
+        let addr := s!"{ag.participant}/{ag.agentName}"
+        if !addrs.contains addr then addrs := addr :: addrs
+  let mut rp := st.resPool
+  for addr in addrs do
+    let (rp', _) := reclaimAgentOnCrash rp addr
+    rp := rp'
+  rp
+
+private def gpuScrubFields (rp : ResourcePool) : ResourceKey → List RpcField
+  | .gpu gid =>
+    match findGpu? rp gid with
+    | some g => [
+        { key := "vram_epoch", val := toString g.vramEpoch },
+        { key := "scrub_count", val := toString g.scrubCount },
+        { key := "quiesced", val := toString g.quiesced }
+      ]
+    | none => []
+  | _ => []
 
 private def storeErrorMsg : StoreError → String
   | .invalidArg m => m
@@ -496,7 +538,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       let lrec' := { lrec with state := .finished, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "finished"
-      set { st with lanes := lanes', tokens := tokens' }
+      let resPool' := reclaimLaneResources st lanes' laneId
+      set { st with lanes := lanes', tokens := tokens', resPool := resPool' }
       return RpcResponse.success reqId {
         summary := s!"finished lane '{laneId}'"
         fields := [{ key := "lane", val := laneId }, { key := "state", val := "finished" }]
@@ -516,7 +559,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       let lrec' := { lrec with state := .discarded, version := lrec.version + 1 }
       let lanes' := st.lanes.insert laneId lrec'
       let tokens' := st.tokens.retireLaneTokens lanes' laneId "discarded"
-      set { st with lanes := lanes', tokens := tokens' }
+      let resPool' := reclaimLaneResources st lanes' laneId
+      set { st with lanes := lanes', tokens := tokens', resPool := resPool' }
       return RpcResponse.success reqId {
         summary := s!"discarded lane '{laneId}'"
         fields := [{ key := "lane", val := laneId }, { key := "state", val := "discarded" }]
@@ -564,7 +608,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       unless st.lanes.contains laneId do
         return RpcResponse.failure reqId .laneNotFound s!"unknown lane '{laneId}'"
       let tokens' := st.tokens.retireLaneTokens st.lanes laneId "revoked"
-      set { st with tokens := tokens' }
+      let resPool' := reclaimLaneResources st st.lanes laneId
+      set { st with tokens := tokens', resPool := resPool' }
       return RpcResponse.success reqId { summary := s!"revoked tokens for lane '{laneId}'" } (persisted := true)
 
   | .readFile laneId relPath =>
@@ -1012,7 +1057,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
             else
               let lanes' := st.lanes.insert laneId { lrec with state := .submitted, version := lrec.version + 1 }
               let tokens' := st.tokens.retireLaneTokens lanes' laneId "submitted"
-              set { st with lanes := lanes', tokens := tokens' }
+              let resPool' := reclaimLaneResources st lanes' laneId
+              set { st with lanes := lanes', tokens := tokens', resPool := resPool' }
               pure (Except.ok ())
         match commitRes with
         | .error (c, m) => return RpcResponse.failure reqId c m
@@ -1482,6 +1528,8 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
     match compileRes with
     | .error e => return RpcResponse.failure reqId .elabFailed e
     | .ok (comp, wdir) =>
+      let benchAttBefore? ← srv.state.atomically do
+        pure (checkBenchAttestation (← get).resPool actor)
       let testRes ← try
           runCompiledTest srv.toolchain comp target runArgs expected? wdir
         finally
@@ -1491,11 +1539,28 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
       | .ok tr =>
         let wsTrack := if targetKind == "workspace" then target else (splitLaneTarget target).map Prod.fst |>.getD target
         let testSummary := s!"{if tr.matched then "PASS" else "FAIL"} ({tr.sandboxMode}) out='{tr.stdout.take 80}'"
-        srv.state.atomically do
+        let benchAttAfter? ← srv.state.atomically do
           let st ← get
           let fronts' := st.fronts.recordWorkspaceOutcome wsTrack
             (some tr.compile.stats.summary) (some tr.compile.artifactDigest) (some testSummary) none
           set { st with fronts := fronts' }
+          pure (checkBenchAttestation st.resPool actor)
+        let verifiedBenchAtt? : Option BenchAttestation :=
+          match benchAttBefore?, benchAttAfter? with
+          | some a1, some a2 => if a1 == a2 then some a2 else none
+          | _, _ => none
+        let benchFields : List RpcField := match verifiedBenchAtt? with
+          | some att => [
+              { key := "bench_quiet_attestation", val := "verified" },
+              { key := "bench_epoch", val := toString att.benchEpoch },
+              { key := "bench_holder", val := att.holder },
+              { key := "bench_exclusive_cores", val := renderHexMask att.exclusiveCoreMask },
+              { key := "bench_housekeeping_mask", val := renderHexMask att.housekeepingMask },
+              { key := "competing_compute_throttled", val := "true" }
+            ]
+          | none => [
+              { key := "bench_quiet_attestation", val := "none" }
+            ]
         let fields : List RpcField := [
           { key := "root", val := tr.compile.rootConst },
           { key := "sandbox", val := tr.sandboxMode },
@@ -1507,7 +1572,7 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
           { key := "template_hits", val := toString tr.compile.stats.templateHits },
           { key := "misses", val := toString tr.compile.stats.misses },
           { key := "total_ms", val := tr.compile.stats.totalMs }
-        ] ++ (match tr.slabsFree? with | some m => [{ key := "memstat", val := m }] | none => [])
+        ] ++ (match tr.slabsFree? with | some m => [{ key := "memstat", val := m }] | none => []) ++ benchFields
         if tr.matched then
           return RpcResponse.success reqId {
             summary := s!"PASS [{tr.sandboxMode}] {tr.compile.rootConst} => {tr.stdout} ({tr.compile.stats.summary})"
@@ -1672,6 +1737,370 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
         ]
         items
       }
+
+  | .capStatus =>
+    srv.state.atomically do
+      let rp := (← get).resPool
+      let liveCount := (rp.leases.filter (·.status.isLive)).length
+      let unreadCount := (rp.mailbox.filter (!·.claimed)).length
+      let benchHolder :=
+        rp.bench.activeHolder?.getD ((effectiveHolder? rp .bench).getD "in-mail")
+      let benchTag :=
+        if rp.bench.active then s!"active({benchHolder}@e{rp.bench.benchEpoch})"
+        else s!"idle({benchHolder})"
+      let coreItems := rp.coreTokens.map fun tok =>
+        let effHolder := (effectiveHolder? rp (.coreSet tok.tokId)).getD "in-mail"
+        let leaseTag := match activeLeaseFor? rp (.coreSet tok.tokId) with
+          | some l => s!"#{l.leaseId}:{l.status.render}"
+          | none   => "none"
+        s!"core|{tok.tokId}|{tok.owner}|{renderHexMask tok.mask}|{effHolder}|{leaseTag}"
+      let gpuItems := rp.gpus.map fun g =>
+        let effHolder := (effectiveHolder? rp (.gpu g.gpuId)).getD "in-mail"
+        let leaseTag := match activeLeaseFor? rp (.gpu g.gpuId) with
+          | some l => s!"#{l.leaseId}:{l.status.render}"
+          | none   => "none"
+        s!"gpu|{g.gpuId}|{g.owner}|{g.vramEpoch}|{g.scrubCount}|{g.quiesced}|{effHolder}|{leaseTag}"
+      let leaseItems := rp.leases.map fun l =>
+        s!"lease|{l.leaseId}|{l.resource.render}|{l.lender}|{l.borrower}|{l.issuedTick}|{l.expiresAtTick}|{l.status.render}"
+      let mailItems := rp.mailbox.map fun m =>
+        s!"mail|{m.mailId}|{m.fromAddr}|{m.toAddr}|{m.sentTick}|{m.claimed}|{m.kind.render}"
+      return RpcResponse.success reqId {
+        summary := s!"cores={rp.numCores} (hk={renderHexMask rp.housekeepingMask} compute={renderHexMask rp.computeMask}) bench={benchTag} gpus={rp.gpus.length} live_leases={liveCount} tick={rp.currentTick}"
+        fields := [
+          { key := "num_cores", val := toString rp.numCores },
+          { key := "housekeeping_count", val := toString rp.housekeepingCount },
+          { key := "housekeeping_mask", val := renderHexMask rp.housekeepingMask },
+          { key := "compute_mask", val := renderHexMask rp.computeMask },
+          { key := "bench_owner", val := rp.bench.owner },
+          { key := "bench_active", val := toString rp.bench.active },
+          { key := "bench_holder", val := benchHolder },
+          { key := "bench_epoch", val := toString rp.bench.benchEpoch },
+          { key := "bench_exclusive_mask", val := renderHexMask rp.bench.exclusiveCoreMask },
+          { key := "current_tick", val := toString rp.currentTick },
+          { key := "default_policy", val := rp.defaultPolicy.render },
+          { key := "live_leases", val := toString liveCount },
+          { key := "unread_mail", val := toString unreadCount }
+        ]
+        items := coreItems ++ gpuItems ++ leaseItems ++ mailItems
+      }
+
+  | .capInit numCores hkCount numGpus =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only server owner may initialize resource pool"
+    srv.state.atomically do
+      let st ← get
+      match initPool numCores hkCount numGpus with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok rp' =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"initialized pool: cores={rp'.numCores} (hk={renderHexMask rp'.housekeepingMask} compute={renderHexMask rp'.computeMask}) gpus={rp'.gpus.length}"
+          fields := [
+            { key := "num_cores", val := toString rp'.numCores },
+            { key := "housekeeping_count", val := toString rp'.housekeepingCount },
+            { key := "housekeeping_mask", val := renderHexMask rp'.housekeepingMask },
+            { key := "compute_mask", val := renderHexMask rp'.computeMask },
+            { key := "gpus", val := toString rp'.gpus.length },
+            { key := "default_policy", val := rp'.defaultPolicy.render }
+          ]
+        } (persisted := true)
+
+  | .capCoreSplit tokId subMask =>
+    srv.state.atomically do
+      let st ← get
+      match splitCoreSet st.resPool actor tokId subMask with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', tokA, tokB) =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"split core:{tokId} -> core:{tokA.tokId} ({renderHexMask tokA.mask}) + core:{tokB.tokId} ({renderHexMask tokB.mask})"
+          fields := [
+            { key := "tok_a", val := toString tokA.tokId },
+            { key := "tok_b", val := toString tokB.tokId },
+            { key := "mask_a", val := renderHexMask tokA.mask },
+            { key := "mask_b", val := renderHexMask tokB.mask },
+            { key := "owner", val := tokA.owner }
+          ]
+        } (persisted := true)
+
+  | .capCoreMerge idA idB =>
+    srv.state.atomically do
+      let st ← get
+      match mergeCoreSet st.resPool actor idA idB with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', merged) =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"merged core:{idA} + core:{idB} -> core:{merged.tokId} ({renderHexMask merged.mask})"
+          fields := [
+            { key := "tok_id", val := toString merged.tokId },
+            { key := "mask", val := renderHexMask merged.mask },
+            { key := "owner", val := merged.owner }
+          ]
+        } (persisted := true)
+
+  | .capBenchActivate exclusiveCoreMask =>
+    srv.state.atomically do
+      let st ← get
+      match activateBench st.resPool actor exclusiveCoreMask with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', att) =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"activated BenchCap quiet mode (holder={att.holder}, epoch={att.benchEpoch}, cores={renderHexMask att.exclusiveCoreMask})"
+          fields := [
+            { key := "bench_active", val := "true" },
+            { key := "holder", val := att.holder },
+            { key := "bench_epoch", val := toString att.benchEpoch },
+            { key := "exclusive_core_mask", val := renderHexMask att.exclusiveCoreMask },
+            { key := "housekeeping_mask", val := renderHexMask att.housekeepingMask },
+            { key := "competing_compute_throttled", val := toString att.competingComputeThrottled },
+            { key := "lease_id", val := match att.leaseId? with | some id => toString id | none => "" }
+          ]
+        } (persisted := true)
+
+  | .capBenchDeactivate =>
+    srv.state.atomically do
+      let st ← get
+      match deactivateBench st.resPool actor with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok rp' =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"deactivated BenchCap quiet mode (epoch={rp'.bench.benchEpoch})"
+          fields := [
+            { key := "bench_active", val := "false" },
+            { key := "bench_epoch", val := toString rp'.bench.benchEpoch }
+          ]
+        } (persisted := true)
+
+  | .capGpuCheck gpuId =>
+    srv.state.atomically do
+      let st ← get
+      match checkGpuExclusive st.resPool actor gpuId with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok gpu =>
+        return RpcResponse.success reqId {
+          summary := s!"exclusive access verified for gpu:{gpu.gpuId} (holder={actor.address}, vram_epoch={gpu.vramEpoch}, scrubs={gpu.scrubCount})"
+          fields := [
+            { key := "gpu_id", val := toString gpu.gpuId },
+            { key := "owner", val := gpu.owner },
+            { key := "holder", val := actor.address },
+            { key := "vram_epoch", val := toString gpu.vramEpoch },
+            { key := "scrub_count", val := toString gpu.scrubCount },
+            { key := "quiesced", val := toString gpu.quiesced }
+          ]
+        }
+
+  | .capLeaseMint borrower resourceStr ttl =>
+    let some res := ResourceKey.ofString? resourceStr
+      | return RpcResponse.failure reqId .usageError
+          s!"invalid resource key '{resourceStr}' (expected core:<id>, gpu:<id>, or bench)"
+    srv.state.atomically do
+      let st ← get
+      match mintLease st.resPool actor borrower res ttl with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', lease) =>
+        set { st with resPool := rp' }
+        let fields : List RpcField := [
+          { key := "lease_id", val := toString lease.leaseId },
+          { key := "resource", val := lease.resource.render },
+          { key := "lender", val := lease.lender },
+          { key := "borrower", val := lease.borrower },
+          { key := "holder", val := lease.borrower },
+          { key := "issued_tick", val := toString lease.issuedTick },
+          { key := "expires_at_tick", val := toString lease.expiresAtTick },
+          { key := "status", val := lease.status.render }
+        ] ++ gpuScrubFields rp' res
+        return RpcResponse.success reqId {
+          summary := s!"minted lease #{lease.leaseId} ({lease.resource.render}) {lease.lender} -> {lease.borrower} (expires@{lease.expiresAtTick})"
+          fields
+        } (persisted := true)
+
+  | .capLeaseReturn leaseId =>
+    srv.state.atomically do
+      let st ← get
+      match returnLease st.resPool actor leaseId with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', lease, receipt) =>
+        set { st with resPool := rp' }
+        let fields : List RpcField := [
+          { key := "lease_id", val := toString lease.leaseId },
+          { key := "resource", val := lease.resource.render },
+          { key := "lender", val := lease.lender },
+          { key := "borrower", val := lease.borrower },
+          { key := "holder", val := (effectiveHolder? rp' lease.resource).getD "" },
+          { key := "status", val := lease.status.render },
+          { key := "mail_id", val := toString receipt.mailId }
+        ] ++ gpuScrubFields rp' lease.resource
+        return RpcResponse.success reqId {
+          summary := s!"returned lease #{lease.leaseId} ({lease.resource.render}) to {lease.lender} (receipt mail #{receipt.mailId})"
+          fields
+        } (persisted := true)
+
+  | .capLeaseRevoke leaseId reason =>
+    srv.state.atomically do
+      let st ← get
+      match revokeLease st.resPool actor leaseId reason with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', lease, notice) =>
+        set { st with resPool := rp' }
+        let fields : List RpcField := [
+          { key := "lease_id", val := toString lease.leaseId },
+          { key := "resource", val := lease.resource.render },
+          { key := "lender", val := lease.lender },
+          { key := "borrower", val := lease.borrower },
+          { key := "holder", val := (effectiveHolder? rp' lease.resource).getD "" },
+          { key := "status", val := lease.status.render },
+          { key := "mail_id", val := toString notice.mailId },
+          { key := "reason", val := reason }
+        ] ++ gpuScrubFields rp' lease.resource
+        return RpcResponse.success reqId {
+          summary := s!"revoked lease #{lease.leaseId} ({lease.resource.render}) from {lease.borrower} (notice mail #{notice.mailId})"
+          fields
+        } (persisted := true)
+
+  | .capTick delta =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only server owner may advance resource pool ticks"
+    srv.state.atomically do
+      let st ← get
+      let (rp', expired) := advanceTick st.resPool delta
+      set { st with resPool := rp' }
+      let items := expired.map fun l =>
+        s!"expired #{l.leaseId} {l.resource.render} borrower={l.borrower}"
+      return RpcResponse.success reqId {
+        summary := s!"tick -> {rp'.currentTick} ({expired.length} lease(s) expired)"
+        fields := [
+          { key := "current_tick", val := toString rp'.currentTick },
+          { key := "expired_count", val := toString expired.length }
+        ]
+        items
+      } (persisted := true)
+
+  | .capReclaimAgent agentAddr =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only server owner may trigger crash reclamation"
+    srv.state.atomically do
+      let st ← get
+      let (rp', reclaimed) := reclaimAgentOnCrash st.resPool agentAddr
+      set { st with resPool := rp' }
+      let items := reclaimed.map fun l =>
+        let gpuInfo := match l.resource with
+          | .gpu gid =>
+            match findGpu? rp' gid with
+            | some g => s!" vram_epoch={g.vramEpoch} scrub_count={g.scrubCount}"
+            | none => ""
+          | _ => ""
+        s!"reclaimed #{l.leaseId} {l.resource.render} borrower={l.borrower}{gpuInfo}"
+      return RpcResponse.success reqId {
+        summary := s!"reclaimed {reclaimed.length} lease(s) from crashed agent '{agentAddr}' (bench_active={rp'.bench.active})"
+        fields := [
+          { key := "agent", val := agentAddr },
+          { key := "reclaimed_count", val := toString reclaimed.length },
+          { key := "bench_active", val := toString rp'.bench.active }
+        ]
+        items
+      } (persisted := true)
+
+  | .capMailRequest toAddr resourceStr ttl reason =>
+    let some res := ResourceKey.ofString? resourceStr
+      | return RpcResponse.failure reqId .usageError
+          s!"invalid resource key '{resourceStr}' (expected core:<id>, gpu:<id>, or bench)"
+    srv.state.atomically do
+      let st ← get
+      match sendRequestLease st.resPool actor toAddr res ttl reason with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', mail) =>
+        set { st with resPool := rp' }
+        return RpcResponse.success reqId {
+          summary := s!"sent request-lease mail #{mail.mailId} ({res.render}, ttl={ttl}) to {toAddr}"
+          fields := [
+            { key := "mail_id", val := toString mail.mailId },
+            { key := "from", val := mail.fromAddr },
+            { key := "to", val := mail.toAddr },
+            { key := "resource", val := res.render },
+            { key := "ttl", val := toString ttl },
+            { key := "reason", val := reason },
+            { key := "sent_tick", val := toString mail.sentTick }
+          ]
+        } (persisted := true)
+
+  | .capMailOffer borrower resourceStr ttl =>
+    let some res := ResourceKey.ofString? resourceStr
+      | return RpcResponse.failure reqId .usageError
+          s!"invalid resource key '{resourceStr}' (expected core:<id>, gpu:<id>, or bench)"
+    srv.state.atomically do
+      let st ← get
+      match sendOfferLease st.resPool actor borrower res ttl with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', mail, lease) =>
+        set { st with resPool := rp' }
+        let fields : List RpcField := [
+          { key := "mail_id", val := toString mail.mailId },
+          { key := "lease_id", val := toString lease.leaseId },
+          { key := "resource", val := lease.resource.render },
+          { key := "lender", val := lease.lender },
+          { key := "borrower", val := lease.borrower },
+          { key := "issued_tick", val := toString lease.issuedTick },
+          { key := "expires_at_tick", val := toString lease.expiresAtTick },
+          { key := "status", val := lease.status.render }
+        ] ++ gpuScrubFields rp' res
+        return RpcResponse.success reqId {
+          summary := s!"offered lease #{lease.leaseId} ({res.render}) to {borrower} via mail #{mail.mailId} (expires@{lease.expiresAtTick})"
+          fields
+        } (persisted := true)
+
+  | .capMailRead addr? unreadOnly =>
+    let targetAddrRes : Except String (Option String) :=
+      if actor.isOwner then
+        .ok addr?
+      else
+        match addr? with
+        | none => .ok (some actor.address)
+        | some a =>
+          if a == actor.address then .ok (some a)
+          else .error s!"actor '{actor.address}' cannot read capability mailbox of '{a}'"
+    let targetAddr? ← match targetAddrRes with
+      | .ok a? => pure a?
+      | .error msg => return RpcResponse.failure reqId .unauthorized msg
+    srv.state.atomically do
+      let rp := (← get).resPool
+      let entries := readMailbox rp targetAddr? unreadOnly
+      let unreadCount := (entries.filter (!·.claimed)).length
+      let items := entries.map fun m =>
+        s!"mail|{m.mailId}|{m.fromAddr}|{m.toAddr}|{m.sentTick}|{m.claimed}|{m.kind.render}"
+      return RpcResponse.success reqId {
+        summary := s!"{entries.length} capability mail message(s) (unread={unreadCount})"
+        fields := [
+          { key := "address", val := targetAddr?.getD "*" },
+          { key := "count", val := toString entries.length },
+          { key := "unread_count", val := toString unreadCount }
+        ]
+        items
+      }
+
+  | .capMailClaim mailId =>
+    srv.state.atomically do
+      let st ← get
+      match claimMailLease st.resPool actor mailId with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (rp', lease) =>
+        set { st with resPool := rp' }
+        let fields : List RpcField := [
+          { key := "mail_id", val := toString mailId },
+          { key := "lease_id", val := toString lease.leaseId },
+          { key := "resource", val := lease.resource.render },
+          { key := "lender", val := lease.lender },
+          { key := "borrower", val := lease.borrower },
+          { key := "holder", val := lease.borrower },
+          { key := "expires_at_tick", val := toString lease.expiresAtTick },
+          { key := "status", val := lease.status.render }
+        ] ++ gpuScrubFields rp' lease.resource
+        return RpcResponse.success reqId {
+          summary := s!"claimed mail #{mailId} -> lease #{lease.leaseId} ({lease.resource.render}) active for {lease.borrower}"
+          fields
+        } (persisted := true)
 
 /-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`).
     **P0-1 Security Invariant:** ALWAYS dispatches with `trustedInProcessOwner := false` so

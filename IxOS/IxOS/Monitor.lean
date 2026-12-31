@@ -2,6 +2,7 @@ import IxOS.Types
 import IxOS.Memory
 import IxOS.Ipc
 import IxOS.Scheduler
+import IxOS.ResourceCap
 
 /-!
 # IxOS Living-Runtime Monitor State Machine (`IxOS.Monitor`)
@@ -51,6 +52,9 @@ structure MonitorState where
   /-- Unique GPU hardware device driver SIP holding the GPU hardware device capability.
   All other SIPs are unconditionally refused GPU DMA pin/unpin and hardware driver operations. -/
   gpuHolder     : Option SipId := none
+  /-- Unique hardware resource capabilities, revocable `(LeaseCap, RevokeCap)` leases,
+  housekeeping/compute core partitions, quiet-machine bench mode, and capability-carrying mail. -/
+  resCaps       : ResourceCapState := ResourceCapState.empty 1
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
@@ -149,6 +153,31 @@ inductive MonitorReq where
   Restores exclusive CPU write ownership if the original SIP is still live, or reclaims to
   `.free` if the original SIP exited or was killed during DMA. -/
   | unpinSlabFromGpu (driver : SipId) (sid : SlabId) (job : GpuJobId)
+  /-- Initialize the resource-capability state (`hkCount` housekeeping cores, `numGpus` GPUs,
+  all root capabilities assigned to live `rootSip`). -/
+  | initResourceCaps (hkCount numGpus : Nat) (rootSip : SipId)
+  /-- Partition a non-leased compute `CoreSetToken` owned by `caller` into two disjoint tokens. -/
+  | splitCoreSet (caller : SipId) (tokId : CoreTokId) (subMask : Nat)
+  /-- Coalesce two disjoint non-leased compute `CoreSetToken`s owned by `caller`. -/
+  | mergeCoreSet (caller : SipId) (idA idB : CoreTokId)
+  /-- Activate quiet-machine benchmark mode on `exclusiveCoreMask` (disjoint from housekeeping). -/
+  | activateBench (caller : SipId) (exclusiveCoreMask : Nat)
+  /-- Deactivate quiet-machine benchmark mode. -/
+  | deactivateBench (caller : SipId)
+  /-- Mint a direct revocable TTL lease `(LeaseId, RevokeCap)` for `res` from `lender` to `borrower`. -/
+  | mintResourceLease (lender borrower : SipId) (res : ResourceId) (ttlTicks : Nat)
+  /-- Voluntarily return an active borrowed resource lease (with mandatory GPU scrub / bench reset). -/
+  | returnResourceLease (borrower : SipId) (leaseId : LeaseId)
+  /-- Forcibly revoke a live resource lease using `caller`'s lender revocation authority. -/
+  | revokeResourceLease (caller : SipId) (leaseId : LeaseId) (reason : String)
+  /-- Advance the resource lease clock by `delta` ticks, expiring and scrubbing all due leases. -/
+  | tickResources (delta : Nat)
+  /-- Atomically create an in-transit `.inMail` lease offer in the capability-carrying mailbox. -/
+  | sendCapMailOffer (lender borrower : SipId) (res : ResourceId) (ttlTicks : Nat)
+  /-- Send a lease-request message to the resource holder via the capability-carrying mailbox. -/
+  | sendCapMailRequest (requester holder : SipId) (res : ResourceId) (ttlTicks : Nat) (reason : String)
+  /-- Claim an unread lease offer from the capability-carrying mailbox, activating the lease. -/
+  | claimCapMailLease (receiver : SipId) (mailId : MailId)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
@@ -172,6 +201,12 @@ inductive MonitorResp where
   | rejected (reason : String)
   | capsUpdated (remaining : List SipCap)
   | monitorStats (stats : MonitorStats)
+  | coreSetSplit (idA idB : CoreTokId)
+  | coreSetMerged (id : CoreTokId)
+  | benchActivated (attestation : BenchAttestation)
+  | leaseMinted (leaseId : LeaseId) (revoke : RevokeCap)
+  | capMailSent (mailId : MailId) (leaseId? : Option LeaseId)
+  | capMailClaimed (leaseId : LeaseId)
   deriving BEq, DecidableEq, Repr
 
 namespace MonitorState
@@ -182,7 +217,8 @@ def init (numCores : Nat) (mem : MemPool) : MonitorState :=
     nextCodeId := 0
     sched := SchedState.empty numCores
     mem := mem
-    ipc := ChannelTable.empty }
+    ipc := ChannelTable.empty
+    resCaps := ResourceCapState.empty (max 1 numCores) }
 
 /-- Look up an admitted code module by `CodeId`. -/
 def findCode? (st : MonitorState) (cid : CodeId) : Option CodeModule :=
@@ -390,13 +426,14 @@ def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     let net' := if isNet then none else st.netHolder
     let gpu' := if isGpu then none else st.gpuHolder
     ({ st with sched := sched2, mem := mem4, ipc := ipc',
-               fsMountHolder := fs', netHolder := net', gpuHolder := gpu' }, .ok)
+               fsMountHolder := fs', netHolder := net', gpuHolder := gpu',
+               resCaps := st.resCaps.reclaimSipResources sip }, .ok)
 
 /-- Terminate `sip` into `finalState`, closing all its channels, revoking any held
 `fsMountHolder`, `netHolder`, or `gpuHolder` capability (reclaiming all `.netDma` / `.gpuDma`
 slabs when the corresponding driver is killed), reclaiming every in-flight exchange slab and
 `.inChannel` arena ref on those channels, waking any peer SIPs blocked on those channels, and
-reclaiming all private slabs and `.sip` arena refs. -/
+reclaiming all private slabs, `.sip` arena refs, and borrowed hardware resource leases. -/
 def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip finalState with
@@ -420,7 +457,8 @@ def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState
     let net' := if isNet then none else st.netHolder
     let gpu' := if isGpu then none else st.gpuHolder
     ({ st with sched := sched2, mem := mem4, ipc := ipc',
-               fsMountHolder := fs', netHolder := net', gpuHolder := gpu' }, .ok)
+               fsMountHolder := fs', netHolder := net', gpuHolder := gpu',
+               resCaps := st.resCaps.reclaimSipResources sip }, .ok)
 
 /-- Core Ring-0 code admission logic shared by `admitCode` and `admitCodeBy`. -/
 def admitCodeCore (st : MonitorState) (mod : CodeModule) : MonitorState × MonitorResp :=
@@ -815,6 +853,96 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
             | none => (st, .rejected "slab not pinned for gpu dma")
             | some (_, mem') => ({ st with mem := mem' }, .ok)
         | _ => (st, .rejected "slab not pinned for gpu dma")
+
+  | .initResourceCaps hkCount numGpus rootSip =>
+    if !st.isLiveSip rootSip then
+      (st, .rejected "root sip not live")
+    else
+      let rc := ResourceCapState.initRoot st.sched.numCores hkCount numGpus rootSip
+      ({ st with resCaps := rc }, .ok)
+
+  | .splitCoreSet caller tokId subMask =>
+    if !st.isLiveSip caller then
+      (st, .rejected "caller not live")
+    else
+      match st.resCaps.splitCoreSet caller tokId subMask with
+      | .error msg => (st, .rejected msg)
+      | .ok (idA, idB, rc') => ({ st with resCaps := rc' }, .coreSetSplit idA idB)
+
+  | .mergeCoreSet caller idA idB =>
+    if !st.isLiveSip caller then
+      (st, .rejected "caller not live")
+    else
+      match st.resCaps.mergeCoreSet caller idA idB with
+      | .error msg => (st, .rejected msg)
+      | .ok (idM, rc') => ({ st with resCaps := rc' }, .coreSetMerged idM)
+
+  | .activateBench caller exclusiveCoreMask =>
+    if !st.isLiveSip caller then
+      (st, .rejected "caller not live")
+    else
+      match st.resCaps.activateBench caller exclusiveCoreMask with
+      | .error msg => (st, .rejected msg)
+      | .ok (att, rc') => ({ st with resCaps := rc' }, .benchActivated att)
+
+  | .deactivateBench caller =>
+    if !st.isLiveSip caller then
+      (st, .rejected "caller not live")
+    else
+      match st.resCaps.deactivateBench caller with
+      | .error msg => (st, .rejected msg)
+      | .ok rc' => ({ st with resCaps := rc' }, .ok)
+
+  | .mintResourceLease lender borrower res ttlTicks =>
+    if !st.isLiveSip lender || !st.isLiveSip borrower then
+      (st, .rejected "lender or borrower not live")
+    else
+      match st.resCaps.mintLease lender borrower res ttlTicks with
+      | .error msg => (st, .rejected msg)
+      | .ok (lid, rev, rc') => ({ st with resCaps := rc' }, .leaseMinted lid rev)
+
+  | .returnResourceLease borrower leaseId =>
+    if !st.isLiveSip borrower then
+      (st, .rejected "borrower not live")
+    else
+      match st.resCaps.returnLease borrower leaseId with
+      | .error msg => (st, .rejected msg)
+      | .ok rc' => ({ st with resCaps := rc' }, .ok)
+
+  | .revokeResourceLease caller leaseId reason =>
+    if !st.isLiveSip caller then
+      (st, .rejected "caller not live")
+    else
+      match st.resCaps.revokeLease caller leaseId reason with
+      | .error msg => (st, .rejected msg)
+      | .ok rc' => ({ st with resCaps := rc' }, .ok)
+
+  | .tickResources delta =>
+    ({ st with resCaps := st.resCaps.advanceTick delta }, .ok)
+
+  | .sendCapMailOffer lender borrower res ttlTicks =>
+    if !st.isLiveSip lender || !st.isLiveSip borrower then
+      (st, .rejected "lender or borrower not live")
+    else
+      match st.resCaps.sendLeaseOfferMail lender borrower res ttlTicks with
+      | .error msg => (st, .rejected msg)
+      | .ok (mid, lid, _rev, rc') => ({ st with resCaps := rc' }, .capMailSent mid (some lid))
+
+  | .sendCapMailRequest requester holder res ttlTicks reason =>
+    if !st.isLiveSip requester || !st.isLiveSip holder then
+      (st, .rejected "requester or holder not live")
+    else
+      match st.resCaps.sendLeaseRequestMail requester holder res ttlTicks reason with
+      | .error msg => (st, .rejected msg)
+      | .ok (mid, rc') => ({ st with resCaps := rc' }, .capMailSent mid none)
+
+  | .claimCapMailLease receiver mailId =>
+    if !st.isLiveSip receiver then
+      (st, .rejected "receiver not live")
+    else
+      match st.resCaps.claimLeaseMail receiver mailId with
+      | .error msg => (st, .rejected msg)
+      | .ok (lid, rc') => ({ st with resCaps := rc' }, .capMailClaimed lid)
 
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp

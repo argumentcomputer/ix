@@ -3552,7 +3552,8 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
         (net' = none → ∀ s ∈ mFinal.slabs, ∀ o c r, s.owner ≠ .netDma o c r) →
         (gpu' = none → ∀ s ∈ mFinal.slabs, ∀ o c j, s.owner ≠ .gpuDma o c j) →
         ({ st with sched := sched2, mem := mFinal, ipc := (st.ipc.closeSipChannels sip).2,
-                   fsMountHolder := fs', netHolder := net', gpuHolder := gpu' } :
+                   fsMountHolder := fs', netHolder := net', gpuHolder := gpu',
+                   resCaps := st.resCaps.reclaimSipResources sip } :
           MonitorState).WellFormed ∧
         mFinal.slabs.length = st.mem.slabs.length := by
       intro mFinal fs' net' gpu' hmWf hmLen hmArenas hmKeep hnetReq hgpuReq
@@ -3725,7 +3726,8 @@ private theorem exitAndReclaim_wellFormed {st st' : MonitorState} {sip : SipId}
         (net' = none → ∀ s ∈ mFinal.slabs, ∀ o c r, s.owner ≠ .netDma o c r) →
         (gpu' = none → ∀ s ∈ mFinal.slabs, ∀ o c j, s.owner ≠ .gpuDma o c j) →
         ({ st with sched := sched2, mem := mFinal, ipc := (st.ipc.halfCloseSipChannels sip).2,
-                   fsMountHolder := fs', netHolder := net', gpuHolder := gpu' } :
+                   fsMountHolder := fs', netHolder := net', gpuHolder := gpu',
+                   resCaps := st.resCaps.reclaimSipResources sip } :
           MonitorState).WellFormed ∧
         mFinal.slabs.length = st.mem.slabs.length := by
       intro mFinal fs' net' gpu' hmWf hmLen hmArenas hmKeep hnetReq hgpuReq
@@ -4572,6 +4574,23 @@ private theorem spawnEntryWithCapsCore_wellFormed {st st' : MonitorState}
 /-- **Master Inductive Invariant (`step_preserves_wellFormed_and_slabs`)**:
 Every transition of the executed `MonitorState.step` function preserves
 `MonitorState.WellFormed` and conserves physical slab count (`st'.mem.slabs.length = st.mem.slabs.length`). -/
+private theorem wellFormed_with_resCaps {st : MonitorState} (hwf : st.WellFormed)
+    (rc : ResourceCapState) : ({ st with resCaps := rc } : MonitorState).WellFormed where
+  codeIdsNodup := hwf.codeIdsNodup
+  codeHashesNodup := hwf.codeHashesNodup
+  codeIdsLt := hwf.codeIdsLt
+  codeAdmitted := hwf.codeAdmitted
+  sipCodeAdmitted := hwf.sipCodeAdmitted
+  schedOk := hwf.schedOk
+  memOk := hwf.memOk
+  ipcOk := hwf.ipcOk
+  ownedInTransit := hwf.ownedInTransit
+  frozenInQueueLive := hwf.frozenInQueueLive
+  arenaChanRefBalance := hwf.arenaChanRefBalance
+  arenaChanRefExists := hwf.arenaChanRefExists
+  netDmaRequiresHolder := hwf.netDmaRequiresHolder
+  gpuDmaRequiresHolder := hwf.gpuDmaRequiresHolder
+
 theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : MonitorReq}
     {resp : MonitorResp}
     (hwf : st.WellFormed) (hstep : st.step req = (st', resp)) :
@@ -6072,6 +6091,96 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
               netDmaRequiresHolder := fun hnone =>
                 unpinSlabFromGpu_noNetDma (hwf.netDmaRequiresHolder hnone) hu
               gpuDmaRequiresHolder := fun hnone => by rw [hholder] at hnone; cases hnone }
+
+  | initResourceCaps hkCount numGpus rootSip =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | splitCoreSet caller tokId subMask =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hs : st.resCaps.splitCoreSet caller tokId subMask with
+      | error _ => rw [hs] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res => rcases res with ⟨_, _, _⟩; rw [hs] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | mergeCoreSet caller idA idB =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hm : st.resCaps.mergeCoreSet caller idA idB with
+      | error _ => rw [hm] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res => rcases res with ⟨_, _⟩; rw [hm] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | activateBench caller exclusiveCoreMask =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases ha : st.resCaps.activateBench caller exclusiveCoreMask with
+      | error _ => rw [ha] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res => rcases res with ⟨_, _⟩; rw [ha] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | deactivateBench caller =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hd : st.resCaps.deactivateBench caller with
+      | error _ => rw [hd] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok _ => rw [hd] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | mintResourceLease lender borrower res ttlTicks =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hm : st.resCaps.mintLease lender borrower res ttlTicks with
+      | error _ => rw [hm] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res' => rcases res' with ⟨_, _, _⟩; rw [hm] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | returnResourceLease borrower leaseId =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hr : st.resCaps.returnLease borrower leaseId with
+      | error _ => rw [hr] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok _ => rw [hr] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | revokeResourceLease caller leaseId reason =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hr : st.resCaps.revokeLease caller leaseId reason with
+      | error _ => rw [hr] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok _ => rw [hr] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | tickResources delta =>
+    simp only [MonitorState.step] at hstep
+    cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | sendCapMailOffer lender borrower res ttlTicks =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hs : st.resCaps.sendLeaseOfferMail lender borrower res ttlTicks with
+      | error _ => rw [hs] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res' => rcases res' with ⟨_, _, _, _⟩; rw [hs] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | sendCapMailRequest requester holder res ttlTicks reason =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hs : st.resCaps.sendLeaseRequestMail requester holder res ttlTicks reason with
+      | error _ => rw [hs] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res' => rcases res' with ⟨_, _⟩; rw [hs] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
+
+  | claimCapMailLease receiver mailId =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hc : st.resCaps.claimLeaseMail receiver mailId with
+      | error _ => rw [hc] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | ok res' => rcases res' with ⟨_, _⟩; rw [hc] at hstep; cases hstep; exact ⟨wellFormed_with_resCaps hwf _, rfl⟩
 
 /-- Corollary: `MonitorState.step` preserves `MonitorState.WellFormed`. -/
 theorem step_preserves_wellFormed {st st' : MonitorState} {req : MonitorReq} {resp : MonitorResp}

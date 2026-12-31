@@ -55,7 +55,19 @@ namespace IxDE.Audit
 #guard_kernel_axioms IxDE.Server.Approval.setPolicy_rejects_unauthorized [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_sorryAx [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Server.SpecAudit.allAxiomsStandard_rejects_custom [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.splitCoreSet_disjoint_and_union [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.mergeCoreSet_disjoint_housekeeping [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.sendOfferLease_blocks_double_lend [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.mintLease_blocks_double_lend [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.claimMailLease_rejects_wrong_recipient [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.revokeLease_rejects_unauthorized [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.returnLease_rejects_non_borrower [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.scrubGpu_bumps_vram_epoch [propext]
+#guard_kernel_axioms IxDE.Server.ResourceMail.advanceTick_reclaims_expired_unread_mail [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.reclaimAgentOnCrash_clears_borrower_leases [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.ResourceMail.benchQuiet_preserves_housekeeping_cores [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Console.Web.classifyRoute_root [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Console.Web.classifyRoute_resources [propext, Classical.choice, Quot.sound]
 
 /- Unified compile-time Zero-JSON & Zero-Mathlib import fence across 100% of `IxDE/**`! -/
 open Lean Elab Command in
@@ -80,6 +92,7 @@ run_cmd do
     `IxDE.Server.Approval,
     `IxDE.Server.SpecAudit,
     `IxDE.Server.DevBuild,
+    `IxDE.Server.ResourceMail,
     `IxDE.Server.Cli,
     `IxDE.Wiki,
     `IxDE.Issues,
