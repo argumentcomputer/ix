@@ -164,7 +164,7 @@ here instead of repeating them.
 |---|---:|---:|---|---|---|
 | `release-06-closure-manifest.txt` | 97 | 41,412 | `Ix/Cert/Release06ClosureManifest.lean` | `14f40fa8` | `IX_RELEASE06_CLOSURE_MANIFEST_WRITE` |
 | `release-05-closure-manifest.txt` | 121 | 11,610 | `Ix/Cert/Security/ClosureManifest.lean` | `189de4ff` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
-| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 67,565 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `48fbce5b` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 67,574 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `e56cdefc` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
 | `ixvm-c-closure-manifest.txt` | 55 | 48,208 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `68a1f333` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
 | `pipeline-closure-manifest.txt` | 29 | 21,534 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `76c67992` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
 | `statement-closure-manifest.txt` | 652 | 19,891 | `Ix/Cert/StatementClosureManifest.lean` | `ac461677` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
