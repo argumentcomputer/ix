@@ -4,28 +4,17 @@ import IxCC.Tools.Census
 import IxCC.Tools.SourceScan
 import IxCC.Recheck.Produce
 
-/-! The corpus builder: `lake exe corpus`.
+/-! The corpus builder `lake exe corpus`
 
-* **`rebuild`** (manual; needs ix and Lean): for each fixture of a family,
-  compile the anonymous closure of its roots and the named twin with the
-  pinned ix (`ix compile --equations`), check that their equation lists
-  agree, resolve every root, definition and equation name to its content
-  address with `ix addr-of` against the twin, write the address-resolved
-  sidecar (`ixcc/k1-equations/1`) and the admission census, draw the
-  generated cases from their seeds, run every case through Lean 4.34's
-  interpreter (`lean --run`), check the independent constants, and rewrite
-  the manifest's derived fields, among them `ix --version` (the producer is
-  this repository's ix; no binary is named). Every
-  closure must be role-bound. This replaces an earlier shell script, whose
-  commands it runs.
-* **`check`** (offline; no ix, no Lean unless `--interpret`): verify every
-  frozen file against the manifest (hashes and sizes, every closure
-  role-bound, the sidecar's roots,
-  addresses and counts, the census reproduced byte for byte from the
-  closure), re-ingress every root, regenerate the generated arguments from
-  their seeds, check each case's shape and constants, and scan the sources
-  for forbidden constructs. With `--interpret`, also re-run the interpreter
-  and compare its output with the recorded values. -/
+* `rebuild` compiles each fixture anonymously and with names, then uses
+  `ix env addr` on the named twin to resolve the selected constants. It
+  decodes the role-bound closure, records the admission census, derives the
+  generated cases and checks the independent constants with Lean's interpreter.
+  The family manifest records the tool versions, file hashes and root addresses.
+* `check` verifies the frozen inputs, census, roots and generated cases.
+  It requires ix only for rebuilding. The optional `--interpret` flag
+  reruns the interpreter on the recorded cases.
+-/
 
 namespace IxCCTests.Corpus
 
@@ -196,10 +185,10 @@ def rebuildFixture (t : Tools) (m : Family) (f : Fixture) (log : IO.Ref (Array S
   -- Resolve every root name against the named twin.
   let mut addr : List (String × String) := []
   for n in (f.consts.eraseDups.mergeSort (· ≤ ·)) do
-    let out ← mustRun s!"{f.name}: ix addr-of {n}" ix.toString (fill addrCommand (subst ++ [("{name}", n)]))
+    let out ← mustRun s!"{f.name}: ix env addr {n}" ix.toString (fill addrCommand (subst ++ [("{name}", n)]))
       (some cwd) t.ixPath
-    let a := ((out.splitOn "\n").filter (!·.trimAscii.isEmpty)).getLast?.getD "" |>.trimAscii.toString
-    need (isHex 64 a) s!"{f.name}: ix addr-of {n} printed {out}"
+    let some a := parseAddrOutput out
+      | throw (IO.userError s!"{f.name}: ix env addr {n} printed {repr out}")
     addr := addr ++ [(n, a)]
   let lookup := fun (n : String) => ((addr.find? (·.1 == n)).map (·.2)).getD ""
   IO.FS.createDirAll dir
@@ -332,7 +321,7 @@ def checkFixture (t : Tools) (interpretToo : Bool) (m : Family) (f : Fixture) (s
       | .error _ => IxCC.Src.KernelFront.defaultModeCheck
   let mut st := { st with fixtures := st.fixtures + 1, files := st.files + 2 }
   for r in f.roots do
-    need (isHex 64 r.address) s!"{label} {r.name}: missing or malformed address {r.address}"
+    need (isContentAddress r.address) s!"{label} {r.name}: missing or malformed address {r.address}"
     need (f.consts.contains r.name) s!"{label} {r.name}: root is not listed in consts"
     need (["nat", "bool", "enum", "other"].contains r.result) s!"{label} {r.name}: result {r.result}"
     need ((r.result == "enum") == r.ctors.isSome) s!"{label} {r.name}: `ctors` goes with an enum result"

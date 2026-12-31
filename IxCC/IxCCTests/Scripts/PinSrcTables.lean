@@ -12,7 +12,7 @@ functions), requires exactly 28 of them, adds
 `Lean.opaqueId` (opaque-by-value) and the fixed-width words' constants
 (`word-type`, `word-ctor`, `word-part` and `word` rows, stage W1), compiles
 their closure with the pinned ix producer, resolves every name with
-`ix addr-of`, and writes one TSV row per constant plus a provenance JSON. The
+`ix env addr`, and writes one TSV row per constant plus a provenance JSON. The
 by-name arity of a `lazy` row is the number of leading λs of its Lean value.
 
 Regeneration is a manual gate:
@@ -142,11 +142,11 @@ def erasedBlocksFixture : RootsFixture where
   roots := [`ErasedBlocks.mainB, `ErasedBlocks.mainM2, `ErasedBlocks.mainN, `ErasedBlocks.mainN1,
     `ErasedBlocks.mainR, `ErasedBlocks.r0, `ErasedBlocks.r1, `ErasedBlocks.r2]
 
-/-- Resolve `name` against the named twin `named` (`ix addr-of`). -/
+/-- Resolve `name` against the named twin `named` (`ix env addr`). -/
 def addrOf (ix : String) (named : System.FilePath) (name : String) : IO String := do
-  let output ← run ix #["addr-of", "--ixe", named.toString, name]
-  let address := (words output).getLastD ""
-  need (isHex 64 address) s!"{name}: ix addr-of gave {repr output}"
+  let output ← run ix (IxCCTests.Corpus.addrArgs name named.toString)
+  let some address := IxCCTests.Corpus.parseAddrOutput output
+    | throw (IO.userError s!"{name}: ix env addr gave {repr output}")
   return address
 
 /-- Compile a roots-only fixture (anonymous and named), write the closure, and print its resolved
@@ -278,9 +278,7 @@ def main (args : List String) : IO Unit := do
     "# kind\tname\taddress\tarity (by-name arity of lazy rows; - otherwise)"]
   let mut entries : Array Json := #[]
   for (kind, name, arity) in rows do
-    let output ← run ix #["addr-of", "--ixe", named.toString, name.toString]
-    let address := (words output).getLastD ""
-    need (isHex 64 address) s!"{name}: ix addr-of gave {repr output}"
+    let address ← addrOf ix named name.toString
     let arityText := match arity with | some a => toString a | none => "-"
     lines := lines.push s!"{kind}\t{name}\t{address}\t{arityText}"
     entries := entries.push (Json.mkObj [("kind", kind), ("name", name.toString),
@@ -291,9 +289,7 @@ def main (args : List String) : IO Unit := do
     "# IxCCTests/Scripts/PinSrcTables.lean with the same ix run as src-tables.tsv.",
     "# name\taddress"]
   for name in censusNames do
-    let output ← run ix #["addr-of", "--ixe", named.toString, name.toString]
-    let address := (words output).getLastD ""
-    need (isHex 64 address) s!"{name}: ix addr-of gave {repr output}"
+    let address ← addrOf ix named name.toString
     nameLines := nameLines.push s!"{name}\t{address}"
   IO.FS.writeFile namesOut (String.intercalate "\n" nameLines.toList ++ "\n")
   let version := String.intercalate " " (words (← run ix #["--version"]))
@@ -304,7 +300,7 @@ def main (args : List String) : IO Unit := do
     ("lean", Lean.versionString),
     ("macro_inline_count", toJson macroInline.size),
     ("commands", toJson [s!"ix compile --no-build --consts <names> --out src-tables.named.ixe SrcTables.lean",
-      "ix addr-of --ixe src-tables.named.ixe NAME, for every row"]),
+      "ix env addr NAME --ixe src-tables.named.ixe, for every row"]),
     ("tsv_sha256", ← sha256 out),
     ("names_tsv_sha256", ← sha256 namesOut),
     ("rows", Json.arr entries)]).pretty ++ "\n")

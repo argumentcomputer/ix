@@ -146,13 +146,16 @@ arity, value and constant; and checks that the manifest is in the canonical
 form a rebuild writes. With `--interpret` it also re-runs Lean's interpreter
 on every case.
 
-`rebuild` runs, per fixture, the anonymous closure and the named twin
-(`ix compile --no-build --consts ROOTS --equations [--anon]`: the role-bound
-envelope, `ix compile`'s output), checks that their equation lists agree,
-resolves every root, definition, equation, theorem and subject name with
-`ix addr-of` against the twin, and writes the sidecar and census. A closure whose envelope does not
-decode is refused unless the manifest expects every root of the fixture
-declined at `ingress: decode`. (A root that reaches a record over IxCC's
+For each fixture, `rebuild` compiles the anonymous closure and its named twin
+with `ix compile --no-build --consts ROOTS --equations`, using `--anon` for
+the anonymous output. It resolves each selected constant with
+`ix env addr NAME --ixe NAMED` against the twin and records the root addresses
+and census. A B2M16 content address has 128 lowercase hex digits. File SHA-256
+values keep their 64 hex digits. Rebuild older closures and their root tables
+from source together. Padding a short address cannot recover the current root.
+
+The builder refuses an undecodable closure unless the manifest expects every
+root of the fixture to decline at `ingress: decode`. (A root that reaches a record over IxCC's
 consumer budget, `phase1-boundary`'s `fields255` and `tags126`, is declined at
 `ingress: decode` by ingress; its envelope decodes.) It draws the generated cases, runs every case through
 `lean -Dlinter.all=false --run`, checks the constants, and rewrites the
