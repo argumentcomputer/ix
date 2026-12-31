@@ -37,9 +37,11 @@ def roots : List String := ["IxCCAiur.IxVM.verify"]
 /-- `--preset ixvm`: the fuel-erase floor. -/
 def fuelEraseMin : Nat := 2 ^ 62 - 1
 
-/-- `--preset ixvm`: the link's compression options. -/
+/-- The production IxVM-C build passes `--blake2b-rounds 6` with the pinned profile.
+This selects two six-round unrolled calls for the twelve BLAKE2b rounds. -/
 def compression : Driver.CompressionOptions :=
-  { linkBlake3 := true, witnessIO := true, entryName := some "IxVM::verify_claim" }
+  { linkBlake3 := true, witnessIO := true, entryName := some "IxVM::verify_claim",
+    blake2bRounds := 6 }
 
 /-- The certified auto-hints front of the shipped build on closure bytes, with the front
 inputs `ci` (`Driver.certifiedFrontInputs` of the closure's embedded schedule). -/

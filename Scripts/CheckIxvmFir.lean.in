@@ -19,6 +19,7 @@ blob is present; metadata+bindings-only mode without `.vk` does not claim full
 open IxCC.AiurBackend
 open IxCC.AiurBackend.StreamBindings
 
+example : ShippedLinkGate.compression.blake2bRounds = 6 := rfl
 example : shipped29B2M16Bindings.length = 29 := by rfl
 example : shipped29B2M16Symbols.length = 29 := by rfl
 example : ∀ s ∈ shipped29B2M16Symbols, s.toList.take 7 ≠ "blake3.".toList := by decide
