@@ -10,6 +10,7 @@ import Ix.Cert.MultiStark.OuterZkCompiled
 import Ix.Cert.Frontend.VerifyElabSound
 import Ix.HostAdmission.VerifyHostSound
 import Ix.Cert.CompileWritten
+import Ix.Compile.SourceContract.SemanticPresence
 import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
 /-! # Definitional Closure Manifest of the Ix Release `0.6` Headline Theorem Stack
@@ -38,6 +39,8 @@ headline soundness and HVZK theorems across:
   and executed `ixck verify-host` (`replayPure`) exit-0 soundness;
 * `Ix.Cert.CompileWritten`: live default `ix compile` written-bytes and wire-decoded closure
   soundness.
+* `Ix.Compile.SemanticPresence` proves that the shared-expression scan agrees
+  with its structural specification, including arbitrary memo bucket collisions.
 
 Also verifies via `#guard_module_axioms` that every safe declaration in the core Release `0.6`
 theorem modules depends solely on `[propext, Classical.choice, Quot.sound]`.
@@ -58,6 +61,7 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.Frontend.VerifyElabSound
   Ix.HostAdmission.VerifyHostSound
   Ix.Cert.CompileWritten
+  Ix.Compile.SourceContract.SemanticPresence
 
 namespace Ix.Cert.Release06ClosureManifest
 
@@ -160,7 +164,12 @@ def roots : Array Lean.Name := #[
   ``Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_5sh_128,
   ``Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_5sh_b4_128,
   ``Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_8sh_128,
-  ``Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_8sh_b4_128
+  ``Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop3_v7J_8sh_b4_128,
+
+  -- Semantic markers in shared input terms, including memo bucket collisions.
+  ``Ix.Compile.SemanticPresence.go_result,
+  ``Ix.Compile.SemanticPresence.runWith_eq_spec,
+  ``Ix.Compile.SemanticPresence.run_eq_spec
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/
@@ -168,7 +177,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-06-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_RELEASE06_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-06-closure-manifest.txt`. -/
-def pinnedDigest : String := "406c9483a5f2d77e640a90abce15b6daa1158425d80b05135d7744361b947fab"
+def pinnedDigest : String := "70bebf9dfecc22eadf08b25cdeab6685f8a4224bfb487ce12e69c822c57ea444"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

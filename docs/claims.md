@@ -145,7 +145,7 @@ here instead of repeating them.
 
 | Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
 |---|---:|---:|---|---|---|
-| `release-06-closure-manifest.txt` | 80 | 40,224 | `Ix/Cert/Release06ClosureManifest.lean` | `406c9483` | `IX_RELEASE06_CLOSURE_MANIFEST_WRITE` |
+| `release-06-closure-manifest.txt` | 83 | 40,228 | `Ix/Cert/Release06ClosureManifest.lean` | `70bebf9d` | `IX_RELEASE06_CLOSURE_MANIFEST_WRITE` |
 | `release-05-closure-manifest.txt` | 121 | 11,610 | `Ix/Cert/Security/ClosureManifest.lean` | `d79200d3` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
 | `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 67,550 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `4474331c` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
 | `ixvm-c-closure-manifest.txt` | 55 | 48,206 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `37fd5e43` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |

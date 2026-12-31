@@ -23,7 +23,7 @@ abbrev Memo := Std.HashMap USize Entry
 def probe (memo : Memo) (bucket : USize) (e : Lean.Expr) : Option {v : Bool // v = spec e} :=
   match memo.get? bucket with
   | none => none
-  | some entry => match CanonM.confirm entry.source e with
+  | some entry => match CanonM.confirmExpr entry.source e with
     | .isTrue equal => some ⟨entry.value, equal ▸ entry.correct⟩
     | .isFalse _ => none
 
