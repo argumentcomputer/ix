@@ -563,7 +563,21 @@ invariants under its name, without its definition: the relation is lost there, a
 only replaces one live register by another, would get the whole function's local optimisation
 rejected. -/
 private def foldAddrIndex (sc : GvnScope) (sg : SegOpt) (m0 : Addr) : Addr :=
-  let m := foldConstIndex sc.copyMap m0
+  let m1 := foldConstIndex sc.copyMap m0
+  let m :=
+    match m1.base with
+    | some (.v x) =>
+        match (symOf sc x).normFacts sc.facts with
+        | .bin .add .w64 baseExpr (.imm k) =>
+            match immAsSmallInt? k, symAsArg sc sg baseExpr with
+            | some ki, some (.v r0) =>
+                if sg.localDefs.contains x || sg.localDefs.contains r0 || symOf sc r0 == SymExpr.reg r0 then
+                  let d' := m1.disp + ki
+                  if fitsI32 d' then { m1 with base := some (.v r0), disp := d' } else m1
+                else m1
+            | _, _ => m1
+        | _ => m1
+    | _ => m1
   match m.index with
   | some (x, s) =>
       let ex := (symOf sc x).normFacts sc.facts
@@ -572,7 +586,7 @@ private def foldAddrIndex (sc : GvnScope) (sg : SegOpt) (m0 : Addr) : Addr :=
           match immAsSmallInt? k, symAsArg sc sg baseIdx with
           | some ki, some (.v idx0) =>
               if -16 ≤ ki && ki ≤ 16 && (sg.localDefs.contains x || sg.localDefs.contains idx0 ||
-                    symOf sc idx0 == .reg idx0) then
+                    symOf sc idx0 == SymExpr.reg idx0) then
                 let d' := m.disp + ki * Int.ofNat s.word.toNat
                 if fitsI32 d' then { m with index := some (idx0, s), disp := d' } else m
               else m
@@ -635,9 +649,16 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
+                  let (c1, w1, a1, b1) :=
+                    match unwrapSelectCond c w ea eb with
+                    | some (cs, ws, eas, ebs) =>
+                        match symAsArg sc sg eas, symAsArg sc sg ebs with
+                        | some as_, some bs => (cs, ws, as_, bs)
+                        | _, _ => (c, w, a, b)
+                    | none => (c, w, a, b)
                   let rng := GvnRange.join (GvnRange.argRange sc.rangeMap t) (GvnRange.argRange sc.rangeMap f)
                   let sc' := { sc with symMap := sc.symMap.insert x (capSym x e), rangeMap := sc.rangeMap.insert x rng, gvnMap := (e, x) :: sc.gvnMap }
-                  ([.assign x (.select c w a b t f)], sc', sg, fresh)
+                  ([.assign x (.select c1 w1 a1 b1 t f)], sc', sg, fresh)
       | .test c w a b =>
           let ea := (argToSym (symOf sc) a).norm
           let eb := (argToSym (symOf sc) b).norm
@@ -658,8 +679,15 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
+                  let (c1, w1, a1, b1) :=
+                    match unwrapSelectCond c w ea eb with
+                    | some (cs, ws, eas, ebs) =>
+                        match symAsArg sc sg eas, symAsArg sc sg ebs with
+                        | some as_, some bs => (cs, ws, as_, bs)
+                        | _, _ => (c, w, a, b)
+                    | none => (c, w, a, b)
                   let sc' := { sc with symMap := sc.symMap.insert x e, rangeMap := sc.rangeMap.insert x ⟨0, 1⟩, gvnMap := (e, x) :: sc.gvnMap }
-                  ([.assign x (.test c w a b)], sc', sg, fresh)
+                  ([.assign x (.test c1 w1 a1 b1)], sc', sg, fresh)
       | .bsr64 a =>
           let ea := (argToSym (symOf sc) a).norm
           let e := (SymExpr.bsr64 ea).norm
@@ -810,11 +838,12 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                             match a, b with
                             | .v r, .imm 1 | .imm 1, .v r =>
                                 if parityOf sc.facts (symOf sc r) == .even then
-                                  match sc.addrMap.get? r with
-                                  | some m =>
-                                      if fitsI32 (m.disp + 1) then some (.addr { m with disp := m.disp + 1 })
-                                      else some (.addr { base := some (.v r), index := none, disp := 1 })
-                                  | none => some (.addr { base := some (.v r), index := none, disp := 1 })
+                                  let mBase := match sc.addrMap.get? r with
+                                    | some m =>
+                                        if fitsI32 (m.disp + 1) then { m with disp := m.disp + 1 }
+                                        else { base := some (.v r), index := none, disp := 1 }
+                                    | none => { base := some (.v r), index := none, disp := 1 }
+                                  some (.addr (foldAddrIndex sc sg mBase))
                                 else none
                             | _, _ => none
                       else none
@@ -1173,6 +1202,24 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
                     | some bBase => some (a, bBase)
                     | none => none
               else none
+            let okFacts : List PFact :=
+              match o with
+              | .addC =>
+                  match ea, eb with
+                  | _, .imm k =>
+                      if ea.isMemFree then
+                        [{ cond := .ule, width := .w64, lhs := ea, rhs := .imm (0xffffffffffffffff - k), result := true }]
+                      else []
+                  | .imm k, _ =>
+                      if eb.isMemFree then
+                        [{ cond := .ule, width := .w64, lhs := eb, rhs := .imm (0xffffffffffffffff - k), result := true }]
+                      else []
+                  | _, _ => []
+              | .subB =>
+                  if ea.isMemFree && eb.isMemFree then
+                    [{ cond := .uge, width := .w64, lhs := ea, rhs := eb, result := true }]
+                  else []
+              | .mulOvf => []
             match cancel? with
             | some (a', b') =>
                 let x' := fresh1
@@ -1182,11 +1229,11 @@ private def optBlock (keep : List Term) (or1Set : Src.NatSet) (sc : GvnScope) (f
                     symMap := (sc1.symMap.insert x resSym).insert x' taggedSym
                     gvnMap := (taggedSym, x') :: sc1.gvnMap }
                 ({ blk with body := body1.toArray, term := .brOvf .addC x' a' b' ok ovf }, sc2,
-                 [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1 + 1)
+                 [(ok.target, okFacts, ok.args), (ovf.target, [], ovf.args)], fresh1 + 1)
             | none =>
                 let sc2 := { sc1 with symMap := sc1.symMap.insert x resSym, gvnMap := (resSym, x) :: sc1.gvnMap }
                 ({ blk with body := body1.toArray, term := .brOvf o x a b ok ovf }, sc2,
-                 [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1)
+                 [(ok.target, okFacts, ok.args), (ovf.target, [], ovf.args)], fresh1)
   | t => ({ blk with body := body1.toArray, term := t }, sc1, [], fresh1)
 
 /-- Discover inductive paired counter-sum invariants `(p_i + p_j == S, p_i ≤ S, p_j ≤ S)` at
@@ -1323,7 +1370,7 @@ private def inferLoopStores (F : Func) : Array (Option LoopStoreInfo) :=
           if hasCall then none
           else
             let upper? : Option (VReg × Arg × Bool) :=
-              (findLoopUpper F preds nodeSet (fun _ => true) h 3).map fun (_, iv, lim, isSt) => (iv, lim, isSt)
+              (findLoopUpper F preds nodeSet (fun _ => true) h 6).map fun (_, iv, lim, isSt) => (iv, lim, isSt)
             let stores := nodes.flatMap fun b =>
               match F.blocks[b]? with
               | some blk => blk.body.toList.filterMap fun
@@ -1712,9 +1759,9 @@ def pruneUnreachable (F : Func) : Func :=
 
 /-- Compact sparse high virtual registers (such as shifted registers produced by repeated
 `IfConv`/`Unroll` steps) into dense unused slots while preserving `F.params` and all low
-registers unchanged. Prevents exponential `3^N` growth of `Func.defBound` across repeated
-structural rewrites. -/
-def compactVRegs (F : Func) : Func :=
+registers unchanged, returning the compacted function and its renaming map. Prevents exponential
+`3^N` growth of `Func.defBound` across repeated structural rewrites. -/
+def compactVRegsWithMap (F : Func) : Func × Src.NatMap VReg :=
   let (allDefsRev, maxDef) :=
     let init := F.params.foldl (init := (([] : List VReg), (0 : VReg))) fun (ds, mx) x =>
       (x :: ds, max mx x)
@@ -1726,7 +1773,7 @@ def compactVRegs (F : Func) : Func :=
   let maxParam := F.params.foldl max 0
   let defCount := allDefsRev.length
   let thresh := max (maxParam + 1) (2 * defCount + 64)
-  if maxDef < thresh then F
+  if maxDef < thresh then (F, .leaf)
   else
     let paramSet := Src.NatSet.ofList F.params
     let keptSet : Src.NatSet := allDefsRev.foldl (init := paramSet) fun s x =>
@@ -1779,11 +1826,15 @@ def compactVRegs (F : Func) : Func :=
       | .tail fn as => .tail fn (as.map ma)
       | .fail r => .fail r
       | .trap => .trap
-    { F with blocks := F.blocks.map fun blk =>
+    ({ F with blocks := F.blocks.map fun blk =>
         { blk with
           params := blk.params.map mr
           body := blk.body.map mstmt
-          term := mterm blk.term } }
+          term := mterm blk.term } }, renMap)
+
+/-- Compact sparse high virtual registers into dense unused slots. -/
+def compactVRegs (F : Func) : Func :=
+  (compactVRegsWithMap F).1
 
 /-! ## Fused `mulAddCarry64` peephole -/
 

@@ -238,4 +238,107 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
                 else none
         | _ => none
 
+/-! ## Block relabeling (`relabelSite`) -/
+
+/-- Relabel an edge's target using block permutation `perm`. -/
+def relabelEdge (perm : Array Label) (e : Edge) : Edge :=
+  { e with target := perm.getD e.target e.target }
+
+/-- Relabel every outgoing edge target of a terminator using `perm`. -/
+def relabelTerm (perm : Array Label) : Term → Term
+  | .jump e => .jump (relabelEdge perm e)
+  | .br c w a b t f => .br c w a b (relabelEdge perm t) (relabelEdge perm f)
+  | .brOvf o x a b ok ovf => .brOvf o x a b (relabelEdge perm ok) (relabelEdge perm ovf)
+  | .ret as => .ret as
+  | .tail g as => .tail g as
+  | .fail r => .fail r
+  | .trap => .trap
+
+/-- Relabel every outgoing edge target of a block using `perm`. -/
+def relabelBlock (perm : Array Label) (blk : Block) : Block :=
+  { blk with term := relabelTerm perm blk.term }
+
+/-- Construct the inverse table of a candidate permutation on `0 .. n - 1`. -/
+def buildPermInv (n : Nat) (perm : Array Label) : Array Label :=
+  (List.range n).foldl (init := Array.replicate n n) fun inv i =>
+    match perm[i]? with
+    | some p => if p < n then inv.set! p i else inv
+    | none => inv
+
+/-- Check that `perm` is a bijection on `0 .. n - 1` (`n > 0`) fixing entry label `0`. -/
+def isValidBlockPerm (n : Nat) (perm : Array Label) : Bool :=
+  n > 0 && perm.size == n && perm[0]? == some 0 &&
+  let inv := buildPermInv n perm
+  (List.range n).all (fun i =>
+    match perm[i]? with
+    | some p => p < n && inv[p]? == some i
+    | none => false) &&
+  (List.range n).all (fun j =>
+    match inv[j]? with
+    | some i => i < n && perm[i]? == some j
+    | none => false)
+
+/-- Rebuild `F` with block `i` placed at index `perm[i]` and all edge targets relabeled. -/
+def buildRelabelFunc (F : Func) (perm : Array Label) : Func :=
+  let n := F.blocks.size
+  let inv := buildPermInv n perm
+  let blocks' := (List.range n).toArray.map fun j =>
+    match inv[j]? >>= fun i => F.blocks[i]? with
+    | some blk => relabelBlock perm blk
+    | none => deadTrapBlock
+  { F with blocks := blocks' }
+
+/-- Checked single-function block relabeling by a bijection `perm` fixing entry label `0`. -/
+def relabelSite (p : Program) (fi : FunId) (perm : List Label) : Option Program :=
+  let pa := perm.toArray
+  match p.funcs[fi]? with
+  | none => none
+  | some F =>
+      if isValidBlockPerm F.blocks.size pa then
+        some { p with funcs := p.funcs.set! fi (buildRelabelFunc F pa) }
+      else none
+
+/-- Untrusted RPO block-permutation finder: returns an RPO permutation fixing `0` when `F` has
+a non-cold non-dominating backward edge and RPO strictly reduces the count of non-cold backward
+edges (turning fake `Cfg → Lir` backward relays into forward edges for `MergeJump` and `IfConv`). -/
+def findRpoRelabelPerm (F : Func) : Option (List Label) :=
+  let n := F.blocks.size
+  if n ≤ 2 || n > 4000 then none
+  else
+    let doms := F.dominators
+    let hasFakeBack : Bool := (List.range n).any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          blk.term.edges.any fun e => e.target ≤ b && !Lir.Func.dominates doms e.target b
+    if !hasFakeBack then none
+    else
+      let rpo := F.rpo
+      if rpo[0]? != some 0 then none
+      else
+        let seen0 := rpo.foldl (init := Array.replicate n false) fun a b =>
+          if b < n then a.set! b true else a
+        let order := (List.range n).foldl (init := rpo) fun acc b =>
+          if seen0[b]?.getD true then acc else acc.push b
+        let perm := (List.range order.size).foldl (init := Array.replicate n n) fun p idx =>
+          match order[idx]? with
+          | some oldL => if oldL < n then p.set! oldL idx else p
+          | none => p
+        let backBefore := (List.range n).foldl (init := 0) fun acc b =>
+          match F.blocks[b]? with
+          | some blk =>
+              if blk.cold then acc
+              else acc + blk.term.edges.countP fun e => e.target ≤ b
+          | none => acc
+        let backAfter := (List.range n).foldl (init := 0) fun acc b =>
+          match F.blocks[b]? with
+          | some blk =>
+              if blk.cold then acc
+              else
+                let pb := perm.getD b b
+                acc + blk.term.edges.countP fun e => perm.getD e.target e.target ≤ pb
+          | none => acc
+        if isValidBlockPerm n perm && backAfter < backBefore then some perm.toList else none
+
 end IxCC.Lir.Opt

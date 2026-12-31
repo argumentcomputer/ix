@@ -234,11 +234,17 @@ jobs:
               - 'Tests/Fixtures/statement-closure-manifest.txt'
               - 'Tests/Fixtures/aiur-compression-closure-manifest.txt'
               - 'Tests/Fixtures/release-05-closure-manifest.txt'
+              - 'Tests/Fixtures/release-06-closure-manifest.txt'
               - 'Tests/Ix/Kernel/TrustSurface.lean'
               - 'Tests/Ix/Kernel/KernelLayout.lean'
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
+              - 'Ix/Cli/CheckLeanCmd.lean'
+              - 'Ix/Cli/CheckLeanTargets.lean'
+              - 'Ix/Cli/VerifyHostCmd.lean'
+              - 'Ix/IxonV6/RoleTableV6.lean'
+              - 'Ix/KernelDisplay/MetaNames.lean'
               - 'Ix/Ledger/AcceptPaths.lean'
               - 'Ix/Ledger/VerifiedExit.lean'
               - 'Ix/Cli/ClaimPolicy.lean'
@@ -312,6 +318,7 @@ jobs:
               - 'Tests/Fixtures/MultiStark/**'
               - 'Tests/Fixtures/fri-security/**'
               - 'Tests/Fixtures/release-05-closure-manifest.txt'
+              - 'Tests/Fixtures/release-06-closure-manifest.txt'
               - 'Tests/Fixtures/ixvm-c-closure-manifest.txt'
               - 'Tests/Fixtures/pipeline-closure-manifest.txt'
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
@@ -361,8 +368,11 @@ jobs:
               - 'docs/claims.md'
               - 'docs/claim-binders.md'
               - 'Ix/Cli/CatalogAggregate.lean'
+              - 'Ix/Cli/CheckLeanCmd.lean'
+              - 'Ix/Cli/CheckLeanTargets.lean'
               - 'Ix/Cli/CompressCmd.lean'
               - 'Ix/Cli/VerifyCmd.lean'
+              - 'Ix/Cli/VerifyHostCmd.lean'
               - 'Scripts/CheckIxvmFir*'
               - 'Scripts/CheckFrontendFir.lean'
               - 'Scripts/FrontendTranslate/**'
@@ -464,21 +474,13 @@ jobs:
               - 'Ix/EnvScope.lean'
               - 'Ix/Prover/FormalProver.lean'
               - 'Ix/HostAdmission.lean'
-              - 'Ix/KernelCheck/CachedEntryAnon.lean'
-              - 'Ix/KernelCheck/CachedEntryMeta.lean'
-              - 'Ix/KernelCheck/CachedEntrySource.lean'
-              - 'Ix/KernelCheck/Step.lean'
+              - 'Ix/KernelCheck/**'
+              - 'Ix/KernelDisplay/MetaNames.lean'
               - 'Ix/KernelDisplay/Render.lean'
               - 'Ix/LeanExport.lean'
               - 'Ix/Meta.lean'
               - 'Ix/PrimAddrs.lean'
-              - 'Ix/RoleBinding/Artifact.lean'
-              - 'Ix/RoleBinding/ArtifactTiered.lean'
-              - 'Ix/RoleBinding/Compile.lean'
-              - 'Ix/RoleBinding/Evidence.lean'
-              - 'Ix/RoleBinding/Generate.lean'
-              - 'Ix/RoleBinding/Publication.lean'
-              - 'Ix/RoleBinding/RecordDecoding.lean'
+              - 'Ix/RoleBinding/**'
               - 'Ix/Runtime/Thread.lean'
               - 'Ix/Shard/Check.lean'
               - 'Ix/Shard/Environment.lean'
@@ -661,9 +663,7 @@ jobs:
             'tools/ixvm-c*.json' \
             tools/ep1-tiling2/ \
             'Tests/Fixtures/*-closure-manifest.txt' \
-            '**/ClosureManifest.lean' \
-            '**/CompiledIxVMClosureManifest.lean' \
-            '**/PipelineClosureManifest.lean')
+            '**/*ClosureManifest.lean')
           if [ -n "$changed" ]; then
             {
               echo "### Trust-Anchor Pin / Closure Manifest Changes (IX-39)"
@@ -1220,7 +1220,7 @@ jobs:
           lake -d IxCK build --wfail
           lake -d Models/SetTheory build --wfail
           lake build --wfail \
-            Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit \
+            Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Cert.ClosureManifest Ix.Ixon.BlockOrder.Audit \
             kernel-layering kernel-trust-surface kernel-entry-cases kernel-meta-names
       # The merged tree is re-checked by the kernel, not only built: the same
       # full-closure replay `check-kernel` runs on pull requests.
@@ -1232,7 +1232,7 @@ jobs:
         run: |
           lake env lean --run Scripts/CheckCiFilters.lean
           lake run check-kernel --with-model
-          lake build --wfail Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit
+          lake build --wfail Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Cert.ClosureManifest Ix.Ixon.BlockOrder.Audit
           pinned_cb=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCK/Kernel/Admission/ClosureManifest.lean)
           test -n "$pinned_cb"
           printf '%s  Tests/Fixtures/check-bytes-closure-manifest.txt\n' "$pinned_cb" | sha256sum -c -
@@ -1589,6 +1589,7 @@ jobs:
             Ix.Cert.Compression.Security128Audit Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest Ix.Cert.AiurCompressionClosureManifest \
             Ix.Cert.Security.SecurityAudit Ix.Cert.Security.ParamBridge Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Release06ClosureManifest \
             Ix.Cert.Security.Security128PqAudit \
             Ix.Cert.Crypto.AxiomAudit Ix.Cert.IxVMBridge.Audit Ix.Cert.IxVMBridge.EndToEnd \
             Ix.Cert.MultiStark.FormalKeyAudit Ix.Cert.MultiStarkSource.Audit Ix.Cert.ProgramBridge.Audit \
@@ -1618,6 +1619,9 @@ jobs:
           pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
           test -n "$pinnedr05"
           printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
+          pinnedr06=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Release06ClosureManifest.lean)
+          test -n "$pinnedr06"
+          printf '%s  Tests/Fixtures/release-06-closure-manifest.txt\n' "$pinnedr06" | sha256sum -c -
           # leanchecker replays every module it is given in a task of its own,
           # all at once, each holding the module's whole import closure. One
           # call over these 39 modules peaked at 280 GB, more than this
@@ -1658,6 +1662,7 @@ jobs:
             Ix.Cert.Security.SecurityAudit \
             Ix.Cert.Security.ParamBridge \
             Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Release06ClosureManifest \
             Ix.Cert.Security.Security128PqAudit \
             Ix.Cert.Crypto.AxiomAudit \
             Ix.Cert.IxVMBridge.Audit \

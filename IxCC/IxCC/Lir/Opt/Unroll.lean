@@ -1068,12 +1068,14 @@ private def parityFlowSet (F : Func) (lbls : List Label) (p : VReg) : Src.NatSet
   loop 4 (Src.NatSet.ofList [p])
 
 /-- Whether any register in `flowSet` is used as the base of a non-RC heap load/store
-(displacement `≠ 4`), separating heap-cell pointers (`List`/`Tree`) from tagged scalars (`Nat`). -/
+(displacement `≠ 4`) in a non-cold block, separating heap-cell pointers (`List`/`Tree`/`Array`)
+from tagged scalars (`Nat`, whose big-Nat limb loads live exclusively in cold unboxing blocks). -/
 private def flowHasNonRcDeref (F : Func) (lbls : List Label) (flowSet : Src.NatSet) : Bool :=
   lbls.any fun b =>
     match F.blocks[b]? with
     | none => false
     | some blk =>
+        !blk.cold &&
         blk.body.any fun st =>
           match st with
           | .assign _ (.load _ _ m) | .store _ m _ =>
@@ -1260,9 +1262,11 @@ def findVersionOddFuncSiteIn (p : Program) (fi : FunId) (F : Func) : Option (Lis
 /-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on `p` (or a parity-derived
 or `&&&`-combined register), and `p` is not dereferenced as a heap cell (`disp ≠ 4`). -/
 private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Bool :=
-  let flowSet := parityFlowSet F nodes p
-  if flowHasNonRcDeref F nodes flowSet then false
+  let allLbls := List.range F.blocks.size
+  let flowSetAll := parityFlowSet F allLbls p
+  if flowHasNonRcDeref F allLbls flowSetAll then false
   else
+    let flowSet := parityFlowSet F nodes p
     let andOfP : Src.NatSet := nodes.foldl (init := flowSet) fun acc b =>
       match F.blocks[b]? with
       | none => acc

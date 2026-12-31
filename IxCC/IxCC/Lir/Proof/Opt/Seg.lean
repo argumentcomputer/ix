@@ -524,6 +524,66 @@ theorem mkBin_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExpr}
   · exact mkBinOrdered_snapsLt hb ha
   · exact mkBinOrdered_snapsLt ha hb
 
+private theorem unwrapSelectCond_snapsLt {bound : Nat}
+    {c c' : Cond} {w w' : Width} {a b a' b' : SymExpr}
+    (hu : unwrapSelectCond c w a b = some (c', w', a', b'))
+    (ha : a.snapsLt bound) (hb : b.snapsLt bound) :
+    a'.snapsLt bound ∧ b'.snapsLt bound := by
+  unfold unwrapSelectCond at hu
+  split at hu
+  · cases hu
+  · have hcheck : ∀ (e : SymExpr) (k : Word), e.snapsLt bound →
+        (match e with
+         | .select sc sw sa sb (.imm kt) (.imm kf) =>
+             if w == .w64 && kt == k && kf != k then
+               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+             else if w == .w64 && kf == k && kt != k then
+               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+             else none
+         | .test sc sw sa sb =>
+             if w == .w64 && k == 1 then
+               some (if c == .eq then sc else condNegate sc, sw, sa, sb)
+             else if w == .w64 && k == 0 then
+               some (if c == .eq then condNegate sc else sc, sw, sa, sb)
+             else none
+         | .bin .and bw sa sb =>
+             if k == 0 && (w == .w64 || w == bw) then
+               some (if c == .eq then .tz else .tnz, bw, sa, sb)
+             else none
+         | _ => none) = some (c', w', a', b') →
+        a'.snapsLt bound ∧ b'.snapsLt bound := by
+      intro e k he hck
+      cases e with
+      | select sc sw sa sb et ef =>
+          cases et <;> cases ef <;> try cases hck
+          dsimp only at hck
+          split at hck
+          · cases hck; exact ⟨he.1, he.2.1⟩
+          · split at hck
+            · cases hck; exact ⟨he.1, he.2.1⟩
+            · cases hck
+      | test sc sw sa sb =>
+          dsimp only at hck
+          split at hck
+          · cases hck; exact ⟨he.1, he.2⟩
+          · split at hck
+            · cases hck; exact ⟨he.1, he.2⟩
+            · cases hck
+      | bin o bw sa sb =>
+          cases o <;> try cases hck
+          dsimp only at hck
+          split at hck
+          · cases hck; exact ⟨he.1, he.2⟩
+          · cases hck
+      | _ => cases hck
+    dsimp only at hu
+    cases b with
+    | imm k => exact hcheck a k ha hu
+    | _ =>
+        cases a with
+        | imm k => exact hcheck _ k hb hu
+        | _ => cases hu
+
 theorem SymExpr.norm_snapsLt {bound : Nat} :
     ∀ {e : SymExpr}, e.snapsLt bound → e.norm.snapsLt bound
   | .reg _, h | .imm _, h | .ctx, h => h
@@ -532,36 +592,63 @@ theorem SymExpr.norm_snapsLt {bound : Nat} :
       have ha' := norm_snapsLt ha; have hb' := norm_snapsLt hb
       have ht' := norm_snapsLt ht; have hf' := norm_snapsLt hf
       simp only [SymExpr.norm]
-      have hbody : ∀ (c1 : Cond) (a1 b1 : SymExpr), a1.snapsLt bound → b1.snapsLt bound →
-          (if t.norm == f.norm then t.norm
-           else match condStatic c1 w a1 b1 with
+      have hbody : ∀ (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr), a1.snapsLt bound → b1.snapsLt bound →
+          (let (c', a', b') := if SymExpr.cmp b1 a1 == Ordering.lt then (condSwap c1, b1, a1) else (c1, a1, b1)
+           if t.norm == f.norm then t.norm
+           else match condStatic c' w1 a' b' with
            | some true => t.norm | some false => f.norm
-           | none => .select c1 w a1 b1 t.norm f.norm).snapsLt bound := by
-        intro c1 a1 b1 h1 h2
-        split
-        · exact ht'
-        · split
+           | none => .select c' w1 a' b' t.norm f.norm).snapsLt bound := by
+        intro c1 w1 a1 b1 h1 h2
+        have hcore : ∀ (c2 : Cond) (a2 b2 : SymExpr), a2.snapsLt bound → b2.snapsLt bound →
+            (if t.norm == f.norm then t.norm
+             else match condStatic c2 w1 a2 b2 with
+             | some true => t.norm | some false => f.norm
+             | none => .select c2 w1 a2 b2 t.norm f.norm).snapsLt bound := by
+          intro c2 a2 b2 ha2 hb2
+          split
           · exact ht'
-          · exact hf'
-          · exact ⟨h1, h2, ht', hf'⟩
-      by_cases hcmp : (b.norm.cmp a.norm == .lt) = true
-      · simp only [hcmp, ↓reduceIte]; exact hbody _ _ _ hb' ha'
-      · simp only [hcmp, Bool.false_eq_true, ↓reduceIte]; exact hbody _ _ _ ha' hb'
+          · split
+            · exact ht'
+            · exact hf'
+            · exact ⟨ha2, hb2, ht', hf'⟩
+        dsimp only
+        by_cases hcmp : (SymExpr.cmp b1 a1 == Ordering.lt) = true
+        · simp only [hcmp, ↓reduceIte]; exact hcore _ _ _ h2 h1
+        · simp only [hcmp, Bool.false_eq_true, ↓reduceIte]; exact hcore _ _ _ h1 h2
+      cases hu : unwrapSelectCond c w a.norm b.norm with
+      | none => exact hbody c w a.norm b.norm ha' hb'
+      | some res =>
+          rcases res with ⟨c0, w0, a1, b1⟩
+          obtain ⟨h1, h2⟩ := unwrapSelectCond_snapsLt hu ha' hb'
+          exact hbody c0 w0 a1 b1 h1 h2
   | .test c w a b, ⟨ha, hb⟩ => by
       have ha' := norm_snapsLt ha; have hb' := norm_snapsLt hb
       simp only [SymExpr.norm]
-      have hbody : ∀ (c1 : Cond) (a1 b1 : SymExpr), a1.snapsLt bound → b1.snapsLt bound →
-          (match condStatic c1 w a1 b1 with
+      have hbody : ∀ (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr), a1.snapsLt bound → b1.snapsLt bound →
+          (let (c', a', b') := if SymExpr.cmp b1 a1 == Ordering.lt then (condSwap c1, b1, a1) else (c1, a1, b1)
+           match condStatic c' w1 a' b' with
            | some true => SymExpr.imm 1 | some false => .imm 0
-           | none => .test c1 w a1 b1).snapsLt bound := by
-        intro c1 a1 b1 h1 h2
-        split
-        · trivial
-        · trivial
-        · exact ⟨h1, h2⟩
-      by_cases hcmp : (b.norm.cmp a.norm == .lt) = true
-      · simp only [hcmp, ↓reduceIte]; exact hbody _ _ _ hb' ha'
-      · simp only [hcmp, Bool.false_eq_true, ↓reduceIte]; exact hbody _ _ _ ha' hb'
+           | none => .test c' w1 a' b').snapsLt bound := by
+        intro c1 w1 a1 b1 h1 h2
+        have hcore : ∀ (c2 : Cond) (a2 b2 : SymExpr), a2.snapsLt bound → b2.snapsLt bound →
+            (match condStatic c2 w1 a2 b2 with
+             | some true => SymExpr.imm 1 | some false => .imm 0
+             | none => .test c2 w1 a2 b2).snapsLt bound := by
+          intro c2 a2 b2 ha2 hb2
+          split
+          · trivial
+          · trivial
+          · exact ⟨ha2, hb2⟩
+        dsimp only
+        by_cases hcmp : (SymExpr.cmp b1 a1 == Ordering.lt) = true
+        · simp only [hcmp, ↓reduceIte]; exact hcore _ _ _ h2 h1
+        · simp only [hcmp, Bool.false_eq_true, ↓reduceIte]; exact hcore _ _ _ h1 h2
+      cases hu : unwrapSelectCond c w a.norm b.norm with
+      | none => exact hbody c w a.norm b.norm ha' hb'
+      | some res =>
+          rcases res with ⟨c0, w0, a1, b1⟩
+          obtain ⟨h1, h2⟩ := unwrapSelectCond_snapsLt hu ha' hb'
+          exact hbody c0 w0 a1 b1 h1 h2
   | .bsr64 a, ha => by
       have ha' := norm_snapsLt (e := a) ha
       simp only [SymExpr.norm]
@@ -648,7 +735,9 @@ theorem SymExpr.normFactsFuel_snapsLt {bound : Nat} (facts : List PFact) :
                   · split
                     · exact mkAdd64_snapsLt (mkBin_snapsLt hres.1.1 trivial) trivial
                     · exact hres
-                  · exact hres
+                  · split
+                    · exact mkBin_snapsLt (mkAdd64_snapsLt hres.1.1 trivial) trivial
+                    · exact hres
             · exact hres
       · split
         · trivial

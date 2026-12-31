@@ -770,8 +770,10 @@ admission succeeded cleanly (`runExit_zero`, `L2`). -/
   else 0
 
 /-- `runExit` returns `0` only when whole-artifact admission ran and succeeded with zero
-rejections, zero failures, no `--allow-declined`, no conditional user axioms, and no active
-typing tier (`L2`). -/
+rejections, zero failures, no `--allow-declined`, no conditional user axioms, and
+`report.tier.active = false` (no typing-tier axioms and `main` is not in the typing tier;
+exit `0` still allows non-axiom, non-`main` typing-tier definitions, whose semantic
+guarantee is typing-only rather than `Model`/`no_empty_type`) (`L2`). -/
 theorem runExit_zero {report : CheckReport} {wholeRequested hostRequested allowDeclined : Bool}
     (h : runExit report wholeRequested hostRequested allowDeclined = 0) :
     report.hasReject = false ∧
@@ -1819,16 +1821,17 @@ def emitReport (o : Options) (p : PreparedInput) (report : CheckReport) (out : O
     (wallMs : Nat) (v2? : Option ByteArray := none) : IO Unit := do
   if let some h := out then h.putStrLn s!"\n# total failures: {report.failures.size}"; h.flush
   if let some csv := o.perConst? then writePerConstCsv p report.rows csv
+  let exitCode := runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined
   let mut hostAddr? : Option Address := none
-  if let some statement := report.hostStatement then
-    let hostBytes ← match v2? with
-      | some bytes => pure bytes
-      | none =>
-        if o.hostV2 then throw (IO.userError "missing v2 statement")
-        IO.ofExcept statement.bytes
-    let address := Address.admissionHash hostBytes
-    hostAddr? := some address
-    if report.failures.isEmpty then
+  if exitCode == 0 then
+    if let some statement := report.hostStatement then
+      let hostBytes ← match v2? with
+        | some bytes => pure bytes
+        | none =>
+          if o.hostV2 then throw (IO.userError "missing v2 statement")
+          IO.ofExcept statement.bytes
+      let address := Address.admissionHash hostBytes
+      hostAddr? := some address
       if let some output := o.hostOut? then
         Ix.Cli.Options.writeAtomic output hostBytes
       if o.hostStore then
@@ -1871,10 +1874,13 @@ uncertified, no host statement ({report.artifactMs}ms)"
     if let some address := hostAddr? then
       IO.println s!"[check] host admission statement: {address}"
     else if o.hostRequested && report.failures.isEmpty then
-      let axioms := report.conditionalOn
-      IO.eprintln <| if axioms.isEmpty then
-          "[check] host statement output requires a complete bound artifact check"
-        else s!"[check] host statement output requires an unconditional whole-artifact \
+      if report.tier.active then
+        IO.eprintln "[check] host statement output suppressed: run exited with tier notice (tier axiom or main in typing tier)"
+      else
+        let axioms := report.conditionalOn
+        IO.eprintln <| if axioms.isEmpty then
+            "[check] host statement output requires a complete bound artifact check"
+          else s!"[check] host statement output requires an unconditional whole-artifact \
 admission: this run is CONDITIONAL on {axioms.size} user axioms and issues no host statement"
     if report.inert > 0 then
       let inertLabels := (report.targets.filter (·.outcome == "inert")).map (·.target.label)
@@ -2462,8 +2468,9 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
       | .error e => return some (← finishCheckExit out fastExit (← refuse out e))
     if phaseLog then
       IO.eprintln s!"[overlap] report={(← IO.monoMsNow) - tRep0}ms"
+    let exitCode := runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined
     let mut v2? := none
-    if o.hostV2 then
+    if o.hostV2 && exitCode == 0 then
       if let some statement := report.hostStatement then
         let checker ← Ix.HostAdmission.V2.buildId
         match Ix.HostAdmission.V2.frame checker splitEnv o.settings.limits
@@ -2483,7 +2490,7 @@ private def runOptionsOverlapped (o : Options) (bytes : ByteArray) (started : Na
     }
     emitReport o shellPrep report out ((← IO.monoMsNow) - started) v2?
     let keepAll := res.keepItems ++ #[.env splitEnv, .namedRows namedRows]
-    return some (← finishCheckExit out fastExit (runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined)
+    return some (← finishCheckExit out fastExit exitCode
       (keep := keepAll) (keepRows := boundRows) (keepLite? := some lite))
   | .error hostErr =>
     let wholeErr := limitOr o.settings (Ix.Cli.KernelLimits.hostLimitOf hostErr) (.artifact (toString hostErr))
@@ -2585,8 +2592,9 @@ def runOptions (o : Options) (started : Nat) (fastExit : Bool := false) : IO UIn
     match ← runPrepared prepared runCfg o.selection o.cap out with
     | .error e => return (← finishCheckExit out fastExit (← refuse out e))
     | .ok report =>
+      let exitCode := runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined
       let mut v2? := none
-      if o.hostV2 then
+      if o.hostV2 && exitCode == 0 then
         if let some statement := report.hostStatement then
           let checker ← Ix.HostAdmission.V2.buildId
           match Ix.HostAdmission.V2.frame checker reportPrep.parts.env reportPrep.settings.limits
@@ -2597,7 +2605,7 @@ def runOptions (o : Options) (started : Nat) (fastExit : Bool := false) : IO UIn
               IO.println s!"[check] IXHC v2, checker build {checker}"
             v2? := some bytes
       emitReport o reportPrep report out ((← IO.monoMsNow) - started) v2?
-      return (← finishCheckExit out fastExit (runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined))
+      return (← finishCheckExit out fastExit exitCode)
   catch e => IO.eprintln s!"[check] {e}"; return 1
 
 /-- `ixck check` / `ix check kernel`: resolve kernel limits, size threads, and run IxCK. -/

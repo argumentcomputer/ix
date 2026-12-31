@@ -6,16 +6,17 @@ import IxCCCorrect.GroundExt
 import IxCCCorrect.CellsGroundedSound
 
 /-!
-# End-to-End Shipped Soundness for Mode `0x03` Counted-Cells `--stdin` Executables
+# End-to-End Shipped Soundness for Mode `0x03` & Mode `0x04` Counted-Cells `--stdin` Executables
 (`IxCCCorrect.CellsGroundedBytesSound`)
 
 Proves unconditional end-to-end kernel-meaning soundness (`ReadsClaim ∧ LayoutIs ∧ Tier1Stdin ∧
-Tier2`) and source trap-freedom directly from an accepted Mode `0x03` (`isStdin := true`)
-counted-cells standard-input verification
-`IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes exe extEnv? extEq? limits ll = .ok vg`, across
-BOTH unoptimized (`runCellsBytes`) and `--opt` + GC (`runOptCellsBytes`) replay paths and BOTH
-native-array (`cellsUsesNativeBytes = true`) and cons-list (`cellsUsesNativeBytes = false`)
-`ByteArray` layouts, with ZERO `hnoTrap` or `hroleSome` hypotheses.
+Tier2`) and source trap-freedom directly from an accepted Mode `0x03` or Mode `0x04`
+(`isStdin := true`) counted-cells standard-input verification
+(`verifyCellsExeBytesGroundedBytes{,WithExterns}` and
+`verifyCellsExeBytesGroundedBytesV4{,WithExterns}`), across BOTH unoptimized (`runCellsBytes`)
+and `--opt` + GC (`runOptCellsBytes`) replay paths and BOTH native-array
+(`cellsUsesNativeBytes = true`) and cons-list (`cellsUsesNativeBytes = false`) `ByteArray`
+layouts, with ZERO `hnoTrap` or `hroleSome` hypotheses.
 -/
 
 set_option autoImplicit false
@@ -34,8 +35,11 @@ open IxCC.Cfg.Rc.Proof.Array.Cells (NatLibEqns cellsEntriesCover_of_admission)
 open IxCC.Exe.Cert (VerifiedCellsExeGroundedBytes CellsGroundedPayload
   CellsGroundedBytesProofs CellsGroundedCert cellsGroundedPolicy resolveCellsEnvBytes
   verifyCellsExeBytesGroundedBytes verifyCellsExeBytesGroundedBytes_parts
+  verifyCellsExeBytesGroundedBytesWithExterns verifyCellsExeBytesGroundedBytesWithExterns_refines
   VerifiedCellsExeGroundedBytesV4 CellsGroundedPayloadV4 CellsGroundedBytesProofsV4
-  verifyCellsExeBytesGroundedBytesV4 verifyCellsExeBytesGroundedBytesV4_parts requiredIsaOf)
+  verifyCellsExeBytesGroundedBytesV4 verifyCellsExeBytesGroundedBytesV4_parts
+  verifyCellsExeBytesGroundedBytesV4WithExterns
+  verifyCellsExeBytesGroundedBytesV4WithExterns_refines requiredIsaOf)
 open IxCC.X86
 open IxCC.X86.Exe
 open IxCC.X86.Exe.Process
@@ -596,6 +600,26 @@ theorem correctCellsGroundedShippedStdin_unconditional (V : Type u) [SetTheory V
       correctCellsGroundedShippedStdin_reading V h hrt
     exact ⟨roleTable, envBytes, addrs, r, rfl, hpin, hconv, hread, hlay, h1, h2⟩
 
+/-- **Unconditional Mode `0x03` counted-cells `--stdin` shipped soundness with open extern
+table**: direct refinement corollary on `verifyCellsExeBytesGroundedBytesWithExterns`. -/
+theorem correctCellsGroundedShippedStdinWithExterns_unconditional (V : Type u) [SetTheory V]
+    {externTable : X86.ExternTable}
+    {extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String)}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGroundedBytes}
+    (h : verifyCellsExeBytesGroundedBytesWithExterns externTable extractAddrNames
+      exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (addrs : BytesAddrs) (r : EnvReading),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      vg.abi.convention = .stdinBytes addrs ∧
+      let claim := cellsGroundedStdinClaim vg roleTable limits
+      ReadsClaim claim envBytes r ∧ LayoutIs claim exe ∧
+      Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe :=
+  correctCellsGroundedShippedStdin_unconditional V
+    (verifyCellsExeBytesGroundedBytesWithExterns_refines h)
+
 /-- info: 'IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifyCellsExeBytesGroundedBytes_noTrap
 
@@ -604,6 +628,11 @@ theorem correctCellsGroundedShippedStdin_unconditional (V : Type u) [SetTheory V
 
 /-- info: 'IxCC.Correct.correctCellsGroundedShippedStdin_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdin_unconditional
+
+/-- info: 'IxCC.Correct.correctCellsGroundedShippedStdinWithExterns_unconditional' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdinWithExterns_unconditional
 
 /-! ## Mode `0x04` (`IsaTarget` + `requiredFeatures`) End-to-End Shipped Soundness -/
 
@@ -794,6 +823,29 @@ theorem correctCellsGroundedShippedStdinV4_unconditional (V : Type u) [SetTheory
       correctCellsGroundedShippedStdinV4_reading V h hrt
     exact ⟨roleTable, envBytes, addrs, r, rfl, hpin, hconv, hall, hfe, hwi, hread, hlay, h1, h2⟩
 
+/-- **Unconditional Mode `0x04` counted-cells `--stdin` shipped soundness with open extern
+table**: direct refinement corollary on `verifyCellsExeBytesGroundedBytesV4WithExterns`. -/
+theorem correctCellsGroundedShippedStdinV4WithExterns_unconditional (V : Type u) [SetTheory V]
+    {externTable : X86.ExternTable}
+    {extractAddrNames : Ixon.V3.Env → Std.HashMap Ixon.Address (List String)}
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGroundedBytesV4}
+    (h : verifyCellsExeBytesGroundedBytesV4WithExterns externTable extractAddrNames
+      exe extEnv? extEq? limits ll = .ok vg) :
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray) (addrs : BytesAddrs) (r : EnvReading),
+      vg.claim.roleTable = some roleTable ∧
+      (∀ b, extEnv? = some b → envBytes = b) ∧
+      vg.abi.convention = .stdinBytes addrs ∧
+      vg.isaTarget.allowsFeatures vg.requiredFeatures = true ∧
+      Xv.Select.IsaTarget.programFeatures vg.art.backend.program = vg.requiredFeatures ∧
+      (requiredIsaOf vg.art.backend.program).within vg.isaTarget = true ∧
+      let claim := cellsGroundedStdinClaimV4 vg roleTable limits
+      ReadsClaim claim envBytes r ∧ LayoutIs claim exe ∧
+      Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe :=
+  correctCellsGroundedShippedStdinV4_unconditional V
+    (verifyCellsExeBytesGroundedBytesV4WithExterns_refines h)
+
 /-- info: 'IxCC.Correct.verifyCellsExeBytesGroundedBytesV4_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifyCellsExeBytesGroundedBytesV4_noTrap
 
@@ -804,5 +856,10 @@ theorem correctCellsGroundedShippedStdinV4_unconditional (V : Type u) [SetTheory
  Classical.choice,
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdinV4_unconditional
+
+/-- info: 'IxCC.Correct.correctCellsGroundedShippedStdinV4WithExterns_unconditional' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctCellsGroundedShippedStdinV4WithExterns_unconditional
 
 end IxCC.Correct

@@ -1782,6 +1782,10 @@ def checkNoPlaceholderTheater (label stripped : String) : List String := Id.run 
   if hasSubstr norm "have _ : " then
     errs := errs ++ [
       s!"{label}: forbidden placeholder theater `have _ : ...` found (use genuine premise-instantiating witnesses)"]
+  if hasSubstr norm "Nonempty (∀" || hasSubstr norm "Nonempty ( ∀" ||
+     hasSubstr norm "Nonempty (forall" || hasSubstr norm "Nonempty ( forall" then
+    errs := errs ++ [
+      s!"{label}: forbidden universal-implication wrapper `Nonempty (∀ ...)` found (use genuine premise-inhabiting witnesses)"]
   let toks := splitWhitespace norm
   for i in [:toks.size] do
     let t := toks[i]!
@@ -2465,6 +2469,14 @@ def selfCheck : IO Unit := do
     (validateSnapshot { clean with pinJsonRaw := shortRootPin.toUTF8, pinJsonText := shortRootPin })
     "malformed 128-hex 'root_address'"
 
+  -- Negative control 12e: bare universal-implication wrapper `Nonempty (∀ ...)` in `NonVacuityWitnesses.lean`
+  let mutTheater4 := clean.nonVacuityWitnessesText.replace
+    "Nonempty (Refine.EndToEnd.CompiledIxVM128.BudgetOk)"
+    "Nonempty (∀ x : Nat, x = 0 → Refine.EndToEnd.CompiledIxVM128.BudgetOk)"
+  expectFailure "bare Nonempty (∀ ...) universal-implication wrapper"
+    (validateSnapshot { clean with nonVacuityWitnessesText := mutTheater4 })
+    "forbidden universal-implication wrapper `Nonempty (∀ ...)`"
+
 /-! ## Section 8: Live Repository Loader & CLI Entry Point -/
 
 partial def findRepoRoot (dir : FilePath) : IO FilePath := do
@@ -2597,7 +2609,7 @@ def main (args : List String) : IO UInt32 := do
     return 0
   selfCheck
   if cfg.selfTestOnly then
-    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 23 negative controls)."
+    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 24 negative controls)."
     return 0
   let repo ← findRepoRoot (← IO.currentDir)
   let errs ← checkLiveRepo repo

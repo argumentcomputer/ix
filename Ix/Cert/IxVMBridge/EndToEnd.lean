@@ -80,4 +80,8 @@ theorem ixvm_two_run_soundness_end_to_end {vkBytes : ByteArray} {key : Key}
   ixvm_two_run_soundness L IxVM.Refinement.Endpoint.circuitComposed.{0} hdec hkey hbase hplain
     hfix hks hT hroot hbl hqn hqpow s₀
 
+/-- info: 'Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvm_two_run_soundness_end_to_end
+
 end Ix.Cert.IxVMBridge

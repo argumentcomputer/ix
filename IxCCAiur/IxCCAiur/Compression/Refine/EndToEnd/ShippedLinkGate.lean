@@ -6,6 +6,7 @@ import IxCCAiur.IxVM.PinChecks
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
 import Ix.Cert.V7.Params
 import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Address.Pure
 
 /-! # The shipped-link gate, as Lean functions
 
@@ -300,6 +301,33 @@ def digest64Of (hex? : Option String) : ByteArray :=
           | _, _ => return ByteArray.empty
         return out
 
+/-- Strictly decode a canonical lowercase 128-hex (64-byte `B2M16`) digest string into a
+64-byte `ByteArray`, returning `none` if absent, non-canonical, or malformed. -/
+def digest64Of? (hex? : Option String) : Option ByteArray :=
+  match hex? with
+  | none => none
+  | some h =>
+    if isLowerHex128 h then
+      let bs := digest64Of (some h)
+      if bs.size == 64 then some bs else none
+    else none
+
+/-- Canonical lowercase hexadecimal encoding of a `ByteArray`. -/
+def lowerHexOfBytes (bs : ByteArray) : String :=
+  let hexDigit (n : Nat) : Char :=
+    if n < 10 then Char.ofNat ('0'.toNat + n)
+    else Char.ofNat ('a'.toNat + (n - 10))
+  String.ofList (bs.data.toList.flatMap fun b =>
+    [hexDigit (b.toNat / 16), hexDigit (b.toNat % 16)])
+
+/-- Extract `k.sys.fri.numQueries` from decoded Pure Protocol `v7` verifying-key bytes
+(`0` if decoding fails). Used by `ShippedLinkGateSound` so FRI query counts are bound to the
+decoded key rather than left as an unconstrained parameter. -/
+def v7KeyNumQueries (vkV7Bytes : ByteArray) : Nat :=
+  match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | some k => k.sys.fri.numQueries
+  | none => 0
+
 /-- Pure Protocol `v7` FRI parameter constants matching `tools/formal-aiur.keys` and
 `Ix.Cert.V7.innerLb3Arity16Params`. -/
 def v7LogBlowup : Nat := 3
@@ -374,9 +402,11 @@ def checkPinV7B2M16Metadata (pin : Lean.Json) (keysText : String) : Bool :=
   let rootHex? := (pin.getObjValAs? String "root_address").toOption
   let alHex? := (pin.getObjValAs? String "certified_bindings_allowlist_blake3").toOption
   let vkB2m16Hex? := keysVkB2m16 keysText "ixvm-c"
+  let vk64B2m16Hex? := keysVkB2m16 keysText "ixvm-c-vk64"
   rootHex?.any isLowerHex128 &&
   alHex?.any isLowerHex128 &&
   vkB2m16Hex?.any isLowerHex128 &&
+  vk64B2m16Hex?.any isLowerHex128 &&
   checkV7ParametersLine keysText &&
   (pin.getObjValAs? Bool "vectorized").toOption == some true &&
   (pin.getObjValAs? Nat "vectorized_count").toOption == some v7VectorizedCount &&
@@ -392,10 +422,34 @@ def checkPinV7B2M16Metadata (pin : Lean.Json) (keysText : String) : Bool :=
   (pin.getObjValAs? Bool "byte_list_elim").toOption == some true &&
   (pin.getObjValAs? Bool "params_stream_entry").toOption == some true
 
+/-- Decoded Pure Protocol `v7` key predicate checked inside `v7Checks` and `checkV7KeyPin`:
+enforces `checkV7FriParams`, `pinningOkV7`, `admissibleHeightOkV7`, `!hasForbiddenMemseg`,
+`maxLogDegree == v7MaxLogDegree`, and BOTH committed 128-hex `B2M16` digests (`<progName>` =
+full raw `.vk` `B2M16` digest, `<progName>-vk64` = layout-8 header `vkDigest64`). -/
+def checkV7KeyDecodedPin (vkV7Bytes : ByteArray)
+    (k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key) (keysText : String)
+    (progName : String := "ixvm-c") : Bool :=
+  checkV7FriParams k.sys.fri &&
+  MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys &&
+  MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys &&
+  !Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits &&
+  k.sys.maxLogDegree == MultiStark.V7.PureVerifierV7.v7MaxLogDegree k.sys.fri.logBlowup false &&
+  digest64Of? (keysVkB2m16 keysText progName) == some (_root_.Address.b2m16Pure vkV7Bytes).hash &&
+  digest64Of? (keysVkB2m16 keysText s!"{progName}-vk64") == some k.vkDigest64.toBytes
+
+/-- Standalone Pure Protocol `v7` verifying-key + dual 128-hex `B2M16` pin check matching
+`PureVerifierV7.decodeV7Key` and `StarkKey.validateV7`. -/
+def checkV7KeyPin (vkV7Bytes : ByteArray) (keysText : String)
+    (progName : String := "ixvm-c") : Bool :=
+  match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | some k => checkV7KeyDecodedPin vkV7Bytes k keysText progName
+  | none => false
+
 /-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip horizontally vectorized
 link-gate checks:** validates every compiler, allowlist, 29-binding `B2M16`, `VectorizedPlan`,
-pin-metadata, 128-hex digest, and Pure `v7` `decodeV7Key` (`lb=3, mla=4, lfp=8, q≥187, qpow=28`)
-guard on a certified horizontally vectorized `ixvm-c` build. -/
+pin-metadata, 128-hex digest, and Pure `v7` `decodeV7Key` (`lb=3, mla=4, lfp=8, q≥187, qpow=28`,
+`pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree`, dual `ixvm-c` / `ixvm-c-vk64` B2M16
+pins) guard on a certified horizontally vectorized `ixvm-c` build. -/
 def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf l.prepared.environment.source l.entry id)
@@ -423,7 +477,6 @@ def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.
   let keysPkgHex := keysField pins.keysText "ixvm-c" 1
   let keysEntry := (keysField pins.keysText "ixvm-c" 3).bind String.toNat?
   let keysPinHex := keysField pins.keysText "ixvm-c-pin" 1
-  let vkB2m16Hex? := keysVkB2m16 pins.keysText "ixvm-c"
   let fnCount := vcert.base.compiled.inlined.program.functions.length
   let maxExpand := vcert.base.compiled.inlined.maxExpandDepth
   let rom := IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound vcert.base.compiled.system
@@ -465,14 +518,9 @@ def v7Checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == v7MaxExpandDepth),
     (s!"hRom: effectiveRomDepthBound = 29295387810463744 (got {rom})",
       rom == 29295387810463744),
-    ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + 128-hex vk-b2m16 match",
+    ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + pinningOkV7 + v7MaxLogDegree + ixvm-c & ixvm-c-vk64 B2M16 match",
       match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
-      | some k =>
-        checkV7FriParams k.sys.fri &&
-        MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys &&
-        !Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits &&
-        k.sys.maxLogDegree == 25 &&
-        vkB2m16Hex?.any (fun h => isLowerHex128 h && digest64Of (some h) == k.vkDigest64.toBytes)
+      | some k => checkV7KeyDecodedPin vkV7Bytes k pins.keysText "ixvm-c"
       | none => false) ]
 
 /-- **Live Ix 0.6 Pure Protocol `v7` + 29-binding `B2M16` + 40-chip vectorized gate verdict.** -/
@@ -556,5 +604,117 @@ def okV7Metadata (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Dri
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
     (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (pins : Pins) : Bool :=
   allHold (v7LinkMetadataChecks ci fr l pc ex pins)
+
+/-! ## Soundness & Concrete Non-Vacuity Controls (`checkV7KeyPin`) -/
+
+/-- Unpack every `CDHZ25`, `pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree`,
+forbidden-`MEMSEG`, and dual 128-hex `B2M16` digest (`<progName>` = `b2m16Pure vkV7Bytes` AND
+`<progName>-vk64` = `k.vkDigest64.toBytes`) invariant from `checkV7KeyDecodedPin = true`. -/
+theorem checkV7KeyDecodedPin_sound {vkV7Bytes : ByteArray}
+    {k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key} {keysText progName : String}
+    (h : checkV7KeyDecodedPin vkV7Bytes k keysText progName = true) :
+    checkV7FriParams k.sys.fri = true ∧
+    Ix.Cert.V7.meetsCdhz25Floor (friToV7Params k.sys.fri) = true ∧
+    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+    k.sys.fri.logBlowup = 3 ∧
+    k.sys.fri.maxLogArity = 4 ∧
+    k.sys.fri.logFinalPolyLen = 8 ∧
+    187 ≤ k.sys.fri.numQueries ∧
+    k.sys.fri.queryPowBits = 28 ∧
+    k.sys.fri.commitPowBits = 0 ∧
+    MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+    MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+    Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+    k.sys.maxLogDegree = MultiStark.V7.PureVerifierV7.v7MaxLogDegree k.sys.fri.logBlowup false ∧
+    k.sys.maxLogDegree = 25 ∧
+    digest64Of? (keysVkB2m16 keysText progName) = some (_root_.Address.b2m16Pure vkV7Bytes).hash ∧
+    digest64Of? (keysVkB2m16 keysText s!"{progName}-vk64") = some k.vkDigest64.toBytes := by
+  unfold checkV7KeyDecodedPin at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hFri, hPinV7⟩, hAdmH⟩, hNoMemseg⟩, hMaxDegEq⟩, hFullDig⟩, hVk64Dig⟩ := h
+  have hFri' := hFri
+  unfold checkV7FriParams v7LogBlowup v7MaxLogArity v7LogFinalPolyLen
+    v7NumQueries v7QueryPowBits at hFri'
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hFri'
+  obtain ⟨⟨⟨⟨⟨hlb3, hmla4⟩, hlfp8⟩, hq187⟩, hqpow28⟩, hcpow0⟩ := hFri'
+  have hCdhz : Ix.Cert.V7.meetsCdhz25Floor (friToV7Params k.sys.fri) = true := by
+    unfold Ix.Cert.V7.meetsCdhz25Floor friToV7Params
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hCdhzFri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true := by
+    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hMaxDeg25 : k.sys.maxLogDegree = 25 := by
+    rw [hMaxDegEq, hlb3]; rfl
+  exact ⟨hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+    hPinV7, hAdmH, hNoMemseg, hMaxDegEq, hMaxDeg25, hFullDig, hVk64Dig⟩
+
+/-- Unpack `checkV7KeyPin = true` into the decoded `DecodedV7Key`, `v7KeyNumQueries` equality
+(`187 ≤ k.sys.fri.numQueries`), and both exact 64-byte `B2M16` digest pins. -/
+theorem checkV7KeyPin_sound {vkV7Bytes : ByteArray} {keysText progName : String}
+    (h : checkV7KeyPin vkV7Bytes keysText progName = true) :
+    ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
+      v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries ∧
+      checkV7FriParams k.sys.fri = true ∧
+      Ix.Cert.V7.meetsCdhz25Floor (friToV7Params k.sys.fri) = true ∧
+      187 ≤ k.sys.fri.numQueries ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+      k.sys.maxLogDegree = 25 ∧
+      digest64Of? (keysVkB2m16 keysText progName) = some (_root_.Address.b2m16Pure vkV7Bytes).hash ∧
+      digest64Of? (keysVkB2m16 keysText s!"{progName}-vk64") = some k.vkDigest64.toBytes := by
+  unfold checkV7KeyPin at h
+  cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | none => rw [hdk] at h; exact nomatch h
+  | some k =>
+    rw [hdk] at h
+    obtain ⟨hFri, hCdhz, _, _, _, _, hq187, _, _, hPinV7, hAdmH, hNoMemseg, _, hMaxDeg25,
+      hFullDig, hVk64Dig⟩ := checkV7KeyDecodedPin_sound h
+    refine ⟨k, rfl, ?_, hFri, hCdhz, hq187, hPinV7, hAdmH, hNoMemseg, hMaxDeg25,
+      hFullDig, hVk64Dig⟩
+    simp [v7KeyNumQueries, hdk]
+
+/-- info: 'IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkV7KeyPin_sound
+
+/-- Concrete layout-8 Pure Protocol `v7` verifying-key bytes (`lb=3, mla=4, lfp=8, q=187,
+qpow=28, pinning=1`) used to verify non-vacuity of `checkV7KeyPin` and dual-digest separation
+(`vk-b2m16 ixvm-c` = `b2m16Pure vkV7Bytes` vs `vk-b2m16 ixvm-c-vk64` = `k.vkDigest64`). -/
+def sampleV7KeyBytes : ByteArray :=
+  Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 187 1
+
+/-- Keys-file excerpt pinning BOTH `vk-b2m16 ixvm-c` (full raw `.vk` `B2M16` digest) and
+`vk-b2m16 ixvm-c-vk64` (layout-8 header `vkDigest64`) for `sampleV7KeyBytes`. -/
+def sampleV7KeysText : String :=
+  let fullHex := lowerHexOfBytes (_root_.Address.b2m16Pure sampleV7KeyBytes).hash
+  let vk64Hex := lowerHexOfBytes (sampleV7KeyBytes.extract 6 70)
+  s!"{v7ParametersLine}\nvk-b2m16 ixvm-c {fullHex}\nvk-b2m16 ixvm-c-vk64 {vk64Hex}\n"
+
+/-- Adversarial keys-file excerpt reproducing the J1 conflation bug: puts the header `vkDigest64`
+into `vk-b2m16 ixvm-c` instead of `b2m16Pure sampleV7KeyBytes`. -/
+def sampleV7KeysTextConflated : String :=
+  let vk64Hex := lowerHexOfBytes (sampleV7KeyBytes.extract 6 70)
+  s!"{v7ParametersLine}\nvk-b2m16 ixvm-c {vk64Hex}\nvk-b2m16 ixvm-c-vk64 {vk64Hex}\n"
+
+-- Elaboration-time executable controls on concrete layout-8 `sampleV7KeyBytes`:
+#guard checkV7KeyPin sampleV7KeyBytes sampleV7KeysText "ixvm-c" == true
+#guard ((_root_.Address.b2m16Pure sampleV7KeyBytes).hash != sampleV7KeyBytes.extract 6 70)
+#guard checkV7KeyPin sampleV7KeyBytes sampleV7KeysTextConflated "ixvm-c" == false
+#guard checkV7KeyPin (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1) sampleV7KeysText "ixvm-c" == false
+#guard checkV7KeyPin ByteArray.empty sampleV7KeysText "ixvm-c" == false
+
+/-- Negative control (kernel-checked): sub-floor CDHZ25 queries (`numQueries = 186 < 187`)
+are rejected by `checkV7KeyPin`. -/
+theorem checkV7KeyPin_rejects_subfloor_queries :
+    checkV7KeyPin (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+      sampleV7KeysText "ixvm-c" = false := by
+  decide
+
+/-- Negative control (kernel-checked): empty verifying-key bytes are rejected by `checkV7KeyPin`. -/
+theorem checkV7KeyPin_rejects_empty :
+    checkV7KeyPin ByteArray.empty sampleV7KeysText "ixvm-c" = false := by
+  decide
 
 end IxCC.AiurBackend.ShippedLinkGate

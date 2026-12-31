@@ -35,27 +35,27 @@ def kernelCoreSpecPins : Array SpecHashPin := #[
 weakening or AST drift in the pinned verifiers or V10 policy/QROM definitions). -/
 def checkDeclsPin : SpecHashPin :=
   { declName := `Ix.Kernel.Cached.checkDecls
-    expectedSha256 := "fcf32858c15ce23b5fa46324f10afb42476ad59191eabdecf099a4409f1285ed" }
+    expectedSha256 := "32f3e45babbd6543d4dbcdd3d056f4849fb0774662fa39f58bfc6777b9ab055f" }
 
 def checkBytesStrictPin : SpecHashPin :=
   { declName := `Ix.Kernel.Admission.checkBytesStrict
-    expectedSha256 := "6457d1353eba5c0b1fe4fcb70b54ba61e07c67b36f174fba744b7b382bacbdc5" }
+    expectedSha256 := "c5d41ac48a5a81436a5f6ceb653d298886300e9d0aae153b738c5d5f7d3c3794" }
 
 def verifyCellsGroundedPin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGrounded
-    expectedSha256 := "6c20b8af816906a6b45f27eb970e03e8771f2e363fd62905419b47312ce2a416" }
+    expectedSha256 := "366fc9b6dd60a03f507fac97effdb2a07549f5751e90339cac8215d5322e99c0" }
 
 def verifyCellsGroundedBytesPin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes
-    expectedSha256 := "f4c5d44e65d287039e8bd19e3c9a9b7755b107193951fe45cecf279124ac5cf4" }
+    expectedSha256 := "c48be0fbbada1ad10915c84468d304b20757c557d8b2456c6a0f0dac9e2224e6" }
 
 def verifyCellsGroundedBytesV4Pin : SpecHashPin :=
   { declName := `IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesV4
-    expectedSha256 := "aa26079353e7133a5ae15ba826af03e18b9ceac751ec3329f2965cf800464cef" }
+    expectedSha256 := "2031b4ca51edff46d06f0d07df6a75ddd33d4cafd625d75a986ef259e24fa772" }
 
 def ep1BridgeCellsVerifyPin : SpecHashPin :=
   { declName := `IxCC.Correct.Ep1Bridge.Cells.verify
-    expectedSha256 := "f1cf6b21e333fe0bfd74886a9e9617b2290d8fca8d4ea0e0238b051f17694760" }
+    expectedSha256 := "b21afd152cd9a87b11d0647f632c89175928f07625643d558ece9114a0ce1696" }
 
 def v10BundleSpecPins : Array SpecHashPin := #[
   { declName := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
@@ -70,11 +70,11 @@ def v10QromSpecPin : SpecHashPin :=
 
 def verifyCellsCoreGroundedPin : SpecHashPin :=
   { declName := `IxCC.Argument.V10.verifyCellsCoreGrounded
-    expectedSha256 := "2fdf86ad0e26e854dc6844d0bc4456be73d65fb582c9253ca1d59a6e089bc107" }
+    expectedSha256 := "e7b1dcfba3f243b9a8842dd4f25adf45e32e6927d5710da13d9e90cb796414cb" }
 
 def compileAndFinalizePin : SpecHashPin :=
   { declName := `Ix.CompileM.compileAndFinalize
-    expectedSha256 := "62f4dd8f9511b041b84ddd323e07fe52bb68edebb56623f741eae4cf3f841c14" }
+    expectedSha256 := "fd9cf9a7ec0361ade3b35cd55ae90a2fc9489076d5cdd22ebd7c5badbb454c81" }
 
 def verifyElabV1SpecPins : Array SpecHashPin := #[
   { declName := `Ix.Frontend.VerifyElabV1.verifyPairedElabV1
@@ -82,14 +82,14 @@ def verifyElabV1SpecPins : Array SpecHashPin := #[
   { declName := `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1
     expectedSha256 := "de8a7fc3c48b03190f94e1b80b06cab4cfd1edc72621881f7ecde06c001cff3b" },
   { declName := `Ix.Frontend.VerifyElabV1.validatePairedContextV1
-    expectedSha256 := "0c72234d4212106732b90d7ef6561c25116de9c8e5e24548bee9ca467a2e0c35" }
+    expectedSha256 := "48716c722bfdde43854009d3abf44f78ed663a08495f3fea74e72d942f7a4679" }
 ]
 
 def v7OuterQromSpecPins : Array SpecHashPin := #[
   { declName := `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes
     expectedSha256 := "40402ac61cd333c629f36d9443191b88c247b179b08fad38f8f70b6226104383" },
   { declName := `Ix.Cert.MultiStark.OuterZkCompiled.V7ZkRomHvzkGuarantee
-    expectedSha256 := "9aef521f970bcf5025275d6c80c8bdbe35c8b13e89ae718acf087e5d4d1ccd54" },
+    expectedSha256 := "bc2d5f349b3242d0f40be15bde0cec4b071f468043ae521232a485b9a2ac9b57" },
   { declName := `Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk
     expectedSha256 := "5a5ae0fd8127b5ab4a94c360ecacf1555aa212dd956df6ea3085141948c6333a" }
 ]

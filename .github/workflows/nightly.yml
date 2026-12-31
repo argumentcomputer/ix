@@ -227,6 +227,7 @@ jobs:
             kernel-replay \
             IxCK.Kernel.MainTheorem \
             Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Release06ClosureManifest \
             Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.MultiStark.Audit
@@ -238,6 +239,7 @@ jobs:
           lake env .lake/build/bin/kernel-replay --include-deps --hash-oleans \
             IxCK.Kernel.MainTheorem \
             Ix.Cert.Security.ClosureManifest \
+            Ix.Cert.Release06ClosureManifest \
             Ix.Cert.ProgramBridge.Audit \
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.MultiStark.Audit

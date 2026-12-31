@@ -4770,9 +4770,7 @@ private theorem sq6_splitPath_f1Slow : Modules.splitPath "f1_slow" = ["f1_slow"]
   rfl
 
 /-- Concrete `Modules.Assembly` for `sq6BridgeProgram`. -/
-def sq6BridgeAssembly
-    (hclosed : ([Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true) :
-    Modules.Assembly sq6BridgeProgram where
+def sq6BridgeAssembly : Modules.Assembly sq6BridgeProgram where
   instances := [.mk "Prog" []]
   fragments := {
     values := [{
@@ -4803,6 +4801,8 @@ def sq6BridgeAssembly
           else .error "unused"
         valid := fun _ path name hok => by
           have hsym : (Modules.Ref.mk "Prog" []).symbol = "Prog" := by simp [Modules.Ref.symbol]
+          have hclosed : ([Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true := by
+            simp only [List.contains_cons, Modules.Ref.beq_refl, Bool.true_or]
           cases hE0 : (path == "E0") with
           | true =>
             have hpath : path = "E0" := beq_iff_eq.mp hE0
@@ -4869,9 +4869,8 @@ def sq6BridgeAssembly
     simp [Modules.combine, Modules.append, sq6BridgeWrapGenericProgram]
 
 /-- Concrete `Modules.Selection` resolving `"Prog::f0"` via `NameDenotes.qualified`. -/
-def sq6BridgeSelection
-    (hclosed : ([Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true) :
-    Modules.Selection sq6BridgeProgram (sq6BridgeAssembly hclosed).instances where
+def sq6BridgeSelection :
+    Modules.Selection sq6BridgeProgram sq6BridgeAssembly.instances where
   external := "Prog::f0"
   resolved := {
     target := .mk "Prog" []
@@ -4899,17 +4898,18 @@ def sq6BridgeSelection
             }
           }) rfl rfl .nil rfl)
       rwa [hren] at hq
-    closed := hclosed
+    closed := by
+      change ([Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true
+      simp only [List.contains_cons, Modules.Ref.beq_refl, Bool.true_or]
   }
 
 /-- Module-level Squares 5 → 6 non-vacuity corollary exercising
 `modulesArtifact_physical_all_complete_exact` directly on `sq6BridgeProgram`
 (the real Goldilocks `Modules.Program` containing `"Prog::f0"` + `PtrEqReflect`-wrapped `"Prog::f1"`). -/
 theorem sq6_forward_modules_nonvacuous
-    (hclosed : ([Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true)
-    (hprep : Generic.prepare (sq6BridgeAssembly hclosed).program = .ok sq6BridgeWrapSource) :
+    (hprep : Generic.prepare sq6BridgeAssembly.program = .ok sq6BridgeWrapSource) :
     let prepared : Modules.Prepared sq6BridgeProgram :=
-      ⟨⟨sq6BridgeAssembly hclosed, sq6BridgeWrapSource, hprep⟩, [sq6BridgeSelection hclosed]⟩
+      ⟨⟨sq6BridgeAssembly, sq6BridgeWrapSource, hprep⟩, [sq6BridgeSelection]⟩
     let compiled : ModulesArtifact prepared :=
       ⟨sq6BridgeSpecialized, sq6BridgeGenericArtifact⟩
     let physical : Physical.Prepared compiled.circuit.artifact := sq6BridgePhysical
@@ -4934,7 +4934,7 @@ theorem sq6_forward_modules_nonvacuous
       HeapCells decodedRom encode [.field 42] ∧
       Represents decodedRom [.field 42] (.ptr .field 0) (.ptr .field (encode 0)) := by
   intro prepared compiled physical
-  have hFind : prepared.find? "Prog::f0" = some (sq6BridgeSelection hclosed) := by
+  have hFind : prepared.find? "Prog::f0" = some sq6BridgeSelection := by
     simp [prepared, Modules.Prepared.find?, sq6BridgeSelection]
   have hCap : ([(.field 42 : SourceValue WitnessF)]).length ≤ Fintype.card WitnessF := by
     simp [WitnessF, Aiur.Library.U32.Goldilocks.F, Aiur.Library.U32.Goldilocks.modulus]

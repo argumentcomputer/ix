@@ -227,6 +227,31 @@ private def _guard_64 (_ : Unit) : Bool :=
 private def _guard_65 (_ : Unit) : Bool :=
   expectErr ["verify-exe", "a.out", "--check-ct"]
 
+/-! ## Fail-closed `verify-exe` flags (Mode `0x03`/`0x04` grounded vs `--replay-only`) -/
+
+private def _guard_70 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--root", "main"]
+private def _guard_71 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--grounded", "--root", "main"]
+private def _guard_72 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--stack", "65536"]
+private def _guard_73 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--grounded", "--stack", "65536"]
+private def _guard_74 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--region", "1048576"]
+private def _guard_75 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--grounded", "--region", "1048576"]
+private def _guard_76 (_ : Unit) : Bool :=
+  expectErr ["verify-exe", "a.out", "--equations", "e.json"]
+private def _guard_77 (_ : Unit) : Bool :=
+  expectOk ["verify-exe", "a.out", "--replay-only", "--closure", "c.ixe",
+      "--root", "main", "--stack", "65536", "--region", "1048576"] fun o =>
+    o.effectiveCertLevel == .replayOnly && o.roots == ["main"] &&
+    o.layout.stack == 65536 && o.layout.region == 1048576 && o.layoutGiven
+private def _guard_78 (_ : Unit) : Bool :=
+  (IxCC.Cli.Thread.usage.splitOn "no .ix.cert").length > 1 ||
+    (IxCC.Cli.Thread.usage.splitOn "any .ix.cert").length > 1
+
 
 /-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
 def runChecks : IO (Nat × Nat) := do
@@ -300,6 +325,15 @@ def runChecks : IO (Nat × Nat) := do
   r.check "allow-unpinned-compile-err" (_guard_67 ())
   r.check "allow-unpinned-replay-err" (_guard_68 ())
   r.check "allow-unpinned-cert-err" (_guard_69 ())
+  r.check "verify-exe-root-err" (_guard_70 ())
+  r.check "verify-exe-grounded-root-err" (_guard_71 ())
+  r.check "verify-exe-stack-err" (_guard_72 ())
+  r.check "verify-exe-grounded-stack-err" (_guard_73 ())
+  r.check "verify-exe-region-err" (_guard_74 ())
+  r.check "verify-exe-grounded-region-err" (_guard_75 ())
+  r.check "verify-exe-equations-err" (_guard_76 ())
+  r.check "verify-exe-replay-only-root-layout-ok" (_guard_77 ())
+  r.check "thread-exe-usage-honest-scope" (_guard_78 ())
   r.finish
 
 end IxCCTests.Cli.DefaultsTests

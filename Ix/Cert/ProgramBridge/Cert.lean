@@ -192,7 +192,7 @@ theorem buildFromExport_id {source : Generic.Source Fp} {entry : String}
   unfold buildFromExport at h
   simp only [bind, Except.bind] at h
   repeat (split at h <;> (try (cases h; done)))
-  all_goals (cases h; rfl)
+  cases h; rfl
 
 /-- The callable numbering of a certificate built by `buildExportedOf` is `buildIdOf` of the
 depth bytecode of the execution export. -/
@@ -211,8 +211,10 @@ theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
 /-! ## Per-chip quotient-aware degree-budget certificates -/
 
 /-- Compilation options for per-chip quotient-aware degree-budget builds
-(`Aiur.Trace.compileAndReplayParProgram`), defaulting to the shipped `IxVM-C`
-non-ZK `logBlowup = 2` (`ExtVal3`, per-chip degree budgeting enabled) configuration. -/
+(`Aiur.Trace.compileAndReplayParProgram`). Retains historical v6 `logBlowup = 2`,
+`extDegree = v6ExtDegree` (`ExtVal3`) defaults for backwards-compatible `.ixa` pin replay;
+use `PerChipConfig.v7` / `PerChipConfig.v7Zk` and `PerChipConfig.isV7` (or
+`buildFromExportPerChipV7` / `buildExportedOfPerChipV7`) for Protocol v7 (`lb = 3`, `ExtVal5`). -/
 structure PerChipConfig where
   config : Optimized.Config := {}
   perChipDegreeBudget : Bool := true
@@ -220,6 +222,40 @@ structure PerChipConfig where
   extDegree : Nat := Optimized.DegreeBudget.v6ExtDegree
   isZk : Bool := false
   deriving Repr, BEq
+
+namespace PerChipConfig
+
+/-- Protocol v7 transparent (`Fp^5`, `logBlowup = 3`, `isZk = false`) per-chip configuration. -/
+def v7 (config : Optimized.Config := {}) (perChipDegreeBudget : Bool := true) : PerChipConfig :=
+  { config
+    perChipDegreeBudget
+    logBlowup := 3
+    extDegree := Optimized.DegreeBudget.v7ExtDegree
+    isZk := false }
+
+/-- Protocol v7 zero-knowledge (`Fp^5`, `logBlowup = 3`, `isZk = true`) per-chip configuration. -/
+def v7Zk (config : Optimized.Config := {}) (perChipDegreeBudget : Bool := true) : PerChipConfig :=
+  { config
+    perChipDegreeBudget
+    logBlowup := 3
+    extDegree := Optimized.DegreeBudget.v7ExtDegree
+    isZk := true }
+
+/-- Executable check that a `PerChipConfig` targets Protocol v7 (`ExtVal5` and `logBlowup ≥ 3`). -/
+def isV7 (pCfg : PerChipConfig) : Bool :=
+  pCfg.extDegree == Optimized.DegreeBudget.v7ExtDegree && decide (3 ≤ pCfg.logBlowup)
+
+theorem v7_isV7 (config : Optimized.Config) (perChipDegreeBudget : Bool) :
+    (PerChipConfig.v7 config perChipDegreeBudget).isV7 = true := rfl
+
+theorem v7Zk_isV7 (config : Optimized.Config) (perChipDegreeBudget : Bool) :
+    (PerChipConfig.v7Zk config perChipDegreeBudget).isV7 = true := rfl
+
+/-- Negative control: the historical v6 default `PerChipConfig` (`logBlowup = 2`, `ExtVal3`)
+is explicitly rejected by `PerChipConfig.isV7`. -/
+theorem default_not_isV7 : ({} : PerChipConfig).isV7 = false := rfl
+
+end PerChipConfig
 
 /-- **A per-chip degree-budget certified compilation of `source` at `[entry]`**: pairs a
 `CompiledCertOf source entry id` (whose `compiled : GenericArtifact` carries per-chip
@@ -342,7 +378,7 @@ theorem buildFromCompiled_id {source : Generic.Source Fp} {entry : String}
   unfold buildFromCompiled at h
   simp only [bind, Except.bind] at h
   repeat (split at h <;> (try (cases h; done)))
-  all_goals (cases h; rfl)
+  cases h; rfl
 
 /-- Construct a per-chip quotient-aware degree-budget certificate and its exact per-chip
 population replays from `source`, `entry`, `groups`, and an execution export `exported`
@@ -411,6 +447,55 @@ theorem buildExportedOfPerChip_id {source : Generic.Source Fp} {entry : String}
   · cases h
   rename_i ex hex
   exact ⟨ex, hex, buildFromExportPerChip_id h⟩
+
+/-- Protocol v7 counterpart of `buildFromExportPerChip`: defaults to `PerChipConfig.v7`
+(`logBlowup = 3`, `ExtVal5`) and fails closed unless `pCfg.isV7 = true`, preventing silent
+fallback to historical `ExtVal3` / `logBlowup = 2` configs on v7 builds. -/
+def buildFromExportPerChipV7 (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (exported : Execution.Export Fp)
+    (pCfg : PerChipConfig := PerChipConfig.v7) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOfPerChip source entry id) :=
+  if pCfg.isV7 then
+    buildFromExportPerChip source entry groups exported pCfg
+  else
+    .error s!"buildFromExportPerChipV7: expected Protocol v7 PerChipConfig (extDegree={Optimized.DegreeBudget.v7ExtDegree}, logBlowup>=3), got extDegree={pCfg.extDegree}, logBlowup={pCfg.logBlowup}"
+
+theorem buildFromExportPerChipV7_spec {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {ex : Execution.Export Fp}
+    {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    (h : buildFromExportPerChipV7 source entry groups ex pCfg = .ok ⟨id, pc⟩) :
+    pCfg.isV7 = true ∧
+      buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩ ∧
+      id = buildIdOf (certBytecodeOf pc.cert ex) := by
+  unfold buildFromExportPerChipV7 at h
+  split at h
+  · rename_i hv7
+    exact ⟨hv7, h, buildFromExportPerChip_id h⟩
+  · cases h
+
+/-- Protocol v7 counterpart of `buildExportedOfPerChip`: defaults to `PerChipConfig.v7`
+(`logBlowup = 3`, `ExtVal5`) and fails closed unless `pCfg.isV7 = true`. -/
+def buildExportedOfPerChipV7 (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (pCfg : PerChipConfig := PerChipConfig.v7) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOfPerChip source entry id) :=
+  if pCfg.isV7 then
+    buildExportedOfPerChip source entry groups pCfg
+  else
+    .error s!"buildExportedOfPerChipV7: expected Protocol v7 PerChipConfig (extDegree={Optimized.DegreeBudget.v7ExtDegree}, logBlowup>=3), got extDegree={pCfg.extDegree}, logBlowup={pCfg.logBlowup}"
+
+theorem buildExportedOfPerChipV7_spec {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {pCfg : PerChipConfig}
+    {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
+    (h : buildExportedOfPerChipV7 source entry groups pCfg = .ok ⟨id, pc⟩) :
+    pCfg.isV7 = true ∧
+      buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩ ∧
+      ∃ ex, source.exportExecution [entry] = .ok ex ∧ id = buildIdOf (certBytecodeOf pc.cert ex) := by
+  unfold buildExportedOfPerChipV7 at h
+  split at h
+  · rename_i hv7
+    exact ⟨hv7, h, buildExportedOfPerChip_id h⟩
+  · cases h
 
 /-! ## Certified Vectorized Compilations (`CompiledVectorizedCertOf`) -/
 
@@ -502,5 +587,17 @@ def vectorizedCertInputsOf {source : Generic.Source Fp} {entry : String}
     (ex : Execution.Export Fp) : Except String (List (CircuitInput Fp)) :=
   let bc := certBytecodeOf vcert.base ex
   vectorizedPlanInputs bc (callableIndexOf bc) vcert.vplan
+
+/-- info: 'Ix.Cert.ProgramBridge.buildFromExportPerChipV7_spec' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms buildFromExportPerChipV7_spec
+
+/-- info: 'Ix.Cert.ProgramBridge.buildExportedOfPerChipV7_spec' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms buildExportedOfPerChipV7_spec
 
 end Ix.Cert.ProgramBridge

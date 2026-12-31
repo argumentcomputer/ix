@@ -11,9 +11,10 @@ Fast pure-Lean documentation consistency linter (`lean --run Scripts/CheckDocs.l
    `OuterTiling2Key.outerTiling2`, `Release05.SecurityAudit`, `Release05.ClosureManifest`,
    unqualified `` `IxCCAiur/Frontend/ ``, unqualified `` `docs/trusted-externs.json` ``).
 3. Verifies every cited `Ix.*`, `IxCCAiur.*`, `IxVM_A_Refinement.*`, `IxVM.Refinement.*`,
-   `Refine.EndToEnd.*`, `Cryptix.CertiFRI.*`, and `IxCC.*` theorem / declaration / module name in
-   `docs/claims.md` (and `docs/security.md`) resolves to a real declaration, namespace, or
-   module in the repository's `.lean` files (using namespace-aware declaration parsing).
+   `Refine.EndToEnd.*`, `Cryptix.CertiFRI.*`, `Cryptix.CertiWHIR.*`, `CryptixProofs.*`, and
+   `IxCC.*` theorem / declaration / module name in `docs/claims.md` (and `docs/security.md`)
+   resolves to a real declaration, namespace, or module in the repository's `.lean` files
+   (including `../Cryptix` and `../Cryptix/Proofs`, using namespace-aware declaration parsing).
 
 Optional flag:
 - `--check-claim-policy`: additionally validate cited theorem names in `Ix/Cli/ClaimPolicy.lean`.
@@ -158,6 +159,8 @@ def trackedPrefixes : List String := [
   "IxVM.Refinement.",
   "Refine.EndToEnd.",
   "Cryptix.CertiFRI.",
+  "Cryptix.CertiWHIR.",
+  "CryptixProofs.",
   "IxCC."
 ]
 
@@ -368,9 +371,22 @@ def candidateDirsForIdent (ident : String) : List FilePath :=
       ["../Cryptix/Proofs/CryptixProofs/CertiFRI",
        "../Cryptix/Cryptix/CertiFRI",
        "../Cryptix/Cryptix/CertiFRI/P3"]
+    | "Cryptix" :: "CertiWHIR" :: "P3" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs/CertiWHIR/P3",
+       "../Cryptix/Cryptix/CertiWHIR/P3"]
     | "Cryptix" :: "CertiWHIR" :: _ =>
       ["../Cryptix/Proofs/CryptixProofs/CertiWHIR",
        "../Cryptix/Cryptix/CertiWHIR"]
+    | "CryptixProofs" :: "CertiWHIR" :: "P3" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs/CertiWHIR/P3"]
+    | "CryptixProofs" :: "CertiWHIR" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs/CertiWHIR"]
+    | "CryptixProofs" :: "CertiFRI" :: "P3" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs/CertiFRI/P3"]
+    | "CryptixProofs" :: "CertiFRI" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs/CertiFRI"]
+    | "CryptixProofs" :: _ =>
+      ["../Cryptix/Proofs/CryptixProofs"]
     | "CertiFri" :: "P3" :: _ =>
       ["../Cryptix/Proofs/CryptixProofs/CertiFRI/P3",
        "../Cryptix/Cryptix/CertiFRI/P3"]
@@ -388,7 +404,8 @@ def candidateDirsForIdent (ident : String) : List FilePath :=
     else if ident.startsWith "IxCCAiur." || ident.startsWith "Refine." then ["IxCCAiur/IxCCAiur"]
     else if ident.startsWith "IxVM." || ident.startsWith "IxVM_A_Refinement." then
       ["IxVM_A_Refinement", "IxVM_A/IxVM_A"]
-    else if ident.startsWith "Cryptix." || ident.startsWith "Cryptix.CertiFRI." then
+    else if ident.startsWith "Cryptix." || ident.startsWith "Cryptix.CertiFRI." ||
+        ident.startsWith "Cryptix.CertiWHIR." || ident.startsWith "CryptixProofs." then
       ["../Cryptix/Proofs",
        "../Cryptix/Cryptix"]
     else if ident.startsWith "IxCC." then

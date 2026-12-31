@@ -11,15 +11,21 @@ import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
 import Ix.Cert.MultiStark.OuterClaimPinnedSound
 import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
 import Ix.Cert.MultiStark.OuterZkCompiled
+import Ix.Cert.MultiStark.V7PureVerifierSound
+import Ix.Cert.V7.Params
+import Ix.Cert.Whir.BoundVerifierSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.Aggr.IxVMAAggregateSpec
+import Ix.Cert.Aggr.AggregationV7Sound
 import Ix.Cert.Aggr.RelativizedQrom
 import Ix.Cert.Aggr.V7OuterQromCapstone
 import Ix.HostAdmission.Theorems
+import Ix.HostAdmission.VerifyHostSound
 import Ix.Cert.CompileCorrectProof
 import Ix.Cert.CompileWritten
 import Ix.Cert.Frontend.VerifyElabSound
+import Ix.Cert.IxVMBridge.Displayed
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity
@@ -28,6 +34,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.CellsGroundedBytesSound
 import IxCCCorrect.Ep1Bridge.CellsShipped
+import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 
 /-! Check the CLI's theorem references against the built declarations.
 This complements CheckDocs, which also accepts module names and source files.
@@ -56,6 +63,10 @@ private def theoremReference? (s : String) : Option Name := do
   if short.startsWith "ixVmC2p23_" then
     if base.contains '.' then return base.toName
     return `Ix.Cert.MultiStark.BatchLogDeg23 ++ short.toName
+  if short.startsWith "verifyV7Envelope_" || short.startsWith "verifyV7ZkEnvelope_" ||
+      short.startsWith "verifyBoundWhirV2_" then
+    if base.contains '.' then return base.toName
+    return `Ix.Cert.Aggr.RelativizedQrom ++ short.toName
   if ["IxVM.Refinement.Endpoint.", "Ix.Cert.Aggr.aggregated_root_",
       "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
       (base.startsWith ·) then
@@ -94,28 +105,36 @@ private def binderLine (decl : Name) (localCondition : Bool) (x : Expr) : MetaM 
 -- Do not descend into the *domain* of an implication. Its entire type is
 -- already recorded as one premise. Follow the positive result branches,
 -- including bounds quantified after existentially supplied verifier witnesses.
-private partial def binderLines (decl : Name) (e : Expr) (localCondition := false) :
+private partial def binderLines (decl : Name) (e : Expr) (localCondition := false)
+    (unfolded : NameSet := {}) :
     MetaM (Array String) := do
   let e := e.consumeMData
   if e.isForall then
     return ← forallTelescope e fun xs rest => do
       let lines ← xs.mapM (binderLine decl localCondition)
-      return lines ++ (← binderLines decl rest localCondition)
+      return lines ++ (← binderLines decl rest localCondition unfolded)
   if e.isAppOfArity ``And 2 || e.isAppOfArity ``Or 2 then
-    return (← binderLines decl e.appFn!.appArg! true) ++ (← binderLines decl e.appArg! true)
+    return (← binderLines decl e.appFn!.appArg! true unfolded) ++
+      (← binderLines decl e.appArg! true unfolded)
   if e.isAppOfArity ``Exists 2 then
     if let .lam n ty body bi := e.appArg!.consumeMData then
-      return ← withLocalDecl n bi ty fun x => binderLines decl (body.instantiate1 x) true
+      return ← withLocalDecl n bi ty fun x =>
+        binderLines decl (body.instantiate1 x) true unfolded
   if let .letE n ty v body _ := e then
-    return ← withLetDecl n ty v fun x => binderLines decl (body.instantiate1 x) localCondition
+    return ← withLetDecl n ty v fun x =>
+      binderLines decl (body.instantiate1 x) localCondition unfolded
   -- E.g. compileCorrect : CompileCorrect and circuitComposed : CircuitComposed.
-  -- These names hide the entire statement behind a definition.
-  if !e.isAppOf ``Not then
+  -- These names hide the entire statement behind a definition. Unfold just one
+  -- delta step (`unfoldDefinition?`) instead of full `whnf` so arithmetic bounds
+  -- (e.g. `≤ 1 / 2^355`) are not reduced, and guard against recursive predicates.
+  if !e.isAppOf ``Not && !e.isAppOf ``LE.le && !e.isAppOf ``LT.lt then
     if let some n := e.getAppFn.constName? then
-      if (← getEnv).find? n matches some (.defnInfo _) then
-        let ty ← whnf e
-        if ty.isForall || ty.isAppOf ``Exists || ty.isAppOf ``And || ty.isAppOf ``Or then
-          return ← binderLines decl ty localCondition
+      if !unfolded.contains n then
+        if (← getEnv).find? n matches some (.defnInfo _) then
+          if let some ty ← Meta.unfoldDefinition? e then
+            let ty := ty.headBeta
+            if ty != e && (ty.isForall || ty.isAppOf ``Exists || ty.isAppOf ``And || ty.isAppOf ``Or) then
+              return ← binderLines decl ty localCondition (unfolded.insert n)
   return #[]
 
 private def ranges (ids : Array Nat) : String := Id.run do
@@ -182,7 +201,7 @@ private def inventory (names : NameSet) (full : Bool) : MetaM String := do
     "\n\n## Binder key\n\n```text\n" ++ String.intercalate "\n" key.toList ++ "\n```\n"
 
 set_option maxHeartbeats 0 in
-set_option maxRecDepth 4096 in
+set_option maxRecDepth 8192 in
 run_cmd do
   let env ← getEnv
   let mut checked : NameSet := {}
@@ -199,7 +218,10 @@ run_cmd do
   for required in [`IxVM.Refinement.Endpoint.circuitComposed,
       `Ix.Cert.Aggr.aggregated_root_catalog_sound,
       `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
-      `Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond] do
+      `Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone] do
     unless checked.contains required do
       throwError "Missing CLI coverage for {required}"
   logInfo m!"Resolved {checked.toList.length} CLI theorem citations against compiled declarations"
@@ -278,7 +300,8 @@ run_cmd do
     for (item, pos) in (line.splitOn "`").zipIdx do
       unless pos % 2 == 1 && item.contains '.' && item.toList.all
           (fun c => c.isAlphanum || c == '_' || c == '.') do continue
-      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "Cryptix.CertiFRI.", "Refine."].any
+      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "Cryptix.CertiFRI.",
+          "Cryptix.CertiWHIR.", "CryptixProofs.", "Refine."].any
           (item.startsWith ·) do continue
       let short := (item.splitOn ".").getLast!
       if short.toList.head?.any Char.isLower then
@@ -293,8 +316,24 @@ run_cmd do
           throwError "docs/claims.md cites non-theorem/non-def declaration {item}"
         | none =>
           throwError "docs/claims.md cites missing declaration {item}"
-  unless documented.contains `Ix.Cert.ReaderStreamsTrace.compileCorrect do
-    throwError "Missing compiler theorem from the claims table"
+  for requiredDoc in [`Ix.Cert.ReaderStreamsTrace.compileCorrect,
+      `Ix.Cert.compileWritten_sound_live,
+      `Ix.HostAdmission.VerifyHostSound.replayPure_zero_sound,
+      `Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_qrom128_multi_conditional_uncond,
+      `Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound,
+      `Ix.Cert.Aggr.acceptedAggrTreeV7_sound,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone,
+      `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone,
+      `Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds,
+      `Ix.Cert.Frontend.verifyStandaloneElabV1_sound,
+      `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128,
+      `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128,
+      `Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23] do
+    unless documented.contains requiredDoc do
+      throwError "Missing headline theorem {requiredDoc} from the claims table"
+  unless (env.find? `Ix.Cert.IxVMBridge.ixvm_two_run_soundness_displayed).any (· matches .thmInfo _) do
+    throwError "Missing headline theorem Ix.Cert.IxVMBridge.ixvm_two_run_soundness_displayed"
   logInfo m!"Resolved {documented.toList.length} documented declarations in the theorem table"
   let mut cited := documented
   for n in checked do cited := cited.insert n

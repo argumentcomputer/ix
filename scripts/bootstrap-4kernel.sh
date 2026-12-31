@@ -590,7 +590,9 @@ if [[ "${PROFILE}" == "full" ]]; then
     "IxE2EAudit/AuditEnv.lean" "tier_allowed" \
     Ix.Cert.compileWritten_sound_live \
     Ix.Cert.Frontend.verifyElabProof_e2e_sound \
-    Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
+    Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone \
+    Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone \
+    Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone
 
   verify_closure_4k "e2e_g5_ixnn_e909" "${LEAN_PATH_E2E}" "IxE2EAudit.AuditEnv" \
     "IxE2EAudit/AuditEnv.lean" "tier_allowed" \
@@ -757,10 +759,11 @@ if [[ "${PROFILE}" == "full" ]]; then
   verify_closure_4k "v7_key_fixedroot" "${LEAN_PATH_ROOT}" "Ix.Cert.Aggr.V7OuterQromCapstone" \
     "Ix/Cert/Aggr/V7OuterQromCapstone.lean" "tier_allowed" \
     Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk_true \
-    Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof \
-    Ix.Cert.Aggr.RelativizedQrom.hRoot_zk_of_fixedRootProof \
-    Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128 \
-    Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
+    Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk_specs \
+    Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone \
+    Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone \
+    Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone \
+    Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
 
   verify_closure_4k "ixvm_a" "${LEAN_PATH_ROOT}" "Ix.Cert.Aggr.IxVMAAggregateSpec" \
     "Ix/Cert/Aggr/IxVMAAggregateSpec.lean" "tier_allowed" \

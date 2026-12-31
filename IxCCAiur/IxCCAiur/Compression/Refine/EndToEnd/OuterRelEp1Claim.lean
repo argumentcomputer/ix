@@ -112,7 +112,7 @@ open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.OuterCompiled
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp callableIndexFast)
 open Ix.Cert.Aggr (ixAggrEntry)
@@ -214,7 +214,7 @@ open Refine.EndToEnd.CompiledIxVMOuterEp1Claim
    Ep1Tiling2DeployedShapeMatches ep1Tiling2DeployedShapeMatches
    DeployedTiling2MidHops DeployedTiling2TerminalAligned
    ep1Tiling2OuterClaims_liveClaimHolds_mixed ep1Tiling2OuterClaims_liveClaimHolds_single
-   Blake3CollisionAt ep1OuterClaims_ne_of_ne_no_collision
+   Blake3CollisionAt B2m16First32CollisionAt ep1OuterClaims_ne_of_ne_no_collision
    ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
    verifyEp1ClaimCompactPinned_rejects_unpinned_key
    verifyEp1ClaimBalancedPinned_rejects_unpinned_key
@@ -2172,16 +2172,16 @@ def Ep1SingleHopRelCombinedConclusion
       (digestBytes pinnedAggrCVkDigest) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
-        (_root_.Address.blake3Pure vkV).hash 0
-        (_root_.Address.blake3Pure (encodeKey kA)).hash 0 ∧
+        (_root_.Address.b2m16Pure vkV).hash 0
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash 0 ∧
     ep1Statement claimBytes =
-      ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
+      ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0 claimBytes ∧
     (∀ dO : Digest, vkBytes = encodeKey (keyWith keyO dO) →
       batchClaimsFp (compactSingleOf (keyWith keyO default).compactShape
         (ep1OuterClaims claimBytes) compactBytes).preamble =
         [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-          (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
-           List.ofFn (packDigest8 (_root_.Address.blake3Pure (ep1Statement claimBytes))))] ∧
+          (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
+           List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (ep1Statement claimBytes))))] ∧
       (∀ l : Log ByteAns, (∀ x y, l.dlookup x = some y → keyedDigest x = y) →
         ∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
           Pf.verifyCompactSingleBytesOf G (encodeKey (keyWith keyO dO))
@@ -2215,7 +2215,7 @@ theorem ep1SingleHopRelFrame_of_fixed_ixvm_aggr
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
     (hLeafSound : ∀ bn, IsVmNode kA kV bn →
       VmChildStatementWithCap (2 ^ 39) kA kV sysV TV idxV bn →
       CompiledIxVMLeafValidFullVSet hΩ kA kV idxV bn)
@@ -2317,8 +2317,9 @@ private theorem ep1_claim_1hop_rel_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -2357,7 +2358,7 @@ private theorem ep1_claim_1hop_rel_core
         idxA idxV P hchkA hsA linkA InnerFails := fun InnerFails hImp =>
     ⟨vkBytes, claimBytes, compactBytes, hdec, hpure, hacc, hPlain, hAct,
       ep1OuterClaims_eq_outerCompact claimBytes, ep1OuterClaims_outerClaimOk claimBytes,
-      ep1Allowed_eq_pinned_of_keys hkVPin hkA, ep1Statement_pure_eq claimBytes,
+      ep1Allowed_eq_pinned_of_keys hkVPin hkAB2m16, ep1Statement_pure_eq claimBytes,
       fun dO hvk =>
         ⟨batchClaimsFp_compactSingleOf_ep1OuterClaims_of_kA hkA
           (decodeKey_encodeKey_keyWith hrootO hckO hwO dO) (hvk ▸ hPlain),
@@ -2432,8 +2433,9 @@ theorem ep1_claim_compact_relativized_extract_fixed_ixvm_aggr
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -2456,7 +2458,7 @@ theorem ep1_claim_compact_relativized_extract_fixed_ixvm_aggr
     hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     LO hret hsysO hckO hwO hrootO hkcO preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin
+    hkA hkAB2m16 hkVPin
 
 /-- **1-hop `"balanced"` (`verifyEp1ClaimBalancedPinned`) `ChildKnowledgeAfter`-free relativized-ROM
 extraction corollary** (universe-polymorphic in `u`, zero existential `vA, vV`, covering both
@@ -2519,8 +2521,9 @@ theorem ep1_claim_balanced_relativized_extract_fixed_ixvm_aggr
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -2543,7 +2546,7 @@ theorem ep1_claim_balanced_relativized_extract_fixed_ixvm_aggr
     hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     LO hret hsysO hckO hwO hrootO hkcO preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin
+    hkA hkAB2m16 hkVPin
 
 /-- **Route D `Ep1Bridge`-shaped 1-hop `"compact"` `ChildKnowledgeAfter`-free extraction theorem**
 (literal top-level type `∀ (bs : ByteArray), verifyEp1ClaimCompactPinned bs = true → P`, zero
@@ -2564,11 +2567,11 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
           ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
-        ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
+        ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
         claimBytes = Ix.Claim.ser (.checkEnv ctx root asm) →
         ep1Statement claimBytes =
-          ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0
+          ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0
             (Ix.Claim.ser (.checkEnv ctx root asm))) ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
           (bytes : ByteArray) (roots : List String) (limits : Ix.Kernel.Admission.Limits)
@@ -2633,8 +2636,9 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1SingleHopRelCombinedConclusion "compact" ep1CompactProfile pinnedCompactVkHash bs
           keyO sysO TO preparedA vkV vkA tbl kA kV sysA sysV TA TV idxA idxV P hchkA hsA linkA
@@ -2658,7 +2662,7 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
     hLinked groupsV exV pCfg idV pcV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     fixed keyO sysO TO hkO hdecO hsysO hfixedO hhasO LO hret progA preparedA s hsrc hfind
-    vkA tbl kA sysA TA rootA rootV idxA blob P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    vkA tbl kA sysA TA rootA rootV idxA blob P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   obtain ⟨sysO', hsysO', hckO, hwO, hrootO, hkcO⟩ :=
     outerKeyCheck_implies_imported_hypotheses outerProfile_compact outerPreset_compact
       hkO hdecO hfixedO hhasO
@@ -2667,7 +2671,7 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     LO hret hsysO hckO hwO hrootO hkcO preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-- **Route D `Ep1Bridge`-shaped 1-hop `"balanced"` `ChildKnowledgeAfter`-free extraction theorem**
 (literal top-level type `∀ (bs : ByteArray), verifyEp1ClaimBalancedPinned bs = true → P`, zero
@@ -2688,11 +2692,11 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
           ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
-        ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
+        ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
         claimBytes = Ix.Claim.ser (.checkEnv ctx root asm) →
         ep1Statement claimBytes =
-          ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0
+          ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0
             (Ix.Claim.ser (.checkEnv ctx root asm))) ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
           (bytes : ByteArray) (roots : List String) (limits : Ix.Kernel.Admission.Limits)
@@ -2757,8 +2761,9 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1SingleHopRelCombinedConclusion "balanced" ep1BalancedProfile pinnedBalancedVkHash bs
           keyO sysO TO preparedA vkV vkA tbl kA kV sysA sysV TA TV idxA idxV P hchkA hsA linkA
@@ -2782,7 +2787,7 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
     hLinked groupsV exV pCfg idV pcV idxV vkV kV sysV pkgBytesV srcBytesV pinnedPkgV pinnedVkV
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     fixed keyO sysO TO hkO hdecO hsysO hfixedO hhasO LO hret progA preparedA s hsrc hfind
-    vkA tbl kA sysA TA rootA rootV idxA blob P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    vkA tbl kA sysA TA rootA rootV idxA blob P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   obtain ⟨sysO', hsysO', hckO, hwO, hrootO, hkcO⟩ :=
     outerKeyCheck_implies_imported_hypotheses outerProfile_balanced outerPreset_balanced
       hkO hdecO hfixedO hhasO
@@ -2791,7 +2796,7 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     LO hret hsysO hckO hwO hrootO hkcO preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-! ## Section 5: 4-Hop Stage-1 Pinned Mid-Hop EP1 Claim Extraction (`OuterClaimTiling2Pinned`) -/
 
@@ -2974,7 +2979,7 @@ private theorem ep1Tiling2_rel_extract_transparent_final
     (hLive : ∀ {kA : Key} {dO : Digest} {G : DomainSep.KeyedInput → Digest}
         {claimBytes compactBytes : ByteArray}
         {R_final : Tiling2RootSpec hLast.toCompressWrapNarrowHop.base},
-      (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+      (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
       Pf.verifyCompactSingleBytesOf G (encodeKey (keyWith keyO dO))
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true →
       Ep1Tiling2TerminalRootSpec hLast claimBytes R_final →
@@ -3016,7 +3021,7 @@ private theorem ep1Tiling2_rel_extract_transparent_final
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
     (hLeafSound : ∀ bn, IsVmNode kA kV bn →
       VmChildStatementWithCap (2 ^ 39) kA kV sysV TV idxV bn →
       CompiledIxVMLeafValidFullVSet hΩ kA kV idxV bn)
@@ -3245,14 +3250,14 @@ def Ep1Tiling2RelCombinedConclusion
     outerFixedActiveOk vkBytes compactBytes = true ∧
     outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn pins)
       (ep1Tiling2OuterClaims claimBytes)
-      (_root_.Address.blake3Pure (encodeKey kA)).hash
+      (_root_.AddressV05.blake3Pure (encodeKey kA)).hash
       (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
-        (_root_.Address.blake3Pure vkV).hash 0
-        (_root_.Address.blake3Pure (encodeKey kA)).hash 0 ∧
+        (_root_.Address.b2m16Pure vkV).hash 0
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash 0 ∧
     ep1Statement claimBytes =
-      ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
+      ep1StatementWith (fun b => (_root_.Address.b2m16Pure b).hash) ep1Allowed 0 claimBytes ∧
     (∀ (h : ShippedMixedStrictTransparentHop),
       h.profile = profile →
       h.Pf = PfStrict ∧
@@ -3338,8 +3343,9 @@ private theorem ep1_claim_4hop_rel_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3379,7 +3385,7 @@ private theorem ep1_claim_4hop_rel_core
     intro InnerFails hImp
     refine ⟨vkBytes, claimBytes, compactBytes, hdec, hpure, hacc, hPlain, hStrictAcc, hAct,
       by rw [hpins, hkA]; exact ep1Tiling2OuterClaims_ok claimBytes,
-      ep1Allowed_eq_pinned_of_keys hkVPin hkA, ep1Statement_pure_eq claimBytes, ?_, ?_⟩
+      ep1Allowed_eq_pinned_of_keys hkVPin hkAB2m16, ep1Statement_pure_eq claimBytes, ?_, ?_⟩
     · intro h hprof
       obtain ⟨_, _, k', _, _, _, hdec', _, hw, hck, -, -, -⟩ := outerTiling2KeyCheckPinnedVk_spec h.hk
       rw [h.hdec] at hdec'; cases hdec'
@@ -3489,8 +3495,9 @@ theorem ep1_claim_tiling2_compact_relativized_extract_fixed_ixvm_aggr
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3513,7 +3520,7 @@ theorem ep1_claim_tiling2_compact_relativized_extract_fixed_ixvm_aggr
     hpure hacc hΩ
     hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
-    mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
 
 /-- **4-hop `"balanced-lb5"` (`verifyEp1ClaimTiling2BalancedPinned`) stage-1 pinned mid-hop,
 `ChildKnowledgeAfter`-free relativized-ROM extraction corollary** (universe-polymorphic in `u`). -/
@@ -3571,8 +3578,9 @@ theorem ep1_claim_tiling2_balanced_relativized_extract_fixed_ixvm_aggr
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3595,7 +3603,7 @@ theorem ep1_claim_tiling2_balanced_relativized_extract_fixed_ixvm_aggr
     hpure hacc hΩ
     hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
-    mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
 
 /-- **Route D `Ep1Bridge`-shaped 4-hop `"compact-lb5"` `ChildKnowledgeAfter`-free extraction
 theorem** (literal top-level type `∀ (bs : ByteArray), verifyEp1ClaimTiling2CompactPinned bs = true → P`,
@@ -3674,8 +3682,9 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1Tiling2RelCombinedConclusion "compact-lb5" ep1CompactLb5Profile pinnedTiling2CompactVkHash
           bs mid pins preparedA vkV vkA tbl kA kV sysA sysV TA TV idxA idxV P hchkA hsA linkA
@@ -3695,12 +3704,12 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
   intro hΩ _ _ _ _ _ _ hFrontDrv _ _ _ _ _ _ _ _ _ profileRows _ hLinkDrv hStrict
     _ _ hBind hRunTrans hLinked _ _ _ _ _ _ _ _ _ _ _ _ _ hbV hkV hsV hdecV hfixedV hrootV hpinV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom mid pins hpins hBindPins
-    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact (ep1_claim_tiling2_compact_relativized_extract_fixed_ixvm_aggr
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-- **Route D `Ep1Bridge`-shaped 4-hop `"balanced-lb5"` `ChildKnowledgeAfter`-free extraction
 theorem** (literal top-level type `∀ (bs : ByteArray), verifyEp1ClaimTiling2BalancedPinned bs = true → P`,
@@ -3779,8 +3788,9 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1Tiling2RelCombinedConclusion "balanced-lb5" ep1BalancedLb5Profile pinnedTiling2BalancedVkHash
           bs mid pins preparedA vkV vkA tbl kA kV sysA sysV TA TV idxA idxV P hchkA hsA linkA
@@ -3800,12 +3810,12 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
   intro hΩ _ _ _ _ _ _ hFrontDrv _ _ _ _ _ _ _ _ _ profileRows _ hLinkDrv hStrict
     _ _ hBind hRunTrans hLinked _ _ _ _ _ _ _ _ _ _ _ _ _ hbV hkV hsV hdecV hfixedV hrootV hpinV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom mid pins hpins hBindPins
-    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact (ep1_claim_tiling2_balanced_relativized_extract_fixed_ixvm_aggr
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     mid pins hpins hBindPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-! ### Deployed 4-Hop Shape Specialization (`tools/ep1-tiling2/outer-meta.json`) -/
 
@@ -3891,8 +3901,9 @@ theorem ep1_claim_tiling2_compact_deployed_4hop_relativized_extract_fixed_ixvm_a
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -3917,7 +3928,7 @@ theorem ep1_claim_tiling2_compact_deployed_4hop_relativized_extract_fixed_ixvm_a
       bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
       hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
       deployed.toMid pins hDeployedPins.1 hDeployedPins.2
-      preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+      preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact ⟨h1, h2, h3, h4, h5, h6,
     ⟨ep1Tiling2DeployedShapeMatches, hpEq, hC⟩,
     fun cfg view hashedBlobs refs b₀ entries Dep =>
@@ -3978,8 +3989,9 @@ theorem ep1_claim_tiling2_balanced_deployed_4hop_relativized_extract_fixed_ixvm_
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hprog : _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA)
     (hAggrKey : InnerAggrKeyBound progA kA)
-    (hkA : (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
-    (hkVPin : (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest) :
+    (hkA : (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest)
+    (hkAB2m16 : (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16)
+    (hkVPin : (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16) :
     Ix.Cert.Aggr.FixedIxvmAggregateProgramAstPinned progA = true ∧
     Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned _root_.MultiStark.recursionProgram = true ∧
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -4004,7 +4016,7 @@ theorem ep1_claim_tiling2_balanced_deployed_4hop_relativized_extract_fixed_ixvm_
       bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
       hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
       deployed.toMid pins hDeployedPins.1 hDeployedPins.2
-      preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+      preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact ⟨h1, h2, h3, h4, h5, h6,
     ⟨ep1Tiling2DeployedShapeMatches, hpEq, hC⟩,
     fun cfg view hashedBlobs refs b₀ entries Dep =>
@@ -4088,8 +4100,9 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1Tiling2DeployedRelCombinedConclusion "compact-lb5" ep1CompactLb5Profile
           pinnedTiling2CompactVkHash bs deployed pins preparedA vkV vkA tbl kA kV sysA sysV TA TV
@@ -4111,12 +4124,12 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
   intro hΩ _ _ _ _ _ _ hFrontDrv _ _ _ _ _ _ _ _ _ profileRows _ hLinkDrv hStrict
     _ _ hBind hRunTrans hLinked _ _ _ _ _ _ _ _ _ _ _ _ _ hbV hkV hsV hdecV hfixedV hrootV hpinV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom deployed pins hDeployedPins
-    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact (ep1_claim_tiling2_compact_deployed_4hop_relativized_extract_fixed_ixvm_aggr
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     deployed pins hDeployedPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-- **Route D `Ep1Bridge`-shaped deployed 4-hop `"balanced-lb5"` `ChildKnowledgeAfter`-free
 extraction theorem** (literal top-level type
@@ -4196,8 +4209,9 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
           (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA),
         _root_.MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV = .ok progA →
         InnerAggrKeyBound progA kA →
-        (_root_.Address.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
-        (_root_.Address.blake3Pure vkV).hash = digestBytes pinnedIxvmCVkDigest →
+        (_root_.AddressV05.blake3Pure (encodeKey kA)).hash = digestBytes pinnedAggrCVkDigest →
+        (_root_.Address.b2m16Pure (encodeKey kA)).hash = digest64Bytes pinnedAggrCVkB2m16 →
+        (_root_.Address.b2m16Pure vkV).hash = digest64Bytes pinnedIxvmCVkB2m16 →
         let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
         Ep1Tiling2DeployedRelCombinedConclusion "balanced-lb5" ep1BalancedLb5Profile
           pinnedTiling2BalancedVkHash bs deployed pins preparedA vkV vkA tbl kA kV sysA sysV TA TV
@@ -4219,12 +4233,12 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
   intro hΩ _ _ _ _ _ _ hFrontDrv _ _ _ _ _ _ _ _ _ profileRows _ hLinkDrv hStrict
     _ _ hBind hRunTrans hLinked _ _ _ _ _ _ _ _ _ _ _ _ _ hbV hkV hsV hdecV hfixedV hrootV hpinV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom deployed pins hDeployedPins
-    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkVPin
+    _ preparedA _ hsrc hfind _ _ _ _ _ _ _ _ _ P hchkA hsA linkA hprog hAggrKey hkA hkAB2m16 hkVPin
   exact (ep1_claim_tiling2_balanced_deployed_4hop_relativized_extract_fixed_ixvm_aggr
     bs hbs hΩ hFrontDrv profileRows hLinkDrv hStrict hBind hRunTrans hLinked
     hbV hkV hsV hdecV hfixedV hrootV hpinV hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom
     deployed pins hDeployedPins preparedA hsrc hfind P hchkA hsA linkA hprog hAggrKey
-    hkA hkVPin).2.2.2.2.2.2
+    hkA hkAB2m16 hkVPin).2.2.2.2.2.2
 
 /-! ## Section 6: Non-Vacuity Witnesses, Separation, Negative Controls, & Axiom Guards -/
 
@@ -4700,7 +4714,7 @@ theorem ep1_relativized_rejects_wrong_claim_1hop
       verifyEp1ClaimBalancedPinned bs = false) ∧
     (claimBytes₁ ≠ claimBytes₂ →
       ¬ Blake3CollisionAt (ep1Statement claimBytes₁) (ep1Statement claimBytes₂) →
-      ¬ Blake3CollisionAt claimBytes₁ claimBytes₂ →
+      ¬ B2m16First32CollisionAt claimBytes₁ claimBytes₂ →
       ep1OuterClaims claimBytes₁ ≠ ep1OuterClaims claimBytes₂) :=
   ⟨fun hf => by rw [verifyEp1ClaimCompactPinned_eq]; simp [verifyEp1ClaimCompactPinnedSpec, hdec, hf],
    fun hf => by rw [verifyEp1ClaimBalancedPinned_eq]; simp [verifyEp1ClaimBalancedPinnedSpec, hdec, hf],
@@ -4730,7 +4744,7 @@ theorem ep1_relativized_rejects_wrong_claim_4hop
         Blake3CollisionAt
           (ep1Tiling2HopClaims claimBytes₁ i)
           (ep1Tiling2HopClaims claimBytes₂ i)) ∨
-      Blake3CollisionAt claimBytes₁ claimBytes₂) :=
+      B2m16First32CollisionAt claimBytes₁ claimBytes₂) :=
   ⟨fun hf => by
       rw [verifyEp1ClaimTiling2CompactPinned_eq]
       simp [verifyEp1ClaimTiling2CompactPinnedSpec, hdec, hf],

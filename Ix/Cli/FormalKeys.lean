@@ -385,12 +385,28 @@ def checkAggregationV7Vk (vkBytes : ByteArray) (program : String := aggrV7Progra
     throw (IO.userError s!"the {program} verifying key header vk_digest_64 {hdrVk64} does not match pinned {pin.vkDigest64}")
   return pin
 
+/-- Minimum admissible trace log-height blinding lower bound for Protocol `v7-zk` (`extDegree = 5`),
+matching `Cryptix.CertiFRI.Stark.minZkLogDegree numQueries 5 maxLogArity` and Rust
+`multi_stark::p3_adapter::zk::min_zk_log_degree(numQueries, 5, maxLogArity)`:
+enforces `numQueries * 2 ^ max maxLogArity 1 + 2 * 5 ≤ 2 ^ minLogDegree` (rejecting
+`minLogDegree = 0..11` fail-closed at the pinned `q = 187, mla = 4` parameters). -/
+def v7ZkMinLogDegreeOk (numQueries maxLogArity minLogDegree : Nat) : Bool :=
+  let effLogArity := max maxLogArity 1
+  let reqRows := numQueries * (1 <<< effLogArity) + 2 * 5
+  decide (minLogDegree ≤ 31) && decide (reqRows ≤ (1 <<< minLogDegree))
+
+theorem v7ZkMinLogDegreeOk_rejects_zero : v7ZkMinLogDegreeOk 187 4 0 = false := by decide
+theorem v7ZkMinLogDegreeOk_rejects_eleven : v7ZkMinLogDegreeOk 187 4 11 = false := by decide
+theorem v7ZkMinLogDegreeOk_accepts_twelve : v7ZkMinLogDegreeOk 187 4 12 = true := by decide
+
 /-- Pin-validate dense Protocol `v7-zk` (`layout 9`) verifying-key bytes against
 `tools/formal-aiur.keys` (`#1068` P0-1):
 1. Validates full layout-9 header invariants (`extDeg=5`, `batching=1`, `CDHZ25` floor,
-   `fixed_outer_shape=1`, `randomizer_width>=8`, valid `minLogDegree`).
+   `fixed_outer_shape=1`, `randomizer_width>=8`, `minLogDegree` upper bound).
 2. Checks exact pinned Pure `v7` FRI parameters (`lb=3, cap=0, lfp=8, mla=4, q=187, cpow=0,
-   qpow=28, pinning=1`) and `randomizer_width == 8`.
+   qpow=28, pinning=1`), `randomizer_width == 8`, and the `minLogDegree` blinding lower bound
+   (`v7ZkMinLogDegreeOk q mla minLogDegree`, rejecting `minLogDegree = 0..11` fail-closed)
+   plus `minLogDegree ≤ 24` (`v7MaxLogDegree 3 true`).
 3. Checks `zkVkBytes[6..70)` matches pinned `vk-b2m16 <program>-zk-vk64` (verified against
    circuits inside `V7PureVerifier.decodeV7ZkKey`).
 4. When `vk-b2m16 <program>-zk` is pinned in `tools/formal-aiur.keys`, enforces exact
@@ -412,11 +428,16 @@ def checkAggregationV7ZkVk (zkVkBytes : ByteArray) (program : String := aggrV7Pr
   let qpow := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 82
   let pinning := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 84
   let randW := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 88
+  let minLogDegree := Ix.Cert.V7.KeyValidate.readU16LE zkVkBytes 90
   unless lb == 3 && cap == 0 && lfp == 8 && mla == 4 && q == 187 && cpow == 0 &&
       qpow == 28 && pinning == 1 && randW == 8 do
     throw (IO.userError s!"Protocol v7-zk verifying key for {program} has off-pin parameters \
       (lb={lb}, cap={cap}, lfp={lfp}, mla={mla}, q={q}, cpow={cpow}, qpow={qpow}, \
       pinning={pinning}, randomizerW={randW})")
+  unless v7ZkMinLogDegreeOk q mla minLogDegree && minLogDegree ≤ 24 do
+    let reqRows := q * (1 <<< max mla 1) + 2 * 5
+    throw (IO.userError s!"Protocol v7-zk verifying key for {program} has invalid \
+      minLogDegree={minLogDegree} (need {reqRows} <= 2^minLogDegree and minLogDegree <= 24)")
   let pin ← pinnedV7AggrFor program
   let hdrVk64 := toString (Address.mk (zkVkBytes.extract 6 70))
   unless hdrVk64 == pin.zkVkDigest64 do

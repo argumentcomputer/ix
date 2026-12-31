@@ -1639,7 +1639,77 @@ def unitStructural : IO Unit := do
       match evalEqual (mkProg fMixedGood) (mkProg f') [[0, 0], [0, 1], [0, 2], [1, 0]] with
       | .error e => throw (IO.userError s!"[split-mixed-dispatch-good] {e}")
       | .ok () => pure ()
-  IO.println "  [ok] w32/w8 cross-block forwarding, preheader limit≤len BCE, const-index len≥K hoisting, Perf #1/#2/#4/#7, Fix #1/#4, splitMixedDispatch"
+  -- Positive test: RPO block relabeling eliminates fake non-loop backward edges
+  let fFakeBack : Func :=
+    mkFunc [0] 1 #[
+      { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨2, []⟩ ⟨3, []⟩ },
+      { params := [1], body := #[.assign 2 (.bin .add .w64 (.v 1) (.imm 10))], term := .ret [.v 2] },
+      { params := [], body := #[.assign 3 (.bin .add .w64 (.v 0) (.imm 1))], term := .jump ⟨1, [.v 3]⟩ },
+      { params := [], body := #[.assign 4 (.bin .add .w64 (.v 0) (.imm 2))], term := .jump ⟨1, [.v 4]⟩ }
+    ] "fakeBack"
+  let pFakeBack := mkProg fFakeBack
+  match findRpoRelabelPerm fFakeBack with
+  | none => throw (IO.userError "[relabel-rpo] expected some permutation for fake backward edges")
+  | some perm =>
+      match relabelSite pFakeBack 0 perm with
+      | none => throw (IO.userError "[relabel-rpo] relabelSite rejected valid RPO perm")
+      | some q =>
+          unless q.wellFormed do throw (IO.userError s!"[relabel-rpo] ill-formed: {q.check}")
+          match evalEqual pFakeBack q [[0], [1], [42]] with
+          | .error e => throw (IO.userError s!"[relabel-rpo] {e}")
+          | .ok () => pure ()
+          if (findRpoRelabelPerm q.funcs[0]!).isSome then
+            throw (IO.userError "[relabel-rpo] expected no fake backward edges remaining after relabel")
+  -- Positive test: `brOvf .addC` non-overflow fact (`v0 + 6` ok => `v0 + 2` ok)
+  let pOvfFact := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .brOvf .addC 1 (.v 0) (.imm 6) ⟨1, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[], term := .brOvf .addC 2 (.v 0) (.imm 2) ⟨2, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .add .w64 (.v 1) (.v 2))], term := .ret [.v 3] },
+    { params := [], body := #[], term := .ret [.imm 999], cold := true },
+    { params := [], body := #[], term := .ret [.imm 888], cold := true }
+  ] "ovfFact"
+  expectOk "ovf-ok-facts" pOvfFact [[0], [10], [0xfffffffffffffff9], [0xfffffffffffffffd]]
+    (localCheck := fun q => do
+      let nOvf := (q.funcs[0]!.blocks.filter fun b => b.term matches .brOvf ..).size
+      unless nOvf == 1 do
+        throw s!"expected second brOvf (v0 + 2) folded by v0 + 6 non-overflow fact, got {nOvf} brOvfs")
+  -- Positive test: `(x &&& m) == 0` -> `tz` fusion in `select`
+  let pAndTz := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[
+        .assign 3 (.bin .and .w8 (.v 0) (.imm 128)),
+        .assign 4 (.select .eq .w8 (.v 3) (.imm 0) (.v 1) (.v 2))
+      ]
+      term := .ret [.v 4] }
+  ] "andTz"
+  expectOk "and-tz-select" pAndTz [[0, 10, 20], [127, 10, 20], [128, 10, 20], [255, 10, 20]]
+    (localCheck := fun q => do
+      let hasTz := q.funcs[0]!.blocks.any fun b =>
+        b.body.any fun s => match s with | .assign _ (.select .tz .w8 ..) => true | _ => false
+      unless hasTz do
+        throw s!"expected (x &&& 128) == 0 fused into select.tz.8, got {repr q.funcs[0]!.blocks}")
+  -- Positive test: Collatz-shaped cold diamond guard hoisting with cold outside use
+  let pColdDiam := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.v 0, .v 1, .v 2]⟩ },
+    { params := [3, 4, 5], body := #[], term := .br .eq .w64 (.v 3) (.imm 0) ⟨8, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[.assign 6 (.bin .sub .w64 (.v 3) (.imm 1))],
+      term := .br .tnz .w64 (.v 4) (.imm 2) ⟨5, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[.assign 7 (.bin .shr .w64 (.v 4) (.imm 1))],
+      term := .brOvf .addC 8 (.v 5) (.imm 2) ⟨4, []⟩ ⟨9, []⟩ },
+    { params := [], body := #[], term := .jump ⟨1, [.v 6, .v 7, .v 8]⟩ },
+    { params := [], body := #[],
+      term := .br .ugt .w64 (.v 4) (.imm 0x5555555555555555) ⟨10, []⟩ ⟨6, []⟩ },
+    { params := [], body := #[.assign 9 (.bin .add .w64 (.v 4) (.imm 1))],
+      term := .brOvf .addC 10 (.v 5) (.imm 2) ⟨7, []⟩ ⟨11, []⟩ },
+    { params := [], body := #[], term := .jump ⟨1, [.v 6, .v 9, .v 10]⟩ },
+    { params := [], body := #[], term := .ret [.v 5] },
+    { params := [], body := #[], term := .ret [.v 7], cold := true },
+    { params := [], body := #[], term := .ret [.v 4], cold := true },
+    { params := [], body := #[], term := .ret [.v 9], cold := true }
+  ] "coldDiam"
+  expectOk "cold-diamond-guard-hoist" pColdDiam
+    [[5, 7, 1], [5, 10, 1], [3, 7, 0xfffffffffffffffe], [3, 0x6000000000000000, 1]]
+  IO.println "  [ok] w32/w8 cross-block forwarding, preheader limit≤len BCE, const-index len≥K hoisting, Perf #1/#2/#4/#7, Fix #1/#4, splitMixedDispatch, relabel/ovf-facts/and-tz/cold-diamond"
 
 /-! ## 2. Negative-control unsound mutant suite -/
 
@@ -2000,6 +2070,50 @@ def negativeControls : IO Nat := do
   if (mergeJumpSite pNonLocalParam 0 1 3).isSome then
     throw (IO.userError "[NEGATIVE CONTROL FAILED: nonlocal-param-merge] mergeJumpSite accepted non-local param!")
   count := count + 1
+
+  -- M26: `relabelSite` rejects invalid permutations (non-0 entry, duplicates, wrong length, out-of-range)
+  let pRelabNeg := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.imm 1] },
+    { params := [], body := #[], term := .ret [.imm 2] }
+  ]
+  for badPerm in [[1, 0, 2], [0, 1, 1], [0, 1], [0, 1, 5], []] do
+    if (relabelSite pRelabNeg 0 badPerm).isSome then
+      throw (IO.userError s!"[NEGATIVE CONTROL FAILED: relabel-bad-perm] relabelSite accepted {badPerm}!")
+  count := count + 1
+
+  -- M27: Unsound `brOvf .addC` fold — `v0 + 6` non-overflow does NOT imply `v0 + 8` non-overflow!
+  let pOvfBad := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .brOvf .addC 1 (.v 0) (.imm 6) ⟨1, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[], term := .brOvf .addC 2 (.v 0) (.imm 8) ⟨2, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .add .w64 (.v 1) (.v 2))], term := .ret [.v 3] },
+    { params := [], body := #[], term := .ret [.imm 999], cold := true },
+    { params := [], body := #[], term := .ret [.imm 888], cold := true }
+  ]
+  let m27 := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .brOvf .addC 1 (.v 0) (.imm 6) ⟨1, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 8))], term := .jump ⟨2, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .add .w64 (.v 1) (.v 2))], term := .ret [.v 3] },
+    { params := [], body := #[], term := .ret [.imm 999], cold := true },
+    { params := [], body := #[], term := .ret [.imm 888], cold := true }
+  ]
+  checkMut "ovf-ok-fact-overshoot" pOvfBad m27; count := count + 1
+
+  -- M28: Unsound `(v0 &&& 128) == 0` -> `tnz` polarity flip in `select`
+  let pAndTzNeg := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[
+        .assign 3 (.bin .and .w8 (.v 0) (.imm 128)),
+        .assign 4 (.select .eq .w8 (.v 3) (.imm 0) (.v 1) (.v 2))
+      ]
+      term := .ret [.v 4] }
+  ]
+  let m28 := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[.assign 4 (.select .tnz .w8 (.v 0) (.imm 128) (.v 1) (.v 2))]
+      term := .ret [.v 4] }
+  ]
+  checkMut "and-tz-polarity-flip" pAndTzNeg m28; count := count + 1
 
   pure count
 

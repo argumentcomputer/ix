@@ -39,7 +39,7 @@ private def parseCheck (args : List String) (pred : Options → Bool) : Bool :=
   | .error _ => false
 
 private def zeroAddr64 : String :=
-  "0000000000000000000000000000000000000000000000000000000000000000"
+  toString (Ixon.Address.replicate 0)
 
 /-! ## Option parsing & validation guards -/
 

@@ -29,6 +29,16 @@ def readU16LE (bs : ByteArray) (off : Nat) : Nat :=
 def pushU16LE (bs : ByteArray) (v : Nat) : ByteArray :=
   (bs.push (UInt8.ofNat (v % 256))).push (UInt8.ofNat ((v >>> 8) % 256))
 
+/-- Minimum admissible trace log-height blinding lower bound for Protocol `v7-zk` (`extDegree = 5`),
+matching `Cryptix.CertiFRI.Stark.minZkLogDegree numQueries 5 maxLogArity` and Rust
+`multi_stark::p3_adapter::zk::min_zk_log_degree(numQueries, 5, maxLogArity)`:
+enforces `minLogDegree ≤ 31` and `numQueries * 2 ^ max maxLogArity 1 + 2 * 5 ≤ 2 ^ minLogDegree`
+(giving floor `12` at `q = 187, mla = 4`, rejecting `0..11` fail-closed). -/
+def v7ZkMinLogDegreeOk (numQueries maxLogArity minLogDegree : Nat) : Bool :=
+  let effLogArity := max maxLogArity 1
+  let reqRows := numQueries * (1 <<< effLogArity) + 2 * 5
+  decide (minLogDegree ≤ 31) && decide (reqRows ≤ (1 <<< minLogDegree))
+
 /-- Validate dense Protocol `v7` (`layout 8`, or `layout 9` when `allowZk = true`) verifying-key
 header bytes fail-closed. Explicitly rejects retired Protocol `v6` (`layout 6`/`7`, `extDegree = 3`)
 and non-contractive binary folding (`maxLogArity = 1`). -/
@@ -93,6 +103,10 @@ def validateV7KeyHeader (bytes : ByteArray) (allowZk : Bool := false) : Except S
     let maxZkLogDeg := 32 - logBlowup - 1
     unless minLogDegree ≤ maxZkLogDeg do
       throw s!"Protocol v7-zk verifying key minLogDegree {minLogDegree} exceeds max {maxZkLogDeg}"
+    unless v7ZkMinLogDegreeOk numQueries maxLogArity minLogDegree do
+      let reqRows := numQueries * (1 <<< max maxLogArity 1) + 2 * 5
+      throw s!"Protocol v7-zk verifying key minLogDegree {minLogDegree} below blinding lower bound \
+        (need {reqRows} <= 2^{minLogDegree} for q={numQueries}, mla={maxLogArity})"
   let numCircuits := readU16LE bytes numCircuitsOff
   unless numCircuits > 0 do
     throw "Protocol v7 verifying key contains 0 circuits"
@@ -132,6 +146,42 @@ theorem retired_mla1_rejected :
         |> (pushU16LE · 187) |> (pushU16LE · 0) |> (pushU16LE · 28) |> (pushU16LE · 1)
         |> (pushU16LE · 1))
     (validateV7KeyHeader v7Mla1).isOk = false := by
+  decide
+
+/-- Minimal syntactically valid Pure Protocol `v7-zk` (`layout 9`, `Fp^5`, `lb=3, mla=4, lfp=8,
+q=187, qpow=28, pinning=1, fixedOuterShape=1, randomizerWidth=8`, 1 circuit) verifying-key header
+fixture parameterized by `minLogDegree` for unit tests. -/
+def sampleValidV7ZkVk (minLogDegree : Nat := 12) : ByteArray :=
+  let hdr :=
+    pushU16LE ByteArray.empty 9   -- layout 9 (Protocol v7-zk)
+    |> (pushU16LE · 5)            -- extDegree = 5 (Fp^5)
+    |> (pushU16LE · 1)            -- FriBatching::Tensor
+  let digest64 := ByteArray.mk (Array.replicate 64 0x42)
+  let fri :=
+    pushU16LE ByteArray.empty 3   -- logBlowup = 3
+    |> (pushU16LE · 0)            -- capHeight = 0
+    |> (pushU16LE · 8)            -- logFinalPolyLen = 8
+    |> (pushU16LE · 4)            -- maxLogArity = 4
+    |> (pushU16LE · 187)          -- numQueries = 187
+    |> (pushU16LE · 0)            -- commitPowBits = 0
+    |> (pushU16LE · 28)           -- queryPowBits = 28
+    |> (pushU16LE · 1)            -- stage_1_pinning = 1
+    |> (pushU16LE · 1)            -- fixed_outer_shape = 1
+    |> (pushU16LE · 8)            -- randomizer_width = 8
+    |> (pushU16LE · minLogDegree) -- min_log_degree
+    |> (pushU16LE · 1)            -- numCircuits = 1
+  hdr ++ digest64 ++ fri
+
+theorem sampleValidV7ZkVk_valid_twelve :
+    (validateV7KeyHeader (sampleValidV7ZkVk 12) (allowZk := true)).isOk = true := by
+  decide
+
+theorem v7Zk_minLogDegree_zero_rejected :
+    (validateV7KeyHeader (sampleValidV7ZkVk 0) (allowZk := true)).isOk = false := by
+  decide
+
+theorem v7Zk_minLogDegree_eleven_rejected :
+    (validateV7KeyHeader (sampleValidV7ZkVk 11) (allowZk := true)).isOk = false := by
   decide
 
 end Ix.Cert.V7.KeyValidate

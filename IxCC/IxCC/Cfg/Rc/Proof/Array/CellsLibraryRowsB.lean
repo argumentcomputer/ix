@@ -1023,6 +1023,12 @@ theorem lib_reset_result (facts : CellsFunFacts F bodies P pairs slow)
       (cellsTablesOf_reuse_abi F P pairs slow hge).1 (cellsTablesOf_reuse_abi F P pairs slow hge).2
       tagged slotTagged hfn prog.reuse.isUniqueProc prog.reuse.incProc prog.reuse.decProc
       hneArr hvc hmask (facts.defs source.fn function hlt before.frame.lookup) notWord
+      (fun h => by
+        simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+          ArrayNative.arrOpWrapperId, Option.some.injEq] at h
+        have : ArrayNative.arrReuseBase (layoutOf P) ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2 :=
+          h ▸ hge
+        simp only [ArrayNative.arrReuseBase] at this; omega)
       frameLookup hctor hev' before.frame.bounded hready heap.arr.ordered
       (before.frame.env.withRest _) slotReal before.running callers
       with
@@ -1288,7 +1294,14 @@ theorem lib_reuse_result (facts : CellsFunFacts F bodies P pairs slow)
       (sourceEnv := sourceEnv) (H := H)
       before.frame.lookup cursor (isElidedRcCall_libraryTables _ _ _ _) habi.1 habi.2 slotTagged
       dstTagged hfn halloc hneArr hvc hdefs
-      himmT notWord slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs hden
+      himmT notWord
+      (fun h => by
+        simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+          ArrayNative.arrOpWrapperId, Option.some.injEq] at h
+        have : ArrayNative.arrReuseBase (layoutOf P) ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2 :=
+          h ▸ hge
+        simp only [ArrayNative.arrReuseBase] at this; omega)
+      slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs hden
       hbodyOk hslot hev' before.frame.bounded inv supply before.frame.env xReal before.running
       callers with
     ⟨addresses', mem', bump', slots', lists', cost, after, hd, hlb, hstep, star, cur, rel⟩ |
@@ -1543,7 +1556,19 @@ theorem lib_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow)
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).1
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).2 tagged dstTagged hok
       (prog.runtime.wrapEnsureUniq _) (facts.defs source.fn function hlt before.frame.lookup)
-      notWord frameLookup hasA hc0A hkA heval0 before.frame.bounded hready heap.arr.ordered
+      notWord
+      (fun h => by
+        simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+          ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Option.some.injEq] at h
+        cases (cellsL F P).arrKind source.fn src with
+        | boxed =>
+          simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase,
+            ArrayUniq.elemKindIndex] at h
+          omega
+        | packed pw =>
+          cases pw <;> simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase,
+            ArrayUniq.elemKindIndex] at h <;> omega)
+      frameLookup hasA hc0A hkA heval0 before.frame.bounded hready heap.arr.ordered
       (before.frame.env.withRest _) hreal before.running callers with
     ⟨addresses', mem', bump', slots', lists', cost, after, hd, ready', hkeep,
       kinds, hresK, star, cur, rel⟩ | failed

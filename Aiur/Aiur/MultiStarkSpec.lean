@@ -84,6 +84,10 @@ def goldilocksExtDegree : Nat := 3
 (`ExtVal5`, 128-bit extension-field soundness). -/
 def goldilocksV7ExtDegree : Nat := 5
 
+/-- Default Protocol v7 FRI query count at `logBlowup = 3` (matching the CDHZ25 128-bit PQ
+inner floor `numQueries ≥ 187`). -/
+def goldilocksV7NumQueries : Nat := 187
+
 /-- Symbolic AIR expression matching `multi_stark::expr::Expr<Val>`. -/
 inductive AirExpr (F : Type) where
   | const (value : F)
@@ -1052,6 +1056,41 @@ used for Protocol v7 admission checks alongside `c.userMaxDegree` (which uses `q
 def CompiledCircuit.rawUserMaxDegree (c : CompiledCircuit F) : Nat :=
   c.constraints.foldl (fun acc e => max acc e.rawDegree) 0
 
+/-- Quotient degree from max constraint degree with ZK flag, matching
+`crates/aiur/src/trace/stark/lookup_groups.rs:quotient_degree_from_max`. -/
+def quotientDegreeFromMaxWithZk (maxDeg : Nat) (isZk : Bool) : Nat :=
+  if isZk then nextPow2 (max maxDeg 1) else nextPow2 (max maxDeg 2 - 1)
+
+/-- ZK-aware quotient degree of a compiled circuit (`quotientDegreeFromMaxWithZk`). -/
+def CompiledCircuit.quotientDegreeWithZk {F : Type} (c : CompiledCircuit F) (isZk : Bool) : Nat :=
+  quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk
+
+/-- Protocol v7 admission predicate for a compiled circuit at blowup `2 ^ logBlowup`:
+checks both ZK-aware quotient degree `≤ 2 ^ logBlowup` and raw algebraic user constraint
+degree `≤ 2 ^ logBlowup + 1` (accounting for degree-1 `isTransition` selectors). -/
+def CompiledCircuit.v7Admitted {F : Type} (c : CompiledCircuit F)
+    (logBlowup : Nat) (isZk : Bool := true) : Bool :=
+  decide (c.quotientDegreeWithZk isZk ≤ 2 ^ logBlowup) &&
+    decide (c.rawUserMaxDegree ≤ 2 ^ logBlowup + 1)
+
+theorem CompiledCircuit.v7Admitted_iff {F : Type} (c : CompiledCircuit F)
+    (logBlowup : Nat) (isZk : Bool := true) :
+    c.v7Admitted logBlowup isZk = true ↔
+      c.quotientDegreeWithZk isZk ≤ 2 ^ logBlowup ∧ c.rawUserMaxDegree ≤ 2 ^ logBlowup + 1 := by
+  simp [CompiledCircuit.v7Admitted]
+
+/-- System-wide Protocol v7 admission predicate: every lowered circuit passes `v7Admitted`. -/
+def v7SystemAdmitted {F : Type} (cs : List (CompiledCircuit F))
+    (logBlowup : Nat) (isZk : Bool := true) : Bool :=
+  cs.all (·.v7Admitted logBlowup isZk)
+
+private theorem log2_two_pow_eq (k : Nat) : Nat.log2 (2 ^ k) = k := by
+  have hpos : 2 ^ k ≠ 0 := Nat.ne_of_gt (Nat.two_pow_pos k)
+  have hle : k ≤ Nat.log2 (2 ^ k) := (Nat.le_log2 hpos).mpr le_rfl
+  have hlt : Nat.log2 (2 ^ k) < k + 1 := (Nat.log2_lt hpos).mpr (by
+    rw [Nat.pow_succ]; have := Nat.two_pow_pos k; omega)
+  omega
+
 /-- Compile a `CircuitInput` into its initial `CompiledCircuit` (mirroring
 `System::new` + `graph::compile`: constant-folds constraints, drops zero
 constraints, deduplicates surviving constraints). -/
@@ -1150,23 +1189,46 @@ private def retuneSortedCandidates (numLookups userMax blowup extDegree : Nat)
       (addBalancedCandidate numLookups userMax blowup extDegree degs) byQ1
   byQ2.mergeSort (fun a b => a.1 ≤ b.1)
 
-/-- Lean specification modeled on `crates/aiur/src/trace/stark/lookup_groups.rs:167-273`. -/
+/-- Compute the retuned `(lookups, lookupGroupSize, maxConstraintDegree)` candidate for
+`retune`, returning `none` if `c.rawUserMaxDegree > blowup + 1`, `FftCost.make` fails, or the
+candidate fails `CompiledCircuit.v7Admitted (Nat.log2 blowup) false`. -/
+private def retuneCandidate [Ring F] [DecidableEq F] (c : CompiledCircuit F)
+    (blowup extDegree : Nat) : Option (List (AirLookup F) × Nat × Nat) :=
+  if c.rawUserMaxDegree > blowup + 1 then none
+  else
+    match FftCost.make c.stage2Width c.quotientDegree blowup extDegree with
+    | none => none
+    | some initialCost =>
+        let degs := lookupDegrees c.lookups
+        let sorted := retuneSortedCandidates c.lookups.length c.userMaxDegree blowup extDegree degs
+        let (_, bestGroup, bestOrder) := selectBestCandidate sorted initialCost c.lookupGroupSize
+        let newLookups :=
+          match bestOrder with
+          | none => c.lookups
+          | some order =>
+              letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+              permuteBy c.lookups order
+        let newDegs := lookupDegrees newLookups
+        let newMaxDeg := max c.userMaxDegree (logupMaxDegreeForDegs newDegs bestGroup)
+        let cand : CompiledCircuit F :=
+          { c with
+            lookups := newLookups
+            lookupGroupSize := bestGroup
+            stage2Width := stage2Width newLookups.length bestGroup extDegree
+            constraintCount := c.constraints.length + logupConstraintCount newLookups.length bestGroup extDegree
+            maxConstraintDegree := newMaxDeg }
+        if cand.v7Admitted (Nat.log2 blowup) false then
+          some (newLookups, bestGroup, newMaxDeg)
+        else
+          none
+
+/-- Lean specification modeled on `crates/aiur/src/trace/stark/lookup_groups.rs:167-273`,
+gated by `CompiledCircuit.rawUserMaxDegree` and `CompiledCircuit.v7Admitted`. -/
 def retune [Ring F] [DecidableEq F] (c : CompiledCircuit F) (blowup : Nat)
     (extDegree : Nat := goldilocksExtDegree) : CompiledCircuit F :=
-  match FftCost.make c.stage2Width c.quotientDegree blowup extDegree with
+  match retuneCandidate c blowup extDegree with
   | none => c
-  | some initialCost =>
-      let degs := lookupDegrees c.lookups
-      let sorted := retuneSortedCandidates c.lookups.length c.userMaxDegree blowup extDegree degs
-      let (_, bestGroup, bestOrder) := selectBestCandidate sorted initialCost c.lookupGroupSize
-      let newLookups :=
-        match bestOrder with
-        | none => c.lookups
-        | some order =>
-            letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
-            permuteBy c.lookups order
-      let newDegs := lookupDegrees newLookups
-      let newMaxDeg := max c.userMaxDegree (logupMaxDegreeForDegs newDegs bestGroup)
+  | some (newLookups, bestGroup, newMaxDeg) =>
       { c with
         lookups := newLookups
         lookupGroupSize := bestGroup
@@ -1303,6 +1365,41 @@ private theorem selectBestCandidate_perm {n : Nat} (sorted : List RetuneCandidat
         · exact hxs (q, cost, g, ord) List.mem_cons_self
         · exact hinit
 
+private theorem retuneCandidate_spec [Ring F] [DecidableEq F]
+    {c : CompiledCircuit F} {blowup extDegree : Nat}
+    {newLookups : List (AirLookup F)} {bestGroup newMaxDeg : Nat}
+    (hcand : retuneCandidate c blowup extDegree = some (newLookups, bestGroup, newMaxDeg)) :
+    newLookups.Perm c.lookups ∧
+    ({ c with
+        lookups := newLookups
+        lookupGroupSize := bestGroup
+        stage2Width := stage2Width newLookups.length bestGroup extDegree
+        constraintCount := c.constraints.length + logupConstraintCount newLookups.length bestGroup extDegree
+        maxConstraintDegree := newMaxDeg } : CompiledCircuit F).v7Admitted
+      (Nat.log2 blowup) false = true := by
+  unfold retuneCandidate at hcand
+  split_ifs at hcand with hraw
+  cases hcost : FftCost.make c.stage2Width c.quotientDegree blowup extDegree with
+  | none => rw [hcost] at hcand; cases hcand
+  | some initialCost =>
+      rw [hcost] at hcand
+      dsimp only at hcand
+      split_ifs at hcand with hadm
+      cases hcand
+      refine ⟨?_, hadm⟩
+      have hdegsLen : (lookupDegrees c.lookups).length = c.lookups.length := by
+        simp [lookupDegrees]
+      have hSorted := retuneSortedCandidates_perm (userMax := c.userMaxDegree)
+        (blowup := blowup) (extDegree := extDegree) hdegsLen
+      have hSel := selectBestCandidate_perm _ initialCost c.lookupGroupSize hSorted
+      cases hbo : (selectBestCandidate
+          (retuneSortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
+            (lookupDegrees c.lookups)) initialCost c.lookupGroupSize).2.2 with
+      | none => exact List.Perm.refl _
+      | some order =>
+          letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+          exact permuteBy_perm (hSel order hbo)
+
 /-- **Structural & permutation preservation of `lookup_groups::retune`:**
 `retune` preserves `mainWidth`, `preprocessed`, `constraints`, and replaces
 `lookups` with a genuine `List.Perm` of the original `lookups`. -/
@@ -1313,23 +1410,40 @@ theorem retune_lookups_perm [Ring F] [DecidableEq F]
     (retune c blowup extDegree).preprocessed = c.preprocessed ∧
     (retune c blowup extDegree).constraints = c.constraints := by
   unfold retune
-  cases hcost : FftCost.make c.stage2Width c.quotientDegree blowup extDegree with
+  cases hcand : retuneCandidate c blowup extDegree with
   | none => exact ⟨List.Perm.refl _, rfl, rfl, rfl⟩
-  | some initialCost =>
-      dsimp only
-      have hdegsLen : (lookupDegrees c.lookups).length = c.lookups.length := by
-        simp [lookupDegrees]
-      have hSorted := retuneSortedCandidates_perm (userMax := c.userMaxDegree)
-        (blowup := blowup) (extDegree := extDegree) hdegsLen
-      have hSel := selectBestCandidate_perm _ initialCost c.lookupGroupSize hSorted
-      refine ⟨?_, rfl, rfl, rfl⟩
-      cases hbo : (selectBestCandidate
-          (retuneSortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
-            (lookupDegrees c.lookups)) initialCost c.lookupGroupSize).2.2 with
-      | none => exact List.Perm.refl _
-      | some order =>
-          letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
-          exact permuteBy_perm (hSel order hbo)
+  | some res =>
+      rcases res with ⟨newLookups, bestGroup, newMaxDeg⟩
+      exact ⟨(retuneCandidate_spec hcand).1, rfl, rfl, rfl⟩
+
+/-- `retune` preserves `rawUserMaxDegree` identically because `constraints` are unchanged. -/
+theorem retune_rawUserMaxDegree_eq [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat) :
+    (retune c blowup extDegree).rawUserMaxDegree = c.rawUserMaxDegree := by
+  unfold CompiledCircuit.rawUserMaxDegree
+  rw [(retune_lookups_perm c blowup extDegree).2.2.2]
+
+/-- `retune` preserves `CompiledCircuit.v7Admitted` at `blowup = 2 ^ logBlowup` (non-ZK). -/
+theorem retune_preserves_v7Admitted [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (logBlowup extDegree : Nat)
+    (hadm : c.v7Admitted logBlowup false = true) :
+    (retune c (2 ^ logBlowup) extDegree).v7Admitted logBlowup false = true := by
+  unfold retune
+  cases hcand : retuneCandidate c (2 ^ logBlowup) extDegree with
+  | none => exact hadm
+  | some res =>
+      rcases res with ⟨newLookups, bestGroup, newMaxDeg⟩
+      simpa [log2_two_pow_eq] using (retuneCandidate_spec hcand).2
+
+/-- When `c.rawUserMaxDegree > blowup + 1`, `retune` leaves `c` untouched. -/
+theorem retune_unadmitted_rawDegree_unchanged [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (hgt : c.rawUserMaxDegree > blowup + 1) :
+    retune c blowup extDegree = c := by
+  have hnone : retuneCandidate c blowup extDegree = none := by
+    unfold retuneCandidate
+    simp [hgt]
+  simp [retune, hnone]
 
 /-! ## 4. Algebraic LogUp Equivalence of `lookup_groups::retune` -/
 
@@ -3081,11 +3195,6 @@ def friOpeningBytes (stage2 quotient degree : Nat) (isZk : Bool) (numQueries : N
   let qColBytes := (numQueries + degree) * 8
   stage2 * s2ColBytes + qCols * qColBytes
 
-/-- Quotient degree from max constraint degree with ZK flag, matching
-`crates/aiur/src/trace/stark/lookup_groups.rs:quotient_degree_from_max`. -/
-def quotientDegreeFromMaxWithZk (maxDeg : Nat) (isZk : Bool) : Nat :=
-  if isZk then nextPow2 (max maxDeg 1) else nextPow2 (max maxDeg 2 - 1)
-
 /-- Policy-aware FFT + FRI opening cost tuple matching
 `crates/aiur/src/trace/stark/lookup_groups.rs:FftCost`. -/
 structure FriFftCost where
@@ -3234,31 +3343,56 @@ private def retunePolicySortedCandidates (numLookups userMax blowup extDegree : 
       (addBalancedPolicyCandidate numLookups userMax blowup extDegree isZk numQueries friWeight degs) byQ1
   byQ2.mergeSort (fun a b => a.1 ≤ b.1)
 
-/-- Exact Lean mirror of `crates/aiur/src/trace/stark/lookup_groups.rs:retune_with_policy`.
+/-- Compute the policy-retuned `(lookups, lookupGroupSize, maxConstraintDegree)` candidate for
+`retuneWithPolicy`, returning `none` if `c.rawUserMaxDegree > blowup + 1`, `makePolicyCost` fails,
+or the candidate fails `CompiledCircuit.v7Admitted (Nat.log2 blowup) isZk`. -/
+private def retunePolicyCandidate {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    Option (List (AirLookup F) × Nat × Nat) :=
+  if c.rawUserMaxDegree > blowup + 1 then none
+  else
+    let friWeight := policy.friOpWeight
+    match makePolicyCost c.stage2Width (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+        blowup extDegree isZk numQueries friWeight with
+    | none => none
+    | some initialCost =>
+        let degs := lookupDegrees c.lookups
+        let sorted := retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
+          isZk numQueries friWeight degs
+        let (_, bestGroup, bestOrder) :=
+          selectBestPolicyCandidate friWeight sorted initialCost c.lookupGroupSize
+        let newLookups :=
+          match bestOrder with
+          | none => c.lookups
+          | some order =>
+              letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+              permuteBy c.lookups order
+        let newDegs := lookupDegrees newLookups
+        let newMaxDeg := max c.userMaxDegree (logupMaxDegreeForDegs newDegs bestGroup)
+        let cand : CompiledCircuit F :=
+          { c with
+            lookups := newLookups
+            lookupGroupSize := bestGroup
+            stage2Width := stage2Width newLookups.length bestGroup extDegree
+            constraintCount := c.constraints.length + logupConstraintCount newLookups.length bestGroup extDegree
+            maxConstraintDegree := newMaxDeg }
+        if cand.v7Admitted (Nat.log2 blowup) isZk then
+          some (newLookups, bestGroup, newMaxDeg)
+        else
+          none
+
+/-- Exact Lean mirror of `crates/aiur/src/trace/stark/lookup_groups.rs:retune_with_policy`,
+gated by `CompiledCircuit.rawUserMaxDegree` and `CompiledCircuit.v7Admitted`.
 Supports `LookupGroupPolicy.fftDominance` (exact legacy `retune`) as well as
 `LookupGroupPolicy.friAware` and `LookupGroupPolicy.friAwareWeighted`. -/
 def retuneWithPolicy {F : Type} [Ring F] [DecidableEq F] (c : CompiledCircuit F) (blowup : Nat)
     (extDegree : Nat := goldilocksExtDegree)
     (isZk : Bool := false) (numQueries : Nat := 128)
     (policy : LookupGroupPolicy := .fftDominance) : CompiledCircuit F :=
-  let friWeight := policy.friOpWeight
-  match makePolicyCost c.stage2Width (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
-      blowup extDegree isZk numQueries friWeight with
+  match retunePolicyCandidate c blowup extDegree isZk numQueries policy with
   | none => c
-  | some initialCost =>
-      let degs := lookupDegrees c.lookups
-      let sorted := retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
-        isZk numQueries friWeight degs
-      let (_, bestGroup, bestOrder) :=
-        selectBestPolicyCandidate friWeight sorted initialCost c.lookupGroupSize
-      let newLookups :=
-        match bestOrder with
-        | none => c.lookups
-        | some order =>
-            letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
-            permuteBy c.lookups order
-      let newDegs := lookupDegrees newLookups
-      let newMaxDeg := max c.userMaxDegree (logupMaxDegreeForDegs newDegs bestGroup)
+  | some (newLookups, bestGroup, newMaxDeg) =>
       { c with
         lookups := newLookups
         lookupGroupSize := bestGroup
@@ -3385,6 +3519,49 @@ private theorem selectBestPolicyCandidate_perm {n friWeight : Nat}
         · exact hxs (q, cost, g, ord) List.mem_cons_self
         · exact hinit
 
+private theorem retunePolicyCandidate_spec {F : Type} [Ring F] [DecidableEq F]
+    {c : CompiledCircuit F} {blowup extDegree : Nat}
+    {isZk : Bool} {numQueries : Nat} {policy : LookupGroupPolicy}
+    {newLookups : List (AirLookup F)} {bestGroup newMaxDeg : Nat}
+    (hcand : retunePolicyCandidate c blowup extDegree isZk numQueries policy =
+      some (newLookups, bestGroup, newMaxDeg)) :
+    newLookups.Perm c.lookups ∧
+    ({ c with
+        lookups := newLookups
+        lookupGroupSize := bestGroup
+        stage2Width := stage2Width newLookups.length bestGroup extDegree
+        constraintCount := c.constraints.length + logupConstraintCount newLookups.length bestGroup extDegree
+        maxConstraintDegree := newMaxDeg } : CompiledCircuit F).v7Admitted
+      (Nat.log2 blowup) isZk = true := by
+  unfold retunePolicyCandidate at hcand
+  split_ifs at hcand with hraw
+  dsimp only at hcand
+  cases hcost : makePolicyCost c.stage2Width
+      (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
+      blowup extDegree isZk numQueries policy.friOpWeight with
+  | none => rw [hcost] at hcand; cases hcand
+  | some initialCost =>
+      rw [hcost] at hcand
+      dsimp only at hcand
+      split_ifs at hcand with hadm
+      cases hcand
+      refine ⟨?_, hadm⟩
+      have hdegsLen : (lookupDegrees c.lookups).length = c.lookups.length := by
+        simp [lookupDegrees]
+      have hSorted := retunePolicySortedCandidates_perm (userMax := c.userMaxDegree)
+        (blowup := blowup) (extDegree := extDegree)
+        (isZk := isZk) (numQueries := numQueries) (friWeight := policy.friOpWeight) hdegsLen
+      have hSel := selectBestPolicyCandidate_perm (friWeight := policy.friOpWeight)
+        _ initialCost c.lookupGroupSize hSorted
+      cases hbo : (selectBestPolicyCandidate policy.friOpWeight
+          (retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
+            isZk numQueries policy.friOpWeight (lookupDegrees c.lookups))
+          initialCost c.lookupGroupSize).2.2 with
+      | none => exact List.Perm.refl _
+      | some order =>
+          letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
+          exact permuteBy_perm (hSel order hbo)
+
 /-- **Structural & permutation preservation of `lookup_groups::retune_with_policy`:**
 For any `LookupGroupPolicy` (`fftDominance`, `friAware`, `friAwareWeighted`), `isZk`,
 and `numQueries`, `retuneWithPolicy` preserves `mainWidth`, `preprocessed`, `constraints`,
@@ -3397,29 +3574,45 @@ theorem retuneWithPolicy_lookups_perm {F : Type} [Ring F] [DecidableEq F]
     (retuneWithPolicy c blowup extDegree isZk numQueries policy).preprocessed = c.preprocessed ∧
     (retuneWithPolicy c blowup extDegree isZk numQueries policy).constraints = c.constraints := by
   unfold retuneWithPolicy
-  dsimp only
-  cases hcost : makePolicyCost c.stage2Width
-      (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
-      blowup extDegree isZk numQueries policy.friOpWeight with
+  cases hcand : retunePolicyCandidate c blowup extDegree isZk numQueries policy with
   | none => exact ⟨List.Perm.refl _, rfl, rfl, rfl⟩
-  | some initialCost =>
-      dsimp only
-      have hdegsLen : (lookupDegrees c.lookups).length = c.lookups.length := by
-        simp [lookupDegrees]
-      have hSorted := retunePolicySortedCandidates_perm (userMax := c.userMaxDegree)
-        (blowup := blowup) (extDegree := extDegree)
-        (isZk := isZk) (numQueries := numQueries) (friWeight := policy.friOpWeight) hdegsLen
-      have hSel := selectBestPolicyCandidate_perm (friWeight := policy.friOpWeight)
-        _ initialCost c.lookupGroupSize hSorted
-      refine ⟨?_, rfl, rfl, rfl⟩
-      cases hbo : (selectBestPolicyCandidate policy.friOpWeight
-          (retunePolicySortedCandidates c.lookups.length c.userMaxDegree blowup extDegree
-            isZk numQueries policy.friOpWeight (lookupDegrees c.lookups))
-          initialCost c.lookupGroupSize).2.2 with
-      | none => exact List.Perm.refl _
-      | some order =>
-          letI : Inhabited (AirLookup F) := ⟨⟨.const 0, []⟩⟩
-          exact permuteBy_perm (hSel order hbo)
+  | some res =>
+      rcases res with ⟨newLookups, bestGroup, newMaxDeg⟩
+      exact ⟨(retunePolicyCandidate_spec hcand).1, rfl, rfl, rfl⟩
+
+/-- `retuneWithPolicy` preserves `rawUserMaxDegree` identically because `constraints` are unchanged. -/
+theorem retuneWithPolicy_rawUserMaxDegree_eq {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy) :
+    (retuneWithPolicy c blowup extDegree isZk numQueries policy).rawUserMaxDegree =
+      c.rawUserMaxDegree := by
+  unfold CompiledCircuit.rawUserMaxDegree
+  rw [(retuneWithPolicy_lookups_perm c blowup extDegree isZk numQueries policy).2.2.2]
+
+/-- `retuneWithPolicy` preserves `CompiledCircuit.v7Admitted` at `blowup = 2 ^ logBlowup`. -/
+theorem retuneWithPolicy_preserves_v7Admitted {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (logBlowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy)
+    (hadm : c.v7Admitted logBlowup isZk = true) :
+    (retuneWithPolicy c (2 ^ logBlowup) extDegree isZk numQueries policy).v7Admitted
+      logBlowup isZk = true := by
+  unfold retuneWithPolicy
+  cases hcand : retunePolicyCandidate c (2 ^ logBlowup) extDegree isZk numQueries policy with
+  | none => exact hadm
+  | some res =>
+      rcases res with ⟨newLookups, bestGroup, newMaxDeg⟩
+      simpa [log2_two_pow_eq] using (retunePolicyCandidate_spec hcand).2
+
+/-- When `c.rawUserMaxDegree > blowup + 1`, `retuneWithPolicy` leaves `c` untouched. -/
+theorem retuneWithPolicy_unadmitted_rawDegree_unchanged {F : Type} [Ring F] [DecidableEq F]
+    (c : CompiledCircuit F) (blowup extDegree : Nat)
+    (isZk : Bool) (numQueries : Nat) (policy : LookupGroupPolicy)
+    (hgt : c.rawUserMaxDegree > blowup + 1) :
+    retuneWithPolicy c blowup extDegree isZk numQueries policy = c := by
+  have hnone : retunePolicyCandidate c blowup extDegree isZk numQueries policy = none := by
+    unfold retunePolicyCandidate
+    simp [hgt]
+  simp [retuneWithPolicy, hnone]
 
 /-- **Headline LogUp Equivalence of `lookup_groups::retune_with_policy` (per-circuit):**
 For any `LookupGroupPolicy` (including `LookupGroupPolicy.friAware`), `isZk`, and
@@ -3663,10 +3856,7 @@ theorem retuneWithPolicy_metadata_eq {F : Type} [Ring F] [DecidableEq F]
       (retuneWithPolicy c blowup extDegree isZk numQueries policy).name = c.name ∧
       (retuneWithPolicy c blowup extDegree isZk numQueries policy).userMaxDegree = c.userMaxDegree := by
     unfold retuneWithPolicy
-    dsimp only
-    cases makePolicyCost c.stage2Width
-        (quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk)
-        blowup extDegree isZk numQueries policy.friOpWeight <;> exact ⟨rfl, rfl⟩
+    cases retunePolicyCandidate c blowup extDegree isZk numQueries policy <;> exact ⟨rfl, rfl⟩
   exact ⟨hmeta.1, h.2.1, h.2.2.1, congrArg PreprocessedShape.width h.2.2.1,
     congrArg PreprocessedShape.height h.2.2.1, h.2.2.2, hmeta.2, h.1⟩
 
@@ -3693,7 +3883,7 @@ theorem retuneWithPolicy_vs_retune_metadata {F : Type} [Ring F] [DecidableEq F]
   have hrmeta : (retune c blowup extDegree).name = c.name ∧
       (retune c blowup extDegree).userMaxDegree = c.userMaxDegree := by
     unfold retune
-    cases FftCost.make c.stage2Width c.quotientDegree blowup extDegree <;> exact ⟨rfl, rfl⟩
+    cases retuneCandidate c blowup extDegree <;> exact ⟨rfl, rfl⟩
   exact ⟨hp.1.trans hrmeta.1.symm, hp.2.1.trans hr.2.1.symm, hp.2.2.1.trans hr.2.2.1.symm,
     hp.2.2.2.2.2.1.trans hr.2.2.2.symm, hp.2.2.2.2.2.2.1.trans hrmeta.2.symm,
     hp.2.2.2.2.2.2.2.trans hr.1.symm⟩
@@ -3847,29 +4037,79 @@ theorem lowerFullSystemWithPolicy_forall₂_lowerFullSystem {F : Type} [Field F]
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemWithPolicy_forall₂_lowerFullSystem
 
-/-- ZK-aware quotient degree of a compiled circuit (`quotientDegreeFromMaxWithZk`). -/
-def CompiledCircuit.quotientDegreeWithZk {F : Type} (c : CompiledCircuit F) (isZk : Bool) : Nat :=
-  quotientDegreeFromMaxWithZk c.maxConstraintDegree isZk
-
-/-- Protocol v7 admission predicate for a compiled circuit at blowup `2 ^ logBlowup`:
-checks both ZK-aware quotient degree `≤ 2 ^ logBlowup` and raw algebraic user constraint
-degree `≤ 2 ^ logBlowup + 1` (accounting for degree-1 `isTransition` selectors). -/
-def CompiledCircuit.v7Admitted {F : Type} (c : CompiledCircuit F)
-    (logBlowup : Nat) (isZk : Bool := true) : Bool :=
-  decide (c.quotientDegreeWithZk isZk ≤ 2 ^ logBlowup) &&
-    decide (c.rawUserMaxDegree ≤ 2 ^ logBlowup + 1)
-
 /-- Protocol v7 full-system lowering specialization: quintic extension `goldilocksV7ExtDegree = 5`,
-zero-knowledge quotient degree (`isZk = true`), and FRI-aware lookup grouping (`.friAware`). -/
+zero-knowledge quotient degree (`isZk = true`), CDHZ25 `lb=3` query floor
+`goldilocksV7NumQueries = 187`, and FRI-aware lookup grouping (`.friAware`). -/
 def lowerFullSystemV7 {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
     {id : String → Except String Nat}
     (callableId : String → Nat) (plan : Grouping.Plan source id)
     (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
     (logBlowup : Nat := 3) (segmented : Bool := true)
-    (romLayout : RomLayout := .vectorized) (numQueries : Nat := 128) :
+    (romLayout : RomLayout := .vectorized) (numQueries : Nat := goldilocksV7NumQueries) :
     List (CompiledCircuit F) :=
   lowerFullSystemWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
     goldilocksV7ExtDegree romLayout true numQueries .friAware
+
+/-- Fail-closed Protocol v7 full-system lowering: lowers via `lowerFullSystemV7` and rejects
+unless every lowered circuit satisfies `CompiledCircuit.v7Admitted logBlowup true` (both
+ZK quotient degree `≤ 2 ^ logBlowup` and raw algebraic user constraint degree `≤ 2 ^ logBlowup + 1`). -/
+def lowerFullSystemV7Checked {F : Type} [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat := 3) (segmented : Bool := true)
+    (romLayout : RomLayout := .vectorized) (numQueries : Nat := goldilocksV7NumQueries) :
+    Except String (List (CompiledCircuit F)) :=
+  let cs := lowerFullSystemV7 callableId plan fixedMaps romWidths logBlowup segmented
+    romLayout numQueries
+  if v7SystemAdmitted cs logBlowup true then
+    .ok cs
+  else
+    .error s!"Protocol v7 admission rejected lowered circuit(s) at logBlowup={logBlowup}"
+
+theorem lowerFullSystemV7Checked_ok_iff {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (romLayout : RomLayout) (numQueries : Nat)
+    (cs : List (CompiledCircuit F)) :
+    lowerFullSystemV7Checked callableId plan fixedMaps romWidths logBlowup segmented
+        romLayout numQueries = .ok cs ↔
+      cs = lowerFullSystemV7 callableId plan fixedMaps romWidths logBlowup segmented
+        romLayout numQueries ∧
+      ∀ c ∈ cs, c.v7Admitted logBlowup true = true := by
+  unfold lowerFullSystemV7Checked v7SystemAdmitted
+  dsimp only
+  split_ifs with h
+  · rw [List.all_eq_true] at h
+    constructor
+    · intro hok; cases hok; exact ⟨rfl, h⟩
+    · rintro ⟨rfl, _⟩; rfl
+  · constructor
+    · intro hok; cases hok
+    · rintro ⟨rfl, hall⟩
+      exact absurd (List.all_eq_true.mpr hall) h
+
+/-- Every circuit emitted by `lowerFullSystemV7` satisfies `v7Admitted logBlowup true` whenever
+every pre-retune compiled circuit input satisfies `v7Admitted logBlowup true`. -/
+theorem lowerFullSystemV7_v7Admitted_of_inputs {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (romLayout : RomLayout) (numQueries : Nat)
+    (hinps : ∀ inp ∈ (lowerPlanFunctionsOrdered callableId plan ++
+        lowerFixedTables (F := F) fixedMaps logBlowup ++
+        lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout),
+      (compileCircuit inp goldilocksV7ExtDegree).v7Admitted logBlowup true = true) :
+    v7SystemAdmitted
+      (lowerFullSystemV7 callableId plan fixedMaps romWidths logBlowup segmented romLayout numQueries)
+      logBlowup true = true := by
+  unfold v7SystemAdmitted lowerFullSystemV7 lowerFullSystemWithPolicy
+  rw [List.all_eq_true]
+  intro c hc
+  obtain ⟨inp, hinp, rfl⟩ := List.mem_map.mp hc
+  exact retuneWithPolicy_preserves_v7Admitted (compileCircuit inp goldilocksV7ExtDegree)
+    logBlowup goldilocksV7ExtDegree true numQueries .friAware (hinps inp hinp)
 
 /-- Pointwise metadata & lookup-permutation equivalence between `lowerFullSystemV7`
 and `lowerFullSystem` at `goldilocksV7ExtDegree`. -/
@@ -3892,6 +4132,87 @@ theorem lowerFullSystemV7_forall₂_lowerFullSystem {F : Type} [Field F] [Decida
   lowerFullSystemWithPolicy_forall₂_lowerFullSystem callableId plan fixedMaps romWidths
     logBlowup segmented goldilocksV7ExtDegree romLayout true numQueries .friAware
 
+/-! ### Protocol v7 Admission Controls (Positive & Adversarial Negative Witnesses) -/
+
+section V7AdmissionControls
+
+private def airPow (e : AirExpr Library.U32.Goldilocks.F) : Nat → AirExpr Library.U32.Goldilocks.F
+  | 0 => .const 1
+  | 1 => e
+  | n + 1 => .mul e (airPow e n)
+
+/-- Adversarial constraint `isTransition * isTransition * x^8`: quotient-effective degree is `8`
+(`quotientDegreeWithZk true = 8 ≤ 2 ^ 3`), yet raw algebraic degree is `10 > 2 ^ 3 + 1 = 9`. -/
+private def advRawTransitionInput : CircuitInput Library.U32.Goldilocks.F :=
+  let x : AirExpr Library.U32.Goldilocks.F := .main 0
+  let bad : AirExpr Library.U32.Goldilocks.F := .mul (.mul .isTransition .isTransition) (airPow x 8)
+  let lp : AirLookup Library.U32.Goldilocks.F := AirLookup.push (.main 0) [.main 0]
+  { name := "adv_raw_transition"
+    mainWidth := 1
+    constraints := [bad]
+    lookups := List.replicate 12 lp
+    lookupGroupSize := 1 }
+
+/-- **Negative control (`rawUserMaxDegree` overflow):** `isTransition^2 * x^8` fits the ZK
+quotient degree (`8 ≤ 8`) at `logBlowup = 3`, yet `v7Admitted 3 true = false` rejects it,
+both `retune` and `retuneWithPolicy` refuse to retune it, and `v7SystemAdmitted` rejects it. -/
+theorem v7Admitted_negative_raw_transition_overflow :
+    let c := compileCircuit advRawTransitionInput goldilocksV7ExtDegree
+    c.quotientDegreeWithZk true = 8 ∧
+    c.rawUserMaxDegree = 10 ∧
+    c.v7Admitted 3 true = false ∧
+    retune c 8 goldilocksV7ExtDegree = c ∧
+    retuneWithPolicy c 8 goldilocksV7ExtDegree true goldilocksV7NumQueries .friAware = c ∧
+    v7SystemAdmitted [c] 3 true = false := by
+  dsimp only
+  set c := compileCircuit advRawTransitionInput goldilocksV7ExtDegree
+  have h1 : c.quotientDegreeWithZk true = 8 := by decide
+  have h2 : c.rawUserMaxDegree = 10 := by decide
+  have h3 : c.v7Admitted 3 true = false := by decide
+  have hgt : c.rawUserMaxDegree > 8 + 1 := by omega
+  have h4 : retune c 8 goldilocksV7ExtDegree = c :=
+    retune_unadmitted_rawDegree_unchanged c 8 goldilocksV7ExtDegree hgt
+  have h5 : retuneWithPolicy c 8 goldilocksV7ExtDegree true goldilocksV7NumQueries .friAware = c :=
+    retuneWithPolicy_unadmitted_rawDegree_unchanged c 8 goldilocksV7ExtDegree true
+      goldilocksV7NumQueries .friAware hgt
+  have h6 : v7SystemAdmitted [c] 3 true = false := by decide
+  exact ⟨h1, h2, h3, h4, h5, h6⟩
+
+/-- **Negative control (ZK quotient overflow):** `x^9` passes non-ZK `logBlowup = 3` (`q = 8`),
+yet fails ZK `v7Admitted 3 true = false` (`quotientDegreeWithZk true = 16 > 8`). -/
+theorem v7Admitted_negative_zk_quotient_overflow :
+    let inp : CircuitInput Library.U32.Goldilocks.F :=
+      { name := "adv_zk_deg9", mainWidth := 1, constraints := [airPow (.main 0) 9] }
+    let c := compileCircuit inp goldilocksV7ExtDegree
+    c.quotientDegreeWithZk false = 8 ∧
+    c.quotientDegreeWithZk true = 16 ∧
+    c.v7Admitted 3 false = true ∧
+    c.v7Admitted 3 true = false := by
+  decide
+
+/-- **Positive witness (ROM transition constraint):** `isTransition * mainNext(1) * (main(1) - 1)`
+has `rawUserMaxDegree = 3 ≤ 9` and `quotientDegreeWithZk true = 2 ≤ 8`, passing `v7Admitted 3 true`
+both before and after `retuneWithPolicy` at `goldilocksV7ExtDegree = 5, goldilocksV7NumQueries = 187`. -/
+theorem v7Admitted_positive_rom_transition :
+    let inp : CircuitInput Library.U32.Goldilocks.F := lowerScalarRomCircuit 1 true
+    let c := compileCircuit inp goldilocksV7ExtDegree
+    let r := retuneWithPolicy c 8 goldilocksV7ExtDegree true goldilocksV7NumQueries .friAware
+    c.rawUserMaxDegree = 3 ∧
+    c.v7Admitted 3 true = true ∧
+    r.v7Admitted 3 true = true := by
+  dsimp only
+  set c := compileCircuit (lowerScalarRomCircuit (F := Library.U32.Goldilocks.F) 1 true)
+    goldilocksV7ExtDegree
+  have h1 : c.rawUserMaxDegree = 3 := by decide
+  have h2 : c.v7Admitted 3 true = true := by decide
+  have h3 : (retuneWithPolicy c (2 ^ 3) goldilocksV7ExtDegree true goldilocksV7NumQueries
+      .friAware).v7Admitted 3 true = true :=
+    retuneWithPolicy_preserves_v7Admitted c 3 goldilocksV7ExtDegree true
+      goldilocksV7NumQueries .friAware h2
+  exact ⟨h1, h2, h3⟩
+
+end V7AdmissionControls
+
 /-- info: 'Aiur.MultiStarkSpec.AirExpr.quotientDegree_le_rawDegree' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AirExpr.quotientDegree_le_rawDegree
@@ -3900,10 +4221,50 @@ theorem lowerFullSystemV7_forall₂_lowerFullSystem {F : Type} [Field F] [Decida
 #guard_msgs (whitespace := lax) in
 #print axioms AirExpr.rawDegree_lowerPoly
 
+/-- info: 'Aiur.MultiStarkSpec.retune_preserves_v7Admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retune_preserves_v7Admitted
+
+/-- info: 'Aiur.MultiStarkSpec.retuneWithPolicy_preserves_v7Admitted' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms retuneWithPolicy_preserves_v7Admitted
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemV7Checked_ok_iff' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemV7Checked_ok_iff
+
+/-- info: 'Aiur.MultiStarkSpec.lowerFullSystemV7_v7Admitted_of_inputs' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFullSystemV7_v7Admitted_of_inputs
+
 /-- info: 'Aiur.MultiStarkSpec.lowerFullSystemV7_forall₂_lowerFullSystem' depends on axioms: [propext,
   Classical.choice,
   Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerFullSystemV7_forall₂_lowerFullSystem
+
+/-- info: 'Aiur.MultiStarkSpec.v7Admitted_negative_raw_transition_overflow' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v7Admitted_negative_raw_transition_overflow
+
+/-- info: 'Aiur.MultiStarkSpec.v7Admitted_negative_zk_quotient_overflow' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v7Admitted_negative_zk_quotient_overflow
+
+/-- info: 'Aiur.MultiStarkSpec.v7Admitted_positive_rom_transition' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v7Admitted_positive_rom_transition
 
 end Aiur.MultiStarkSpec

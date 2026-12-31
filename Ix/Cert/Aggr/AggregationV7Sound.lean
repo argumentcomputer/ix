@@ -1513,9 +1513,19 @@ theorem quadJoin_sound_20 {α β γ δ ε κ ι : Type}
 
 /-! ## 6. Pure Protocol `v7` Accepted 21-Shape Tree (`VerifiedChildProofV7`, `AcceptedAggrTreeV7`) & Soundness -/
 
+/-- Canonical Pure Protocol `v7` public-claims wire-framing predicate (`Wire.decodeClaims`):
+requires `claimsBytes` to decode as a non-empty bincode `Vec<Vec<Goldilocks>>` with every claim
+row non-empty, matching `MultiStark.V7.PureVerifierV7.verifyProtocolV7Bytes` claim decoding. -/
+def validV7ClaimsBytes (claimsBytes : ByteArray) : Bool :=
+  match Wire.decodeClaims claimsBytes with
+  | some cs => !cs.toList.isEmpty && cs.toList.all (fun row => !row.toList.isEmpty)
+  | none => false
+
 /-- Shipped Pure Protocol `v7` (`F9 00` / `F9 02`) child batch-proof acceptance predicate
-calling the exact pure-Lean verifier `MultiStark.V7.PureVerifierV7`. -/
+calling the exact pure-Lean verifier `MultiStark.V7.PureVerifierV7` with non-empty canonical
+public-claims framing (`validV7ClaimsBytes`). -/
 def PureV7ChildAccepts (allowZk : Bool := false) (vkBytes claimsBytes : ByteArray) : Prop :=
+  validV7ClaimsBytes claimsBytes = true ∧
   ∃ proofBytes : ByteArray,
     (if allowZk then MultiStark.V7.PureVerifierV7.verifyProtocolV7ZkBytes
      else MultiStark.V7.PureVerifierV7.verifyProtocolV7Bytes) vkBytes claimsBytes proofBytes = true
@@ -1523,6 +1533,7 @@ def PureV7ChildAccepts (allowZk : Bool := false) (vkBytes claimsBytes : ByteArra
 /-- A verified Pure Protocol `v7` child proof executed inside `MultiStark::ix_aggr_v7`:
 - enforces Pure `v7` (`layout 8` / `layout 9`, `Fp^5`, `FriBatching::Tensor`, `CDHZ25` 128-bit PQ
   floor, rejecting retired `v6` `Fp^3` and `mla = 1`) via `Ix.Cert.V7.KeyValidate.validateV7KeyHeader`;
+- enforces canonical non-empty bincode public-claims framing (`validV7ClaimsBytes claimsBytes = true`);
 - binds 64-byte `B2M16` digests (`Address.b2m16Pure`) of `vkBytes` and `claimsBytes` (zero `BLAKE3`);
 - carries child verification under `ChildVerify` (instantiated with `PureV7ChildAccepts` in
   production). -/
@@ -1531,6 +1542,7 @@ structure VerifiedChildProofV7 (ChildVerify : ByteArray → ByteArray → Prop) 
   claimsBytes : ByteArray
   allowZk : Bool := false
   vkHeaderOk : (validateV7KeyHeader vkBytes allowZk).isOk = true
+  claimsFrameOk : validV7ClaimsBytes claimsBytes = true
   verified : ChildVerify vkBytes claimsBytes
 
 /-- 64-byte `B2M16` verifying-key content address of a `VerifiedChildProofV7` (zero `BLAKE3`). -/
@@ -1543,9 +1555,44 @@ def VerifiedChildProofV7.claimsDigest {ChildVerify : ByteArray → ByteArray →
     (p : VerifiedChildProofV7 ChildVerify) : Address :=
   Address.b2m16Pure p.claimsBytes
 
+/-- Semantic binding between verified Pure Protocol `v7` public-claims bytes (`Wire.decodeClaims`)
+and the `AggrNodeStmt` / shard statements of `AcceptedAggrTreeV7`. Ties every leaf and child
+proof's `vp.claimsBytes` directly to the exact claimed subtree statement, preventing any
+`VerifiedChildProofV7` from pairing arbitrary or ignored `claimsBytes` with an unrelated statement. -/
+structure ClaimsBindingV7 where
+  /-- Binds canonical `Wire.decodeClaims` public-claims bytes to an `AggrNodeStmt`. -/
+  stmtClaimsBind :
+    ByteArray →
+    AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry →
+    Prop
+  /-- Binds canonical `Wire.decodeClaims` public-claims bytes of a Shape `10` shard proof
+  to `(batchId, shardIdx)`. -/
+  rangeShardClaimsBind : ByteArray → Nat → Nat → Prop
+  /-- Every statement-bound `claimsBytes` passes canonical non-empty `Wire.decodeClaims` framing. -/
+  stmt_valid_claims : ∀ {bs stmt},
+    stmtClaimsBind bs stmt → validV7ClaimsBytes bs = true
+  /-- Every Shape `17` `DynamicLinkStatement` claim binds `Wire.decodeClaims bs` directly to
+  `stmt.expectedMultiStarkClaim`. -/
+  dynamicLink_exact_claim : ∀ {bs stmt},
+    stmtClaimsBind bs (.dynamicLinkStmt stmt) →
+    ∃ rows : Array (Array Goldilocks),
+      Wire.decodeClaims bs = some rows ∧
+      ∃ row ∈ rows.toList, row.map (fun g => g.val) = stmt.expectedMultiStarkClaim
+  /-- Every Shape `10` shard-bound `claimsBytes` passes canonical non-empty `Wire.decodeClaims` framing. -/
+  rangeShard_valid_claims : ∀ {bs batchId idx},
+    rangeShardClaimsBind bs batchId idx → validV7ClaimsBytes bs = true
+
+/-- Base IxVM `CheckEnv` leaf claim-binding predicate (`Linked = ∅`): explicitly ties
+`claimsBytes` to `(mode, S, A, Ax, EvalA)`. -/
+def LeafClaimsBind (bind : ClaimsBindingV7) (claimsBytes : ByteArray)
+    (mode : ValidatorMode Address) (S A Ax : Address → Prop)
+    (EvalA : EvalAssumption → Prop) : Prop :=
+  bind.stmtClaimsBind claimsBytes (.checkEnv mode S A Ax EvalA (fun _ => False))
+
 /-- Stage-isolated inductive witness tree of an accepted Pure Protocol `v7`
 `MultiStark::ix_aggr_v7` execution spanning **ALL 21** aggregation shapes (`0..20`) over
-64-byte `B2M16` addresses (`Address`) and quintic `Fp5Model` LogUp residuals:
+64-byte `B2M16` addresses (`Address`) and quintic `Fp5Model` LogUp residuals, with every leaf
+and child proof's `vp.claimsBytes` explicitly bound to its statement via `bind : ClaimsBindingV7`:
 - Shapes `0–1`: wrap (`aggr_wrap`)
 - Shapes `2–5`: flat canonical pair fold (`aggr_pair`)
 - Shapes `6–9`: structural Merkle pair fold (`aggr_pair_structural`)
@@ -1555,108 +1602,136 @@ def VerifiedChildProofV7.claimsDigest {ChildVerify : ByteArray → ByteArray →
 - Shape `15`: cross-binding join under 13-role literal class (`aggr_cross_binding`)
 - Shape `16`: catalog union (`aggr_catalog_join`)
 - Shape `17`: dynamic circuit linking (`aggr_dynamic_link`, `CDHZ25` `V7Params` floor + 64-byte
-  `B2M16` VK digest binding)
+  `B2M16` VK digest binding + `expectedMultiStarkClaim` binding)
 - Shape `18`: Tier-2 eval-assumption discharge (Mode 2 `@Eq` and Mode 3a `DynamicLinkStatement`)
 - Shape `19`: flat 4-child `CheckEnv` QuadJoin (`aggr_quad_v7`, arbitrary `(k0, k1, k2, k3) ∈ {0, 1}^4`)
 - Shape `20`: structural 4-child `CheckEnv` QuadJoin (`aggr_quad_structural_v7`, arbitrary
   `(k0, k1, k2, k3) ∈ {0, 1}^4`). -/
 inductive AcceptedAggrTreeV7
     (ChildVerify : ByteArray → ByteArray → Prop)
+    (bind : ClaimsBindingV7)
     (sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry)
     (batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop) :
     AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry → Type where
-  /-- Base IxVM leaf (`Check` / `CheckEnv`, `Linked = ∅`). -/
+  /-- Base IxVM leaf (`Check` / `CheckEnv`, `Linked = ∅`), binding `vp.claimsBytes` to
+  `(mode, S, A, Ax, EvalA)` via `LeafClaimsBind`. -/
   | leaf {mode S A Ax EvalA} :
-      VerifiedChildProofV7 ChildVerify →
+      (vp : VerifiedChildProofV7 ChildVerify) →
+      LeafClaimsBind bind vp.claimsBytes mode S A Ax EvalA →
       LeafValid19 sem mode S A Ax EvalA →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode S A Ax EvalA (fun _ => False))
-  /-- Base IxVM `binding` claim establishing `BindingValid b`. -/
+  /-- Base IxVM `binding` claim establishing `BindingValid b`, binding `vp.claimsBytes` to `b`. -/
   | bindingLeaf {b : Address} :
-      VerifiedChildProofV7 ChildVerify →
+      (vp : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp.claimsBytes (.bindingStmt b) →
       sem.BindingValid b →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.bindingStmt b)
-  /-- Base IxVM Mode 2 `@Eq` `Claim.check` discharging an `EvalAssumption` leaf `e`. -/
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.bindingStmt b)
+  /-- Base IxVM Mode 2 `@Eq` `Claim.check` discharging an `EvalAssumption` leaf `e`,
+  binding `vp.claimsBytes` to `(b, Ax, e)`. -/
   | evalDischargerLeaf {b : Address} {Ax : Address → Prop} {e : EvalAssumption} :
-      VerifiedChildProofV7 ChildVerify →
+      (vp : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp.claimsBytes (.evalDischargerStmt b Ax e) →
       sem.EvalValid b Ax e →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.evalDischargerStmt b Ax e)
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.evalDischargerStmt b Ax e)
   /-- Shapes `0–1` (`aggr_wrap`). -/
   | wrap {stmt} :
       (isAggrChild : Bool) →
-      VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt
+      (vp : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp.claimsBytes stmt →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt
   /-- Shapes `2–5` (`aggr_pair`). -/
   | pairFlat {mode SL AL AxL SR AR AxR Sout Aout AxOut} :
       (leftIsAggr rightIsAggr : Bool) →
       mode.isLinked = false →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpL vpR : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpL.claimsBytes
         (.checkEnv mode SL AL AxL (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpR.claimsBytes
+        (.checkEnv mode SR AR AxR (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode SL AL AxL (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode SR AR AxR (fun _ => False) (fun _ => False)) →
       JoinRel SL AL SR AR Sout Aout →
       AxiomMergeRel AxL AxR AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
   /-- Shapes `6–9` (`aggr_pair_structural`). -/
   | pairStructural {mode SL AL AxL SR AR AxR Sout Aout AxOut} :
       (leftIsAggr rightIsAggr : Bool) →
       mode.isLinked = false →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpL vpR : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpL.claimsBytes
         (.checkEnv mode SL AL AxL (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpR.claimsBytes
+        (.checkEnv mode SR AR AxR (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode SL AL AxL (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode SR AR AxR (fun _ => False) (fun _ => False)) →
       StructuralJoinRel SL AL SR AR Sout Aout →
       AxiomMergeRel AxL AxR AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
-  /-- Shape `10` (`aggr_range_leaf`): verifies `hi - lo` shards in `Fp5Model` (`hi ≤ 4096`). -/
+  /-- Shape `10` (`aggr_range_leaf`): verifies `hi - lo` shards in `Fp5Model` (`hi ≤ 4096`),
+  binding each shard proof's `claimsBytes` to `(batchId, lo + i)`. -/
   | rangeLeaf {batchId lo hi : Nat} :
       (shardProofs : List (VerifiedChildProofV7 ChildVerify)) →
       lo ≤ hi →
       hi ≤ maxBatchShardsFp5 →
       shardProofs.length = hi - lo →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (∀ (i : Nat) (hi' : i < shardProofs.length),
+        bind.rangeShardClaimsBind (shardProofs[i]'hi').claimsBytes batchId (lo + i)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.rangeStmt batchId lo hi (rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi))
   /-- Shape `11` (`aggr_range_join`): adds `Fp5Model` residuals of `[lo, mid)` and `[mid, hi)`. -/
   | rangeJoin {batchId lo mid hi : Nat} {rL rR : Fp5Model} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.rangeStmt batchId lo mid rL) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.rangeStmt batchId mid hi rR) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpL vpR : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpL.claimsBytes (.rangeStmt batchId lo mid rL) →
+      bind.stmtClaimsBind vpR.claimsBytes (.rangeStmt batchId mid hi rR) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.rangeStmt batchId lo mid rL) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.rangeStmt batchId mid hi rR) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.rangeStmt batchId lo hi (sem.residualMonoid.add rL rR))
   /-- Shape `12` (`aggr_range_root`): closes `[0, shardCount batchId)` (`1 ≤ shardCount ≤ 4096`)
   with global `Fp5Model` LogUp vanishing. -/
   | rangeRoot {batchId : Nat} {r : Fp5Model} {mode S A Ax EvalA} :
       mode.isLinked = false →
       validBatchShards .fp5 (sem.shardCount batchId) = true →
-      VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vp : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp.claimsBytes (.rangeStmt batchId 0 (sem.shardCount batchId) r) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.rangeStmt batchId 0 (sem.shardCount batchId) r) →
       sem.residualMonoid.add (sem.messagesAcc batchId) r = sem.residualMonoid.zero →
       batchClaim batchId mode S A Ax EvalA →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode S A Ax EvalA (fun _ => False))
   /-- Shapes `13–14` (`aggr_discharge_binding`: validator `4 → 3`). -/
   | dischargeBinding {b S A Ax} :
       (isAggrChild : Bool) →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpC vpB : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpC.claimsBytes
         (.checkEnv (.assumedBinding b) S A Ax (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.bindingStmt b) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpB.claimsBytes (.bindingStmt b) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv (.assumedBinding b) S A Ax (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.bindingStmt b) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv (.validated b) S A Ax (fun _ => False) (fun _ => False))
   /-- Shape `15` (`aggr_cross_binding`). -/
   | crossBinding {modeL modeR : ValidatorMode Address} {k : Address}
       {SL AxL SR AxR Sout AxOut} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpL vpR : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpL.claimsBytes
         (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpR.claimsBytes
+        (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv modeL SL (fun _ => False) AxL (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv modeR SR (fun _ => False) AxR (fun _ => False) (fun _ => False)) →
       modeL.isBindingDischarged = true →
       modeR.isBindingDischarged = true →
@@ -1664,14 +1739,16 @@ inductive AcceptedAggrTreeV7
       (modeR = .literalClass k ∨ sem.LiteralClassOf modeR.bindingOf k) →
       (∀ x, Sout x ↔ SL x ∨ SR x) →
       AxiomMergeRel AxL AxR AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv (.literalClass k) Sout (fun _ => False) AxOut (fun _ => False) (fun _ => False))
   /-- Shape `16` (`aggr_catalog_join`). -/
   | catalogJoin {membersL membersR membersOut : (Address × (Address → Prop) × (Address → Prop)) → Prop}
       {stmtL stmtR : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim stmtL →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim stmtR →
+      (vpL vpR : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpL.claimsBytes stmtL →
+      bind.stmtClaimsBind vpR.claimsBytes stmtR →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmtL →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmtR →
       ((∃ mode S Ax, stmtL = .checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False) ∧
           mode.isBindingDischarged = true ∧
           ∀ m, membersL m ↔ m = (mode.bindingOf, S, Ax)) ∨
@@ -1681,140 +1758,170 @@ inductive AcceptedAggrTreeV7
           ∀ m, membersR m ↔ m = (mode.bindingOf, S, Ax)) ∨
         stmtR = .catalogStmt membersR) →
       (∀ m, membersOut m ↔ membersL m ∨ membersR m) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.catalogStmt membersOut)
-  /-- Shape `17` (`aggr_dynamic_link`, Protocol `v7` `CDHZ25` envelope + 64-byte `B2M16` VK binding). -/
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.catalogStmt membersOut)
+  /-- Shape `17` (`aggr_dynamic_link`, Protocol `v7` `CDHZ25` envelope + 64-byte `B2M16` VK
+  binding + exact `expectedMultiStarkClaim` binding via `bind.stmtClaimsBind`). -/
   | dynamicLink {stmt : DynamicLinkStatement} :
       (extProof : VerifiedChildProofV7 ChildVerify) →
       (extParams : V7Params) →
       meetsCdhz25Floor extParams = true →
       Address.b2m16Pure extProof.vkBytes = stmt.circuit.vkDigest →
+      bind.stmtClaimsBind extProof.claimsBytes (.dynamicLinkStmt stmt) →
       (bridgeCert? : Option (VerifiedChildProofV7 ChildVerify)) →
       (stmt.bridge?.isSome → bridgeCert?.isSome) →
       sem.DynamicLinkValid stmt →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.dynamicLinkStmt stmt)
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.dynamicLinkStmt stmt)
   /-- Shape `18` Mode 2 partial step (`aggr_discharge_eval`). -/
   | dischargeEvalStep {mode outMode : ValidatorMode Address}
       {S A Ax₀ Ax₁ AxOut EvalBefore EvalAfter e₀} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      mode.toMode2Partial = some outMode →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpC vpD : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpC.claimsBytes
         (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpD.claimsBytes
+        (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
+      mode.toMode2Partial = some outMode →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       EvalRemoveRel EvalBefore EvalAfter e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv outMode S A AxOut EvalAfter (fun _ => False))
   /-- Shape `18` Mode 2 final unlinked step (`aggr_discharge_eval`). -/
   | dischargeEvalAll {mode outMode : ValidatorMode Address}
       {S A Ax₀ Ax₁ AxOut EvalBefore e₀} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      mode.dischargeAllEvals = some outMode →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpC vpD : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpC.claimsBytes
         (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vpD.claimsBytes
+        (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
+      mode.dischargeAllEvals = some outMode →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S A Ax₀ EvalBefore (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.evalDischargerStmt mode.bindingOf Ax₁ e₀) →
       EvalRemoveRel EvalBefore (fun _ => False) e₀ →
       AxiomMergeRel Ax₀ Ax₁ AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv outMode S A AxOut (fun _ => False) (fun _ => False))
   /-- Shape `18` Mode 3a (`aggr_discharge_eval` via Shape `17` `DynamicLinkStatement`). -/
   | dischargeEvalViaDynamicLink {mode outMode : ValidatorMode Address}
       {S A Ax EvalBefore EvalAfter LinkedBefore LinkedAfter stmt e₀ entry} :
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      mode.toLinkedMode = some outMode →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vpC vpDL : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vpC.claimsBytes
         (.checkEnv mode S A Ax EvalBefore LinkedBefore) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim (.dynamicLinkStmt stmt) →
+      bind.stmtClaimsBind vpDL.claimsBytes (.dynamicLinkStmt stmt) →
+      mode.toLinkedMode = some outMode →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S A Ax EvalBefore LinkedBefore) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.dynamicLinkStmt stmt) →
       EvalRemoveRel EvalBefore EvalAfter e₀ →
       sem.LinkedRecords stmt mode.bindingOf e₀ entry →
       LinkedMergeRel LinkedBefore entry LinkedAfter →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv outMode S A Ax EvalAfter LinkedAfter)
   /-- **Shape `19` (`aggr_quad_v7`)**: flat 4-child unlinked `CheckEnv` QuadJoin with child-kind
-  flags `(k0, k1, k2, k3) ∈ {0, 1}^4`, 4 verified child proofs, `QuadFlatJoinRel`, and `AxiomMergeRel4`. -/
+  flags `(k0, k1, k2, k3) ∈ {0, 1}^4`, 4 verified & claim-bound child proofs, `QuadFlatJoinRel`,
+  and `AxiomMergeRel4`. -/
   | quadFlat {mode : ValidatorMode Address}
       {S0 A0 Ax0 S1 A1 Ax1 S2 A2 Ax2 S3 A3 Ax3 Sout Aout AxOut} :
       (k0 k1 k2 k3 : Bool) →
       mode.isLinked = false →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vp0 vp1 vp2 vp3 : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp0.claimsBytes
         (.checkEnv mode S0 A0 Ax0 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp1.claimsBytes
         (.checkEnv mode S1 A1 Ax1 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp2.claimsBytes
         (.checkEnv mode S2 A2 Ax2 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp3.claimsBytes
+        (.checkEnv mode S3 A3 Ax3 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S0 A0 Ax0 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S1 A1 Ax1 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S2 A2 Ax2 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode S3 A3 Ax3 (fun _ => False) (fun _ => False)) →
       QuadFlatJoinRel S0 A0 S1 A1 S2 A2 S3 A3 Sout Aout →
       AxiomMergeRel4 Ax0 Ax1 Ax2 Ax3 AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
   /-- **Shape `20` (`aggr_quad_structural_v7`)**: structural 4-child unlinked `CheckEnv` QuadJoin
-  with child-kind flags `(k0, k1, k2, k3) ∈ {0, 1}^4`, 4 verified child proofs,
+  with child-kind flags `(k0, k1, k2, k3) ∈ {0, 1}^4`, 4 verified & claim-bound child proofs,
   `QuadStructuralJoinRel`, and `AxiomMergeRel4`. -/
   | quadStructural {mode : ValidatorMode Address}
       {S0 A0 Ax0 S1 A1 Ax1 S2 A2 Ax2 S3 A3 Ax3 Sout Aout AxOut} :
       (k0 k1 k2 k3 : Bool) →
       mode.isLinked = false →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      VerifiedChildProofV7 ChildVerify → VerifiedChildProofV7 ChildVerify →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      (vp0 vp1 vp2 vp3 : VerifiedChildProofV7 ChildVerify) →
+      bind.stmtClaimsBind vp0.claimsBytes
         (.checkEnv mode S0 A0 Ax0 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp1.claimsBytes
         (.checkEnv mode S1 A1 Ax1 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp2.claimsBytes
         (.checkEnv mode S2 A2 Ax2 (fun _ => False) (fun _ => False)) →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      bind.stmtClaimsBind vp3.claimsBytes
+        (.checkEnv mode S3 A3 Ax3 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S0 A0 Ax0 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S1 A1 Ax1 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
+        (.checkEnv mode S2 A2 Ax2 (fun _ => False) (fun _ => False)) →
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode S3 A3 Ax3 (fun _ => False) (fun _ => False)) →
       QuadStructuralJoinRel S0 A0 S1 A1 S2 A2 S3 A3 Sout Aout →
       AxiomMergeRel4 Ax0 Ax1 Ax2 Ax3 AxOut →
-      AcceptedAggrTreeV7 ChildVerify sem batchClaim
+      AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
         (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
 
 /-- Exact `MultiStark::ix_aggr_v7` shape ID (`0..20`) dispatched at the root of an
 `AcceptedAggrTreeV7` node (`none` for base IxVM leaves). -/
 def AcceptedAggrTreeV7.rootShape?
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry} :
-    AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt → Option AggrShapeV7
-  | .leaf _ _ | .bindingLeaf _ _ | .evalDischargerLeaf _ _ => none
-  | .wrap false _ _ => some (.ofBase .wrapIxvm)
-  | .wrap true _ _ => some (.ofBase .wrapAggr)
-  | .pairFlat false false _ _ _ _ _ _ _ => some (.ofBase .pairFlatIxvmIxvm)
-  | .pairFlat false true _ _ _ _ _ _ _ => some (.ofBase .pairFlatIxvmAggr)
-  | .pairFlat true false _ _ _ _ _ _ _ => some (.ofBase .pairFlatAggrIxvm)
-  | .pairFlat true true _ _ _ _ _ _ _ => some (.ofBase .pairFlatAggrAggr)
-  | .pairStructural false false _ _ _ _ _ _ _ => some (.ofBase .pairStructIxvmIxvm)
-  | .pairStructural false true _ _ _ _ _ _ _ => some (.ofBase .pairStructIxvmAggr)
-  | .pairStructural true false _ _ _ _ _ _ _ => some (.ofBase .pairStructAggrIxvm)
-  | .pairStructural true true _ _ _ _ _ _ _ => some (.ofBase .pairStructAggrAggr)
-  | .rangeLeaf _ _ _ _ => some (.ofBase .rangeLeaf)
-  | .rangeJoin _ _ _ _ => some (.ofBase .rangeJoin)
-  | .rangeRoot _ _ _ _ _ _ => some (.ofBase .rangeRoot)
-  | .dischargeBinding false _ _ _ _ => some (.ofBase .dischargeBindingIxvm)
-  | .dischargeBinding true _ _ _ _ => some (.ofBase .dischargeBindingAggr)
-  | .crossBinding _ _ _ _ _ _ _ _ _ _ => some (.ofBase .crossBinding)
-  | .catalogJoin _ _ _ _ _ _ _ => some (.ofBase .catalogJoin)
-  | .dynamicLink _ _ _ _ _ _ _ => some (.ofBase .dynamicLink)
-  | .dischargeEvalStep _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
-  | .dischargeEvalAll _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
-  | .dischargeEvalViaDynamicLink _ _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
-  | .quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => some .quadFlat
-  | .quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => some .quadStructural
+    AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt → Option AggrShapeV7
+  | .leaf _ _ _ | .bindingLeaf _ _ _ | .evalDischargerLeaf _ _ _ => none
+  | .wrap false _ _ _ => some (.ofBase .wrapIxvm)
+  | .wrap true _ _ _ => some (.ofBase .wrapAggr)
+  | .pairFlat false false _ _ _ _ _ _ _ _ _ => some (.ofBase .pairFlatIxvmIxvm)
+  | .pairFlat false true _ _ _ _ _ _ _ _ _ => some (.ofBase .pairFlatIxvmAggr)
+  | .pairFlat true false _ _ _ _ _ _ _ _ _ => some (.ofBase .pairFlatAggrIxvm)
+  | .pairFlat true true _ _ _ _ _ _ _ _ _ => some (.ofBase .pairFlatAggrAggr)
+  | .pairStructural false false _ _ _ _ _ _ _ _ _ => some (.ofBase .pairStructIxvmIxvm)
+  | .pairStructural false true _ _ _ _ _ _ _ _ _ => some (.ofBase .pairStructIxvmAggr)
+  | .pairStructural true false _ _ _ _ _ _ _ _ _ => some (.ofBase .pairStructAggrIxvm)
+  | .pairStructural true true _ _ _ _ _ _ _ _ _ => some (.ofBase .pairStructAggrAggr)
+  | .rangeLeaf _ _ _ _ _ => some (.ofBase .rangeLeaf)
+  | .rangeJoin _ _ _ _ _ _ => some (.ofBase .rangeJoin)
+  | .rangeRoot _ _ _ _ _ _ _ => some (.ofBase .rangeRoot)
+  | .dischargeBinding false _ _ _ _ _ _ => some (.ofBase .dischargeBindingIxvm)
+  | .dischargeBinding true _ _ _ _ _ _ => some (.ofBase .dischargeBindingAggr)
+  | .crossBinding _ _ _ _ _ _ _ _ _ _ _ _ => some (.ofBase .crossBinding)
+  | .catalogJoin _ _ _ _ _ _ _ _ _ => some (.ofBase .catalogJoin)
+  | .dynamicLink _ _ _ _ _ _ _ _ => some (.ofBase .dynamicLink)
+  | .dischargeEvalStep _ _ _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
+  | .dischargeEvalAll _ _ _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
+  | .dischargeEvalViaDynamicLink _ _ _ _ _ _ _ _ _ _ => some (.ofBase .dischargeEval)
+  | .quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => some .quadFlat
+  | .quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => some .quadStructural
 
 /-- Every internal node of an `AcceptedAggrTreeV7` dispatches on a valid shape code `< 21`. -/
 theorem AcceptedAggrTreeV7.rootShape?_code_lt_21
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt)
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt)
     {s : AggrShapeV7} (_hs : t.rootShape? = some s) :
     s.code < 21 :=
   s.code_lt_21
@@ -1822,76 +1929,95 @@ theorem AcceptedAggrTreeV7.rootShape?_code_lt_21
 /-- Collect every `VerifiedChildProofV7` executed across an entire `AcceptedAggrTreeV7`. -/
 def AcceptedAggrTreeV7.childProofs
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry} :
-    AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt → List (VerifiedChildProofV7 ChildVerify)
-  | .leaf vp _ => [vp]
-  | .bindingLeaf vp _ => [vp]
-  | .evalDischargerLeaf vp _ => [vp]
-  | .wrap _ vp t => vp :: t.childProofs
-  | .pairFlat _ _ _ vpL vpR tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .pairStructural _ _ _ vpL vpR tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .rangeLeaf shardProofs _ _ _ => shardProofs
-  | .rangeJoin vpL vpR tL tR => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .rangeRoot _ _ vp t _ _ => vp :: t.childProofs
-  | .dischargeBinding _ vpC vpB tC tB => vpC :: vpB :: tC.childProofs ++ tB.childProofs
-  | .crossBinding vpL vpR tL tR _ _ _ _ _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .catalogJoin vpL vpR tL tR _ _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
-  | .dynamicLink extP _ _ _ bridge? _ _ =>
+    AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt → List (VerifiedChildProofV7 ChildVerify)
+  | .leaf vp _ _ => [vp]
+  | .bindingLeaf vp _ _ => [vp]
+  | .evalDischargerLeaf vp _ _ => [vp]
+  | .wrap _ vp _ t => vp :: t.childProofs
+  | .pairFlat _ _ _ vpL vpR _ _ tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
+  | .pairStructural _ _ _ vpL vpR _ _ tL tR _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
+  | .rangeLeaf shardProofs _ _ _ _ => shardProofs
+  | .rangeJoin vpL vpR _ _ tL tR => vpL :: vpR :: tL.childProofs ++ tR.childProofs
+  | .rangeRoot _ _ vp _ t _ _ => vp :: t.childProofs
+  | .dischargeBinding _ vpC vpB _ _ tC tB => vpC :: vpB :: tC.childProofs ++ tB.childProofs
+  | .crossBinding vpL vpR _ _ tL tR _ _ _ _ _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
+  | .catalogJoin vpL vpR _ _ tL tR _ _ _ => vpL :: vpR :: tL.childProofs ++ tR.childProofs
+  | .dynamicLink extP _ _ _ _ bridge? _ _ =>
       match bridge? with
       | some bp => [extP, bp]
       | none => [extP]
-  | .dischargeEvalStep vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
-  | .dischargeEvalAll vpC vpD _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
-  | .dischargeEvalViaDynamicLink vpC vpDL _ tC tDL _ _ _ =>
+  | .dischargeEvalStep vpC vpD _ _ _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
+  | .dischargeEvalAll vpC vpD _ _ _ tC tD _ _ => vpC :: vpD :: tC.childProofs ++ tD.childProofs
+  | .dischargeEvalViaDynamicLink vpC vpDL _ _ _ tC tDL _ _ _ =>
       vpC :: vpDL :: tC.childProofs ++ tDL.childProofs
-  | .quadFlat _ _ _ _ _ vp0 vp1 vp2 vp3 t0 t1 t2 t3 _ _ =>
+  | .quadFlat _ _ _ _ _ vp0 vp1 vp2 vp3 _ _ _ _ t0 t1 t2 t3 _ _ =>
       vp0 :: vp1 :: vp2 :: vp3 :: t0.childProofs ++ t1.childProofs ++ t2.childProofs ++ t3.childProofs
-  | .quadStructural _ _ _ _ _ vp0 vp1 vp2 vp3 t0 t1 t2 t3 _ _ =>
+  | .quadStructural _ _ _ _ _ vp0 vp1 vp2 vp3 _ _ _ _ t0 t1 t2 t3 _ _ =>
       vp0 :: vp1 :: vp2 :: vp3 :: t0.childProofs ++ t1.childProofs ++ t2.childProofs ++ t3.childProofs
 
-/-- Total number of recursive Pure `v7` STARK verifications inside an `AcceptedAggrTreeV7`. -/
-def AcceptedAggrTreeV7.verificationCount
+/-- Every `VerifiedChildProofV7` in an `AcceptedAggrTreeV7` satisfies canonical non-empty
+`Wire.decodeClaims` framing (`validV7ClaimsBytes`), valid Pure `v7` key header, and `ChildVerify`. -/
+theorem AcceptedAggrTreeV7.childProofs_valid
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt) : Nat :=
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt) :
+    ∀ vp ∈ t.childProofs,
+      (validateV7KeyHeader vp.vkBytes vp.allowZk).isOk = true ∧
+      validV7ClaimsBytes vp.claimsBytes = true ∧
+      ChildVerify vp.vkBytes vp.claimsBytes :=
+  fun vp _ => ⟨vp.vkHeaderOk, vp.claimsFrameOk, vp.verified⟩
+
+/-- Total number of recursive Pure `v7` STARK verifications inside an `AcceptedAggrTreeV7`. -/
+def AcceptedAggrTreeV7.verificationCount
+    {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
+    {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt) : Nat :=
   t.childProofs.length
 
 /-- Count of Shape `18` Mode 3a (`DynamicLinkStatement`) external-circuit discharge steps
 occurring anywhere in an `AcceptedAggrTreeV7`. -/
 def AcceptedAggrTreeV7.dynamicLinkDischarges
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry} :
-    AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt → Nat
-  | .leaf _ _ => 0
-  | .bindingLeaf _ _ => 0
-  | .evalDischargerLeaf _ _ => 0
-  | .wrap _ _ t => t.dynamicLinkDischarges
-  | .pairFlat _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .pairStructural _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .rangeLeaf _ _ _ _ => 0
-  | .rangeJoin _ _ tL tR => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .rangeRoot _ _ _ t _ _ => t.dynamicLinkDischarges
-  | .dischargeBinding _ _ _ tC tB => tC.dynamicLinkDischarges + tB.dynamicLinkDischarges
-  | .crossBinding _ _ tL tR _ _ _ _ _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .catalogJoin _ _ tL tR _ _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
-  | .dynamicLink _ _ _ _ _ _ _ => 0
-  | .dischargeEvalStep _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
-  | .dischargeEvalAll _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
-  | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ =>
+    AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt → Nat
+  | .leaf _ _ _ => 0
+  | .bindingLeaf _ _ _ => 0
+  | .evalDischargerLeaf _ _ _ => 0
+  | .wrap _ _ _ t => t.dynamicLinkDischarges
+  | .pairFlat _ _ _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
+  | .pairStructural _ _ _ _ _ _ _ tL tR _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
+  | .rangeLeaf _ _ _ _ _ => 0
+  | .rangeJoin _ _ _ _ tL tR => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
+  | .rangeRoot _ _ _ _ t _ _ => t.dynamicLinkDischarges
+  | .dischargeBinding _ _ _ _ _ tC tB => tC.dynamicLinkDischarges + tB.dynamicLinkDischarges
+  | .crossBinding _ _ _ _ tL tR _ _ _ _ _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
+  | .catalogJoin _ _ _ _ tL tR _ _ _ => tL.dynamicLinkDischarges + tR.dynamicLinkDischarges
+  | .dynamicLink _ _ _ _ _ _ _ _ => 0
+  | .dischargeEvalStep _ _ _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
+  | .dischargeEvalAll _ _ _ _ _ tC tD _ _ => tC.dynamicLinkDischarges + tD.dynamicLinkDischarges
+  | .dischargeEvalViaDynamicLink _ _ _ _ _ tC tDL _ _ _ =>
       1 + tC.dynamicLinkDischarges + tDL.dynamicLinkDischarges
-  | .quadFlat _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
+  | .quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
       t0.dynamicLinkDischarges + t1.dynamicLinkDischarges +
         t2.dynamicLinkDischarges + t3.dynamicLinkDischarges
-  | .quadStructural _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
+  | .quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
       t0.dynamicLinkDischarges + t1.dynamicLinkDischarges +
         t2.dynamicLinkDischarges + t3.dynamicLinkDischarges
 
@@ -1899,31 +2025,32 @@ def AcceptedAggrTreeV7.dynamicLinkDischarges
 left-to-right across both binary joins and 4-child QuadJoins (Shapes `19` & `20`). -/
 def AcceptedAggrTreeV7.inOrderCheckEnvLeaves
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry} :
-    AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt → List (OrderedLeaf Address)
-  | .leaf (S := S) (A := A) _ _ => [⟨S, A⟩]
-  | .bindingLeaf _ _ => []
-  | .evalDischargerLeaf _ _ => []
-  | .wrap _ _ t => t.inOrderCheckEnvLeaves
-  | .pairFlat _ _ _ _ _ tL tR _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
-  | .pairStructural _ _ _ _ _ tL tR _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
-  | .rangeLeaf _ _ _ _ => []
-  | .rangeJoin _ _ _ _ => []
-  | .rangeRoot (S := S) (A := A) _ _ _ _ _ _ => [⟨S, A⟩]
-  | .dischargeBinding _ _ _ tC _ => tC.inOrderCheckEnvLeaves
-  | .crossBinding _ _ tL tR _ _ _ _ _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
-  | .catalogJoin _ _ _ _ _ _ _ => []
-  | .dynamicLink _ _ _ _ _ _ _ => []
-  | .dischargeEvalStep _ _ _ tC _ _ _ => tC.inOrderCheckEnvLeaves
-  | .dischargeEvalAll _ _ _ tC _ _ _ => tC.inOrderCheckEnvLeaves
-  | .dischargeEvalViaDynamicLink _ _ _ tC _ _ _ _ => tC.inOrderCheckEnvLeaves
-  | .quadFlat _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
+    AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt → List (OrderedLeaf Address)
+  | .leaf (S := S) (A := A) _ _ _ => [⟨S, A⟩]
+  | .bindingLeaf _ _ _ => []
+  | .evalDischargerLeaf _ _ _ => []
+  | .wrap _ _ _ t => t.inOrderCheckEnvLeaves
+  | .pairFlat _ _ _ _ _ _ _ tL tR _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
+  | .pairStructural _ _ _ _ _ _ _ tL tR _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
+  | .rangeLeaf _ _ _ _ _ => []
+  | .rangeJoin _ _ _ _ _ _ => []
+  | .rangeRoot (S := S) (A := A) _ _ _ _ _ _ _ => [⟨S, A⟩]
+  | .dischargeBinding _ _ _ _ _ tC _ => tC.inOrderCheckEnvLeaves
+  | .crossBinding _ _ _ _ tL tR _ _ _ _ _ _ => tL.inOrderCheckEnvLeaves ++ tR.inOrderCheckEnvLeaves
+  | .catalogJoin _ _ _ _ _ _ _ _ _ => []
+  | .dynamicLink _ _ _ _ _ _ _ _ => []
+  | .dischargeEvalStep _ _ _ _ _ tC _ _ _ => tC.inOrderCheckEnvLeaves
+  | .dischargeEvalAll _ _ _ _ _ tC _ _ _ => tC.inOrderCheckEnvLeaves
+  | .dischargeEvalViaDynamicLink _ _ _ _ _ tC _ _ _ _ => tC.inOrderCheckEnvLeaves
+  | .quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
       t0.inOrderCheckEnvLeaves ++ t1.inOrderCheckEnvLeaves ++
         t2.inOrderCheckEnvLeaves ++ t3.inOrderCheckEnvLeaves
-  | .quadStructural _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
+  | .quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ t0 t1 t2 t3 _ _ =>
       t0.inOrderCheckEnvLeaves ++ t1.inOrderCheckEnvLeaves ++
         t2.inOrderCheckEnvLeaves ++ t3.inOrderCheckEnvLeaves
 
@@ -1943,33 +2070,34 @@ private theorem isLinked_false_of_isBindingDischargedV7 {mode : ValidatorMode Ad
 
 private theorem acceptedAggrTreeV7_stmtIsUnlinked_zero
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt)
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt)
     (hunl : stmtIsUnlinkedV7 stmt) :
     t.dynamicLinkDischarges = 0 := by
   induction t with
-  | leaf _ _ => rfl
-  | bindingLeaf _ _ => rfl
-  | evalDischargerLeaf _ _ => rfl
-  | wrap _ _ _ ih => exact ih hunl
-  | pairFlat _ _ hUnl _ _ _ _ _ _ ihL ihR =>
+  | leaf _ _ _ => rfl
+  | bindingLeaf _ _ _ => rfl
+  | evalDischargerLeaf _ _ _ => rfl
+  | wrap _ _ _ _ ih => exact ih hunl
+  | pairFlat _ _ hUnl _ _ _ _ _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihL hUnl, ihR hUnl]
-  | pairStructural _ _ hUnl _ _ _ _ _ _ ihL ihR =>
+  | pairStructural _ _ hUnl _ _ _ _ _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihL hUnl, ihR hUnl]
-  | rangeLeaf _ _ _ _ => rfl
-  | rangeJoin _ _ _ _ ihL ihR =>
+  | rangeLeaf _ _ _ _ _ => rfl
+  | rangeJoin _ _ _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihL trivial, ihR trivial]
-  | rangeRoot _ _ _ _ _ _ ih => exact ih trivial
-  | dischargeBinding _ _ _ _ _ ihC ihB =>
+  | rangeRoot _ _ _ _ _ _ _ ih => exact ih trivial
+  | dischargeBinding _ _ _ _ _ _ _ ihC ihB =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihC rfl, ihB trivial]
-  | crossBinding _ _ _ _ hDisL hDisR _ _ _ _ ihL ihR =>
+  | crossBinding _ _ _ _ _ _ hDisL hDisR _ _ _ _ ihL ihR =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges,
       ihL (isLinked_false_of_isBindingDischargedV7 hDisL),
       ihR (isLinked_false_of_isBindingDischargedV7 hDisR)]
-  | catalogJoin _ _ _ _ hSL hSR _ ihL ihR =>
+  | catalogJoin _ _ _ _ _ _ hSL hSR _ ihL ihR =>
     simp only [AcceptedAggrTreeV7.dynamicLinkDischarges]
     rw [ihL (by
       rcases hSL with ⟨mode, _, _, hEq, hDis, _⟩ | hEq
@@ -1979,19 +2107,19 @@ private theorem acceptedAggrTreeV7_stmtIsUnlinked_zero
       rcases hSR with ⟨mode, _, _, hEq, hDis, _⟩ | hEq
       · rw [hEq]; exact isLinked_false_of_isBindingDischargedV7 hDis
       · rw [hEq]; trivial)]
-  | dynamicLink _ _ _ _ _ _ _ => rfl
-  | dischargeEvalStep _ _ hStep _ _ _ _ ihC ihD =>
+  | dynamicLink _ _ _ _ _ _ _ _ => rfl
+  | dischargeEvalStep _ _ _ _ hStep _ _ _ _ ihC ihD =>
     have hUnl := (validatorMode_toMode2Partial_props hStep).1
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihC hUnl, ihD trivial]
-  | dischargeEvalAll _ _ hTrans _ _ _ _ ihC ihD =>
+  | dischargeEvalAll _ _ _ _ hTrans _ _ _ _ ihC ihD =>
     have hUnl := (validatorMode_dischargeAllEvals_unlinked hTrans).1
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ihC hUnl, ihD trivial]
-  | dischargeEvalViaDynamicLink _ _ hToLnk _ _ _ _ _ _ _ =>
+  | dischargeEvalViaDynamicLink _ _ _ _ hToLnk _ _ _ _ _ _ _ =>
     have hLnk := (validatorMode_toLinkedMode_props hToLnk).1
     simp [stmtIsUnlinkedV7, hLnk] at hunl
-  | quadFlat _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ ih0 ih1 ih2 ih3 =>
+  | quadFlat _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih0 ih1 ih2 ih3 =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ih0 hUnl, ih1 hUnl, ih2 hUnl, ih3 hUnl]
-  | quadStructural _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ ih0 ih1 ih2 ih3 =>
+  | quadStructural _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih0 ih1 ih2 ih3 =>
     simp [AcceptedAggrTreeV7.dynamicLinkDischarges, ih0 hUnl, ih1 hUnl, ih2 hUnl, ih3 hUnl]
 
 /-- **Zero External-Circuit Guarantee for Unlinked 21-Shape Pure `v7` Roots
@@ -2002,68 +2130,72 @@ validator `3`, `4`, or `5` claim) performed **zero** Shape `18` Mode 3a external
 discharges (`t.dynamicLinkDischarges = 0`). -/
 theorem acceptedAggrTreeV7_unlinked_zero_dynamicLinkDischarges
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {mode : ValidatorMode Address} {S A Ax : Address → Prop}
     {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
     (hUnl : mode.isLinked = false)
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
     t.dynamicLinkDischarges = 0 :=
   acceptedAggrTreeV7_stmtIsUnlinked_zero t hUnl
 
 /-- **Zero External-Circuit Guarantee for 21-Shape Pure `v7` `Catalog` Roots:** -/
 theorem acceptedAggrTreeV7_catalog_zero_dynamicLinkDischarges
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.catalogStmt members)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.catalogStmt members)) :
     t.dynamicLinkDischarges = 0 :=
   acceptedAggrTreeV7_stmtIsUnlinked_zero t trivial
 
 /-- **Refinement of `AcceptedAggrTreeV7` into `AggrDerivation21` (All 21 Shapes `0..20`).** -/
 theorem acceptedAggrTreeV7_refines_derivation21
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt) :
     AggrDerivation21 sem batchClaim stmt := by
   induction t with
-  | leaf _ hL => exact .leaf hL
-  | bindingLeaf _ hB => exact .bindingLeaf hB
-  | evalDischargerLeaf _ hE => exact .evalDischargerLeaf hE
-  | wrap _ _ _ ih => exact .wrap ih
-  | pairFlat _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairFlat hUnl ihL ihR hJ hA
-  | pairStructural _ _ hUnl _ _ _ _ hJ hA ihL ihR => exact .pairStructural hUnl ihL ihR hJ hA
-  | rangeLeaf _ hle _ _ => exact .rangeLeaf hle
-  | rangeJoin _ _ _ _ ihL ihR => exact .rangeJoin ihL ihR
-  | rangeRoot hUnl _ _ _ hZ hC ih => exact .rangeRoot hUnl ih hZ hC
-  | dischargeBinding _ _ _ _ _ ihC ihB => exact .dischargeBinding ihC ihB
-  | crossBinding _ _ _ _ hDL hDR hCL hCR hJ hA ihL ihR =>
+  | leaf _ _ hL => exact .leaf hL
+  | bindingLeaf _ _ hB => exact .bindingLeaf hB
+  | evalDischargerLeaf _ _ hE => exact .evalDischargerLeaf hE
+  | wrap _ _ _ _ ih => exact .wrap ih
+  | pairFlat _ _ hUnl _ _ _ _ _ _ hJ hA ihL ihR => exact .pairFlat hUnl ihL ihR hJ hA
+  | pairStructural _ _ hUnl _ _ _ _ _ _ hJ hA ihL ihR => exact .pairStructural hUnl ihL ihR hJ hA
+  | rangeLeaf _ hle _ _ _ => exact .rangeLeaf hle
+  | rangeJoin _ _ _ _ _ _ ihL ihR => exact .rangeJoin ihL ihR
+  | rangeRoot hUnl _ _ _ _ hZ hC ih => exact .rangeRoot hUnl ih hZ hC
+  | dischargeBinding _ _ _ _ _ _ _ ihC ihB => exact .dischargeBinding ihC ihB
+  | crossBinding _ _ _ _ _ _ hDL hDR hCL hCR hJ hA ihL ihR =>
       exact .crossBinding ihL ihR hDL hDR hCL hCR hJ hA
-  | catalogJoin _ _ _ _ hSL hSR hU ihL ihR => exact .catalogJoin ihL ihR hSL hSR hU
-  | dynamicLink _ _ _ _ _ _ hDL => exact .dynamicLink hDL
-  | dischargeEvalStep _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
-  | dischargeEvalAll _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
-  | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
+  | catalogJoin _ _ _ _ _ _ hSL hSR hU ihL ihR => exact .catalogJoin ihL ihR hSL hSR hU
+  | dynamicLink _ _ _ _ _ _ _ hDL => exact .dynamicLink hDL
+  | dischargeEvalStep _ _ _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalStep hM ihC ihD hR hA
+  | dischargeEvalAll _ _ _ _ hM _ _ hR hA ihC ihD => exact .dischargeEvalAll hM ihC ihD hR hA
+  | dischargeEvalViaDynamicLink _ _ _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
       exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
-  | quadFlat _ _ _ _ hUnl _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
+  | quadFlat _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
       exact .quadFlat hUnl ih0 ih1 ih2 ih3 hQ hAx4
-  | quadStructural _ _ _ _ hUnl _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
+  | quadStructural _ _ _ _ hUnl _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
       exact .quadStructural hUnl ih0 ih1 ih2 ih3 hQ hAx4
 
 /-- **Refinement of `AcceptedAggrTreeV7` into `AggrDerivation19`.** -/
 theorem acceptedAggrTreeV7_refines_derivation19
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt) :
     AggrDerivation19 sem batchClaim stmt :=
   aggrDerivation21_refines_derivation19 (acceptedAggrTreeV7_refines_derivation21 t)
 
@@ -2077,27 +2209,35 @@ For ANY accepted 21-shape Pure Protocol `v7` aggregation tree `t : AcceptedAggrT
    `Dep`-closure, `Linked = ∅` when unlinked, `Fp5Model` range contiguity `lo ≤ hi` and exact sum,
    `Catalog`, `DynamicLink`, and `EvalDischarger`);
 4. Whenever `stmtIsUnlinkedV7 rootStmt` holds (all unlinked `.checkEnv`, range, binding, catalog,
-   dynamicLink, evalDischarger roots), `t.dynamicLinkDischarges = 0`. -/
+   dynamicLink, evalDischarger roots), `t.dynamicLinkDischarges = 0`;
+5. Every verified child proof in `t.childProofs` carries a valid Pure `v7` key header, canonical
+   non-empty `Wire.decodeClaims` framing (`validV7ClaimsBytes`), and satisfies `ChildVerify`. -/
 theorem acceptedAggrTreeV7_sound
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim rootStmt) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim rootStmt) :
     AggregateV7ProgramAstPinned MultiStark.aggregateV7Program = true ∧
     MultiStark.aggregateV7Program.findModule? "Blake3" = none ∧
     AggrDerivation21 sem batchClaim rootStmt ∧
     AggrDerivation19 sem batchClaim rootStmt ∧
     AggrNodeHolds sem rootStmt ∧
-    (stmtIsUnlinkedV7 rootStmt → t.dynamicLinkDischarges = 0) :=
+    (stmtIsUnlinkedV7 rootStmt → t.dynamicLinkDischarges = 0) ∧
+    (∀ vp ∈ t.childProofs,
+      (validateV7KeyHeader vp.vkBytes vp.allowZk).isOk = true ∧
+      validV7ClaimsBytes vp.claimsBytes = true ∧
+      ChildVerify vp.vkBytes vp.claimsBytes) :=
   let d21 := acceptedAggrTreeV7_refines_derivation21 t
   let d19 := aggrDerivation21_refines_derivation19 d21
   ⟨aggregateV7Program_ast_pinned,
    aggregateV7Program_no_blake3,
    d21, d19,
    aggrDerivation21_invariant d21,
-   acceptedAggrTreeV7_stmtIsUnlinked_zero t⟩
+   acceptedAggrTreeV7_stmtIsUnlinked_zero t,
+   t.childProofs_valid⟩
 
 /-- **Unconditional Unlinked `CheckEnv` Soundness for 21-Shape Pure `v7` Trees (Zero `WellFounded`):**
 For any accepted 21-shape Pure `v7` tree closing to an assumption-free, eval-free, unlinked,
@@ -2106,6 +2246,7 @@ binding-discharged `CheckEnv` (`validator ∈ {3, 5}`), every subject `x ∈ S` 
 `t.dynamicLinkDischarges = 0`. -/
 theorem acceptedAggrTreeV7_checkEnv_sound
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
@@ -2117,7 +2258,7 @@ theorem acceptedAggrTreeV7_checkEnv_sound
       ∀ s, leaf.S s → Valid b Ax s)
     {mode : ValidatorMode Address} {S Ax : Address → Prop}
     (hDis : mode.isBindingDischarged = true)
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
       (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
     (∀ x, S x → Valid mode.bindingOf Ax x) ∧ t.dynamicLinkDischarges = 0 :=
   ⟨aggrDerivation19_checkEnv_unconditional_sound_treeOrder
@@ -2128,6 +2269,7 @@ theorem acceptedAggrTreeV7_checkEnv_sound
 /-- **Mode 3a Linked `CheckEnv` Soundness for 21-Shape Pure `v7` Trees (Validator `12`, Zero `WellFounded`):** -/
 theorem acceptedAggrTreeV7_linked_checkEnv_sound
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
@@ -2139,7 +2281,7 @@ theorem acceptedAggrTreeV7_linked_checkEnv_sound
       ∀ s, leaf.S s → Valid b Ax Linked s)
     {b : Address} {S A Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
     (hRootAsms : ∀ a, A a → Valid b Ax Linked a)
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim
       (.checkEnv (.linked b) S A Ax (fun _ => False) Linked)) :
     ∀ x, S x → Valid b Ax Linked x :=
   aggrDerivation19_checkEnv_conditional_sound_treeOrder (mode := .linked b) trivial hRootAsms
@@ -2151,6 +2293,7 @@ Every member `(b, S, Ax)` of an accepted `Catalog` root satisfies `Valid b Ax x`
 with `t.dynamicLinkDischarges = 0`. -/
 theorem acceptedAggrTreeV7_catalog_sound
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
@@ -2161,7 +2304,7 @@ theorem acceptedAggrTreeV7_catalog_sound
       (∀ a, leaf.A a → Valid b Ax a) →
       ∀ s, leaf.S s → Valid b Ax s)
     {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.catalogStmt members)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.catalogStmt members)) :
     (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) ∧
     t.dynamicLinkDischarges = 0 :=
   ⟨aggrDerivation19_catalog_sound_treeOrder hLeafStep (acceptedAggrTreeV7_refines_derivation19 t),
@@ -2171,6 +2314,7 @@ theorem acceptedAggrTreeV7_catalog_sound
 theorem acceptedAggrTreeV7_dynamicLink_sound
     {α β : Type} {accepts : TraceRelation}
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
@@ -2180,7 +2324,7 @@ theorem acceptedAggrTreeV7_dynamicLink_sound
     {encode : α → β → Array UInt64} {R : α → β → Prop} {x : α} {y : β}
     (hEnc : encode x y = s.expectedMultiStarkClaim)
     (hBridge : EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R)
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.dynamicLinkStmt s)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.dynamicLinkStmt s)) :
     R x y :=
   reify_accepted_eval_trace
     (hDLTrace (aggrDerivation19_dynamicLink_sound (acceptedAggrTreeV7_refines_derivation19 t)))
@@ -2189,22 +2333,24 @@ theorem acceptedAggrTreeV7_dynamicLink_sound
 /-- **Shapes `10–12` `Fp5Model` Range Contiguity & Exact Residual Sum Soundness:** -/
 theorem acceptedAggrTreeV7_range_contiguity_sound
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {batchId lo hi : Nat} {r : Fp5Model}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.rangeStmt batchId lo hi r)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.rangeStmt batchId lo hi r)) :
     lo ≤ hi ∧ r = rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi ∧
     t.dynamicLinkDischarges = 0 := by
   have hInv := (acceptedAggrTreeV7_sound t).2.2.2.2.1
-  exact ⟨hInv.1, hInv.2, (acceptedAggrTreeV7_sound t).2.2.2.2.2 trivial⟩
+  exact ⟨hInv.1, hInv.2, (acceptedAggrTreeV7_sound t).2.2.2.2.2.1 trivial⟩
 
 private def treeOrderHoldsV7
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop} :
-    ∀ {stmt}, AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt → Prop
+    ∀ {stmt}, AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt → Prop
   | .checkEnv mode S A Ax EvalA Linked, t =>
       TreeOrderDischarged t.inOrderCheckEnvLeaves S A ∧
       ∀ leaf ∈ t.inOrderCheckEnvLeaves, CheckEnvLeafOk sem mode Ax EvalA Linked leaf
@@ -2232,22 +2378,23 @@ private theorem validatorMode_dischargeAllEvals_propsV7 {mode outMode : Validato
 
 private theorem acceptedAggrTreeV7_treeOrder_aux
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {stmt : AggrNodeStmt Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim stmt) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim stmt) :
     treeOrderHoldsV7 t := by
   induction t with
-  | leaf _ hL =>
+  | leaf _ _ hL =>
     exact ⟨treeOrderDischarged_singleton _ _, fun leaf hmem => by
       simp only [AcceptedAggrTreeV7.inOrderCheckEnvLeaves, List.mem_singleton] at hmem
       subst hmem
       exact ⟨hL.checked_under_cond, hL.closed⟩⟩
-  | bindingLeaf _ hB => exact hB
-  | evalDischargerLeaf _ hE => exact hE
-  | wrap _ _ _ ih => cases ‹AggrNodeStmt _ _ _ _ _ _ _› <;> exact ih
-  | pairFlat _ _ _ _ _ _ _ hJ hAx ihL ihR =>
+  | bindingLeaf _ _ hB => exact hB
+  | evalDischargerLeaf _ _ hE => exact hE
+  | wrap _ _ _ _ ih => cases ‹AggrNodeStmt _ _ _ _ _ _ _› <;> exact ih
+  | pairFlat _ _ _ _ _ _ _ _ _ hJ hAx ihL ihR =>
     obtain ⟨hOrdL, hOkL⟩ := ihL
     obtain ⟨hOrdR, hOkR⟩ := ihR
     refine ⟨treeOrderDischarged_join hOrdL hOrdR hJ, fun leaf hmem => ?_⟩
@@ -2256,7 +2403,7 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
         ((hOkL leaf hL).1 hCond x hx), (hOkL leaf hL).2⟩
     · exact ⟨fun hCond x hx => sem.checked_mono_ax (fun _ ha => hAx.right_sub ha)
         ((hOkR leaf hR).1 hCond x hx), (hOkR leaf hR).2⟩
-  | pairStructural _ _ _ _ _ _ _ hJ hAx ihL ihR =>
+  | pairStructural _ _ _ _ _ _ _ _ _ hJ hAx ihL ihR =>
     obtain ⟨hOrdL, hOkL⟩ := ihL
     obtain ⟨hOrdR, hOkR⟩ := ihR
     refine ⟨treeOrderDischarged_structuralJoin hOrdL hOrdR hJ, fun leaf hmem => ?_⟩
@@ -2265,19 +2412,19 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
         ((hOkL leaf hL).1 hCond x hx), (hOkL leaf hL).2⟩
     · exact ⟨fun hCond x hx => sem.checked_mono_ax (fun _ ha => hAx.right_sub ha)
         ((hOkR leaf hR).1 hCond x hx), (hOkR leaf hR).2⟩
-  | rangeLeaf _ hle _ _ => exact ⟨hle, rfl⟩
-  | rangeJoin _ _ _ _ ihL ihR =>
+  | rangeLeaf _ hle _ _ _ => exact ⟨hle, rfl⟩
+  | rangeJoin _ _ _ _ _ _ ihL ihR =>
     exact ⟨Nat.le_trans ihL.1 ihR.1, by rw [ihL.2, ihR.2, rangeSum_append sem.residualMonoid _ ihL.1 ihR.1]⟩
-  | rangeRoot _ _ _ _ hZero hClaim ih =>
+  | rangeRoot _ _ _ _ _ hZero hClaim ih =>
     rw [ih.2] at hZero
     obtain ⟨hChk, hCl⟩ := sem.batch_balance_sound _ _ _ _ _ _ hZero batchClaim hClaim
     exact ⟨treeOrderDischarged_singleton _ _, fun leaf hmem => by
       simp only [AcceptedAggrTreeV7.inOrderCheckEnvLeaves, List.mem_singleton] at hmem
       subst hmem
       exact ⟨hChk, hCl⟩⟩
-  | dischargeBinding _ _ _ _ _ ihC ihB =>
+  | dischargeBinding _ _ _ _ _ _ _ ihC ihB =>
     exact ⟨ihC.1, fun leaf hmem => ⟨fun _ => (ihC.2 leaf hmem).1 ihB, (ihC.2 leaf hmem).2⟩⟩
-  | crossBinding _ _ _ _ hDisL hDisR hClsL hClsR hSubj hAx ihL ihR =>
+  | crossBinding _ _ _ _ _ _ hDisL hDisR hClsL hClsR hSubj hAx ihL ihR =>
     obtain ⟨hOrdL, hOkL⟩ := ihL
     obtain ⟨hOrdR, hOkR⟩ := ihR
     refine ⟨treeOrderDischarged_closedUnion hOrdL hOrdR hSubj, fun leaf hmem => ?_⟩
@@ -2292,9 +2439,9 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
       rcases hClsR with hEq | hlc
       · subst hEq; exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) hC
       · exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) (sem.checked_to_class hlc hC)
-  | catalogJoin _ _ _ _ _ _ _ _ _ => trivial
-  | dynamicLink _ _ _ _ _ _ hDL => exact hDL
-  | dischargeEvalStep _ _ hStep _ _ hRem hAx ihC ihE =>
+  | catalogJoin _ _ _ _ _ _ _ _ _ _ _ => trivial
+  | dynamicLink _ _ _ _ _ _ _ hDL => exact hDL
+  | dischargeEvalStep _ _ _ _ hStep _ _ hRem hAx ihC ihE =>
     obtain ⟨hOrd, hOk⟩ := ihC
     obtain ⟨_, _, _, _, hBindEq, hCondImp⟩ := validatorMode_toMode2Partial_props hStep
     refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
@@ -2303,7 +2450,7 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
       (sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE)
       (sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
         ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx))
-  | dischargeEvalAll _ _ hTrans _ _ hRem hAx ihC ihE =>
+  | dischargeEvalAll _ _ _ _ hTrans _ _ hRem hAx ihC ihE =>
     obtain ⟨hOrd, hOk⟩ := ihC
     obtain ⟨hBindEq, hCondImp⟩ := validatorMode_dischargeAllEvals_propsV7 hTrans
     refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
@@ -2312,14 +2459,14 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
       (sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE)
       (sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
         ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx))
-  | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hRem hRec hMerge ihC ihDL =>
+  | dischargeEvalViaDynamicLink _ _ _ _ hToLnk _ _ hRem hRec hMerge ihC ihDL =>
     obtain ⟨hOrd, hOk⟩ := ihC
     obtain ⟨_, _, _, hBindEq, hCondImp⟩ := validatorMode_toLinkedMode_props hToLnk
     refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
     rw [hBindEq]
     exact sem.checked_discharge_eval_via_link hRem ihDL hRec hMerge
       ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
-  | quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
+  | quadFlat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
     refine ⟨treeOrderDischarged_quadJoin ih0.1 ih1.1 ih2.1 ih3.1 hQ.toQuadJoinRel,
       fun leaf hmem => ?_⟩
     simp only [AcceptedAggrTreeV7.inOrderCheckEnvLeaves, List.mem_append] at hmem
@@ -2332,7 +2479,7 @@ private theorem acceptedAggrTreeV7_treeOrder_aux
         ((ih2.2 leaf h2).1 hCond x hx), (ih2.2 leaf h2).2⟩
     · exact ⟨fun hCond x hx => sem.checked_mono_ax (fun _ ha => hAx4.sub3 ha)
         ((ih3.2 leaf h3).1 hCond x hx), (ih3.2 leaf h3).2⟩
-  | quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
+  | quadStructural _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hQ hAx4 ih0 ih1 ih2 ih3 =>
     refine ⟨treeOrderDischarged_quadJoin ih0.1 ih1.1 ih2.1 ih3.1 hQ.toQuadJoinRel,
       fun leaf hmem => ?_⟩
     simp only [AcceptedAggrTreeV7.inOrderCheckEnvLeaves, List.mem_append] at hmem
@@ -2352,12 +2499,13 @@ computable in-order leaf list `t.inOrderCheckEnvLeaves` satisfies `TreeOrderDisc
 leaf satisfies `CheckEnvLeafOk` (zero `WellFounded` hypothesis). -/
 theorem acceptedAggrTreeV7_checkEnv_treeOrder
     {ChildVerify : ByteArray → ByteArray → Prop}
+    {bind : ClaimsBindingV7}
     {sem : AggrSemantics Address Address EvalAssumption Address Fp5Model DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {mode : ValidatorMode Address} {S A Ax : Address → Prop}
     {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
-    (t : AcceptedAggrTreeV7 ChildVerify sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
+    (t : AcceptedAggrTreeV7 ChildVerify bind sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
     TreeOrderDischarged t.inOrderCheckEnvLeaves S A ∧
     ∀ leaf ∈ t.inOrderCheckEnvLeaves, CheckEnvLeafOk sem mode Ax EvalA Linked leaf :=
   acceptedAggrTreeV7_treeOrder_aux t
@@ -2417,18 +2565,235 @@ private def witnessSemV7 :
     simp only [add_zero] at hZero
     exact absurd hZero one_ne_zero
 
-/-- Concrete Pure `v7` child verification predicate satisfied by valid `sampleValidV7Vk` headers. -/
-private def witnessChildVerifyV7 (vkBytes _claimsBytes : ByteArray) : Prop :=
-  (validateV7KeyHeader vkBytes false).isOk = true
+/-- Encode a 64-byte `sampleAddr` tag into a canonical `CheckEnv` witness public-claims row
+`[1, bindingTag, nSubj, subjTags..., nAsm, asmTags...]`, framed via `Wire.encodeClaims`. -/
+private def witnessCheckEnvRow (bTag : UInt8) (subjTags asmTags : List UInt8) : Array Goldilocks :=
+  #[Goldilocks.ofNat 1, Goldilocks.ofNat bTag.toNat, Goldilocks.ofNat subjTags.length] ++
+    (subjTags.map fun t => Goldilocks.ofNat t.toNat).toArray ++
+    #[Goldilocks.ofNat asmTags.length] ++
+    (asmTags.map fun t => Goldilocks.ofNat t.toNat).toArray
+
+private def witnessCheckEnvClaimsBytes (bTag : UInt8) (subjTags asmTags : List UInt8) : ByteArray :=
+  Wire.encodeClaims #[witnessCheckEnvRow bTag subjTags asmTags]
+
+private def witnessRangeShardClaimsBytes (batchId shardIdx : Nat) : ByteArray :=
+  Wire.encodeClaims #[#[Goldilocks.ofNat 3, Goldilocks.ofNat batchId, Goldilocks.ofNat shardIdx]]
+
+private def witnessRangeStmtClaimsBytes (batchId lo hi : Nat) : ByteArray :=
+  Wire.encodeClaims
+    #[#[Goldilocks.ofNat 4, Goldilocks.ofNat batchId, Goldilocks.ofNat lo, Goldilocks.ofNat hi]]
+
+/-- Parse a `CheckEnv` witness claim row `[1, bTag, nSubj, subj..., nAsm, asm...]` directly from
+canonical `Wire.decodeClaims` bytes. -/
+private def decodeWitnessCheckEnvClaims? (bs : ByteArray) :
+    Option (UInt8 × List UInt8 × List UInt8) :=
+  match Wire.decodeClaims bs with
+  | some cs =>
+    match cs.toList with
+    | [row] =>
+      match row.toList with
+      | tag :: bF :: nSubjF :: rest =>
+        if tag.val.toNat == 1 then
+          let nSubj := nSubjF.val.toNat
+          let subjsF := rest.take nSubj
+          if subjsF.length == nSubj then
+            match rest.drop nSubj with
+            | nAsmF :: asmsF =>
+              if asmsF.length == nAsmF.val.toNat then
+                some (bF.val.toUInt8,
+                      subjsF.map (fun g => g.val.toUInt8),
+                      asmsF.map (fun g => g.val.toUInt8))
+              else none
+            | [] => none
+          else none
+        else none
+      | _ => none
+    | _ => none
+  | none => none
+
+/-- Parse a `RangeShard` witness claim row `[3, batchId, shardIdx]` from `Wire.decodeClaims`. -/
+private def decodeWitnessRangeShardClaims? (bs : ByteArray) : Option (Nat × Nat) :=
+  match Wire.decodeClaims bs with
+  | some cs =>
+    match cs.toList with
+    | [row] =>
+      match row.toList with
+      | [tag, batchF, shardF] =>
+        if tag.val.toNat == 3 then some (batchF.val.toNat, shardF.val.toNat) else none
+      | _ => none
+    | _ => none
+  | none => none
+
+/-- Parse a `RangeStmt` witness claim row `[4, batchId, lo, hi]` from `Wire.decodeClaims`. -/
+private def decodeWitnessRangeStmtClaims? (bs : ByteArray) : Option (Nat × Nat × Nat) :=
+  match Wire.decodeClaims bs with
+  | some cs =>
+    match cs.toList with
+    | [row] =>
+      match row.toList with
+      | [tag, batchF, loF, hiF] =>
+        if tag.val.toNat == 4 then some (batchF.val.toNat, loF.val.toNat, hiF.val.toNat) else none
+      | _ => none
+    | _ => none
+  | none => none
+
+private theorem validV7ClaimsBytes_of_single_row {bs : ByteArray} {cs : Array (Array Goldilocks)}
+    {row : Array Goldilocks} {hd : Goldilocks} {tl : List Goldilocks}
+    (hdec : Wire.decodeClaims bs = some cs) (hcs : cs.toList = [row])
+    (hrow : row.toList = hd :: tl) :
+    validV7ClaimsBytes bs = true := by
+  unfold validV7ClaimsBytes
+  rw [hdec]
+  dsimp only
+  rw [hcs]
+  simp only [List.isEmpty_cons, Bool.not_false, List.all_cons, List.all_nil, Bool.and_true, hrow]
+
+private theorem validV7ClaimsBytes_of_decodeCheckEnv {bs : ByteArray} {res}
+    (h : decodeWitnessCheckEnvClaims? bs = some res) :
+    validV7ClaimsBytes bs = true := by
+  unfold decodeWitnessCheckEnvClaims? at h
+  cases hdec : Wire.decodeClaims bs with
+  | none => rw [hdec] at h; cases h
+  | some cs =>
+    rw [hdec] at h
+    dsimp only at h
+    cases hcs : cs.toList with
+    | nil => rw [hcs] at h; cases h
+    | cons row tail =>
+      rw [hcs] at h
+      cases tail with
+      | cons _ _ => cases h
+      | nil =>
+        dsimp only at h
+        cases hrow : row.toList with
+        | nil => rw [hrow] at h; cases h
+        | cons hd tl => exact validV7ClaimsBytes_of_single_row hdec hcs hrow
+
+private theorem validV7ClaimsBytes_of_decodeRangeShard {bs : ByteArray} {res}
+    (h : decodeWitnessRangeShardClaims? bs = some res) :
+    validV7ClaimsBytes bs = true := by
+  unfold decodeWitnessRangeShardClaims? at h
+  cases hdec : Wire.decodeClaims bs with
+  | none => rw [hdec] at h; cases h
+  | some cs =>
+    rw [hdec] at h
+    dsimp only at h
+    cases hcs : cs.toList with
+    | nil => rw [hcs] at h; cases h
+    | cons row tail =>
+      rw [hcs] at h
+      cases tail with
+      | cons _ _ => cases h
+      | nil =>
+        dsimp only at h
+        cases hrow : row.toList with
+        | nil => rw [hrow] at h; cases h
+        | cons hd tl => exact validV7ClaimsBytes_of_single_row hdec hcs hrow
+
+private theorem validV7ClaimsBytes_of_decodeRangeStmt {bs : ByteArray} {res}
+    (h : decodeWitnessRangeStmtClaims? bs = some res) :
+    validV7ClaimsBytes bs = true := by
+  unfold decodeWitnessRangeStmtClaims? at h
+  cases hdec : Wire.decodeClaims bs with
+  | none => rw [hdec] at h; cases h
+  | some cs =>
+    rw [hdec] at h
+    dsimp only at h
+    cases hcs : cs.toList with
+    | nil => rw [hcs] at h; cases h
+    | cons row tail =>
+      rw [hcs] at h
+      cases tail with
+      | cons _ _ => cases h
+      | nil =>
+        dsimp only at h
+        cases hrow : row.toList with
+        | nil => rw [hrow] at h; cases h
+        | cons hd tl => exact validV7ClaimsBytes_of_single_row hdec hcs hrow
+
+/-- Concrete Pure `v7` claim-frame validator genuinely decoding `claimsBytes` via
+`Wire.decodeClaims` and checking exact tag + field structure (rejects empty, truncated,
+trailing, unframed, or unknown-tag bytes). -/
+private def validWitnessClaimFrame (claimsBytes : ByteArray) : Bool :=
+  (decodeWitnessCheckEnvClaims? claimsBytes).isSome ||
+  (decodeWitnessRangeShardClaims? claimsBytes).isSome ||
+  (decodeWitnessRangeStmtClaims? claimsBytes).isSome
+
+/-- Concrete Pure `v7` child verification predicate: validates BOTH the layout-8 `vkBytes`
+header (`validateV7KeyHeader`) AND the canonical bincode-decoded `claimsBytes` frame
+(`validWitnessClaimFrame`, strictly non-ignoring). -/
+private def witnessChildVerifyV7 (vkBytes claimsBytes : ByteArray) : Prop :=
+  (validateV7KeyHeader vkBytes false).isOk = true ∧
+  validWitnessClaimFrame claimsBytes = true
+
+/-- Concrete `ClaimsBindingV7` genuinely parsing `claimsBytes` via `Wire.decodeClaims` and
+binding decoded tags directly to `(mode, S, A)` on `.checkEnv`, `(batchId, lo, hi)` on
+`.rangeStmt`, `(batchId, shardIdx)` on Shape `10` shards, and `expectedMultiStarkClaim` on
+Shape `17` `DynamicLinkStatement`. -/
+private def witnessClaimsBindingV7 : ClaimsBindingV7 where
+  stmtClaimsBind bs stmt :=
+    match stmt with
+    | .checkEnv mode S A _ _ _ =>
+      ∃ bTag subjTags asmTags,
+        decodeWitnessCheckEnvClaims? bs = some (bTag, subjTags, asmTags) ∧
+        mode = .validated (sampleAddr bTag) ∧
+        (∀ x, S x ↔ ∃ t ∈ subjTags, x = sampleAddr t) ∧
+        (∀ y, A y ↔ ∃ t ∈ asmTags, y = sampleAddr t)
+    | .rangeStmt batchId lo hi _ =>
+      decodeWitnessRangeStmtClaims? bs = some (batchId, lo, hi)
+    | .dynamicLinkStmt s =>
+      validV7ClaimsBytes bs = true ∧
+      ∃ rows : Array (Array Goldilocks),
+        Wire.decodeClaims bs = some rows ∧
+        ∃ row ∈ rows.toList, row.map (fun g => g.val) = s.expectedMultiStarkClaim
+    | .bindingStmt _ | .catalogStmt _ | .evalDischargerStmt _ _ _ => False
+  rangeShardClaimsBind bs batchId shardIdx :=
+    decodeWitnessRangeShardClaims? bs = some (batchId, shardIdx)
+  stmt_valid_claims := by
+    intro bs stmt h
+    cases stmt with
+    | checkEnv _ _ _ _ _ _ =>
+      obtain ⟨_, _, _, hdec, _, _, _⟩ := h
+      exact validV7ClaimsBytes_of_decodeCheckEnv hdec
+    | rangeStmt _ _ _ _ => exact validV7ClaimsBytes_of_decodeRangeStmt h
+    | dynamicLinkStmt _ => exact h.1
+    | bindingStmt _ => exact False.elim h
+    | catalogStmt _ => exact False.elim h
+    | evalDischargerStmt _ _ _ => exact False.elim h
+  dynamicLink_exact_claim := fun h => h.2
+  rangeShard_valid_claims := fun h => validV7ClaimsBytes_of_decodeRangeShard h
 
 /-- Concrete `VerifiedChildProofV7` carrying the actual Pure `v7` layout-8 `sampleValidV7Vk`
-header (`Fp^5`, `lb=3, mla=4, lfp=8, q=187, qpow=28, pinning=1`) and `Address.b2m16Pure` digest. -/
-private def witnessProofV7 (tag : UInt8) : VerifiedChildProofV7 witnessChildVerifyV7 where
+header (`Fp^5`, `lb=3, mla=4, lfp=8, q=187, qpow=28, pinning=1`), canonical bincode-encoded
+`claimsBytes`, and `Address.b2m16Pure` digests. -/
+private def witnessProofV7Of (claimsBytes : ByteArray)
+    (hFrame : validV7ClaimsBytes claimsBytes = true)
+    (hValid : validWitnessClaimFrame claimsBytes = true) :
+    VerifiedChildProofV7 witnessChildVerifyV7 where
   vkBytes := sampleValidV7Vk
-  claimsBytes := ByteArray.mk #[tag]
+  claimsBytes := claimsBytes
   allowZk := false
   vkHeaderOk := sampleValidV7Vk_valid
-  verified := sampleValidV7Vk_valid
+  claimsFrameOk := hFrame
+  verified := ⟨sampleValidV7Vk_valid, hValid⟩
+
+private def witnessProofOfCheckEnv (bs : ByteArray) {res}
+    (h : decodeWitnessCheckEnvClaims? bs = some res) :
+    VerifiedChildProofV7 witnessChildVerifyV7 :=
+  witnessProofV7Of bs (validV7ClaimsBytes_of_decodeCheckEnv h)
+    (by simp [validWitnessClaimFrame, h])
+
+private def witnessProofOfRangeShard (bs : ByteArray) {res}
+    (h : decodeWitnessRangeShardClaims? bs = some res) :
+    VerifiedChildProofV7 witnessChildVerifyV7 :=
+  witnessProofV7Of bs (validV7ClaimsBytes_of_decodeRangeShard h)
+    (by simp [validWitnessClaimFrame, h])
+
+private def witnessProofOfRangeStmt (bs : ByteArray) {res}
+    (h : decodeWitnessRangeStmtClaims? bs = some res) :
+    VerifiedChildProofV7 witnessChildVerifyV7 :=
+  witnessProofV7Of bs (validV7ClaimsBytes_of_decodeRangeStmt h)
+    (by simp [validWitnessClaimFrame, h])
 
 private def witnessBatchClaim :
     Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
@@ -2437,17 +2802,46 @@ private def witnessBatchClaim :
 
 /-- Concrete non-vacuous Shape `19` (`quadFlat`) tree joining 4 disjoint conditional leaves
 `({x0}, ∅)`, `({x1}, {x0})`, `({x2}, {x0, x1})`, `({x3}, {x1, x2})` into unconditional root
-`({x0, x1, x2, x3}, ∅)` with `rootShape? = some .quadFlat` (`code = 19`). -/
+`({x0, x1, x2, x3}, ∅)` with `rootShape? = some .quadFlat` (`code = 19`), where every leaf
+and child proof carries canonical `Wire.encodeClaims` bytes explicitly bound to its statement. -/
 private def witnessQuad19Tree :
-    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB)
         (fun x => x = witnessX0 ∨ x = witnessX1 ∨ x = witnessX2 ∨ x = witnessX3)
         (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) :=
   let hne := witnessX_pairwise_ne
-  let l0 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let cb0 := witnessCheckEnvClaimsBytes 0 [1] []
+  let cb1 := witnessCheckEnvClaimsBytes 0 [2] [1]
+  let cb2 := witnessCheckEnvClaimsBytes 0 [3] [1, 2]
+  let cb3 := witnessCheckEnvClaimsBytes 0 [4] [2, 3]
+  let hdec0 : decodeWitnessCheckEnvClaims? cb0 = some (0, [1], []) := by decide +kernel
+  let hdec1 : decodeWitnessCheckEnvClaims? cb1 = some (0, [2], [1]) := by decide +kernel
+  let hdec2 : decodeWitnessCheckEnvClaims? cb2 = some (0, [3], [1, 2]) := by decide +kernel
+  let hdec3 : decodeWitnessCheckEnvClaims? cb3 = some (0, [4], [2, 3]) := by decide +kernel
+  let vp0 := witnessProofOfCheckEnv cb0 hdec0
+  let vp1 := witnessProofOfCheckEnv cb1 hdec1
+  let vp2 := witnessProofOfCheckEnv cb2 hdec2
+  let vp3 := witnessProofOfCheckEnv cb3 hdec3
+  let hb0 : LeafClaimsBind witnessClaimsBindingV7 cb0 (.validated witnessB)
+      (fun x => x = witnessX0) (fun _ => False) (fun _ => False) (fun _ => False) :=
+    ⟨0, [1], [], hdec0, rfl, fun _ => by simp [witnessX0], fun _ => by simp⟩
+  let hb1 : LeafClaimsBind witnessClaimsBindingV7 cb1 (.validated witnessB)
+      (fun x => x = witnessX1) (fun y => y = witnessX0) (fun _ => False) (fun _ => False) :=
+    ⟨0, [2], [1], hdec1, rfl, fun _ => by simp [witnessX1], fun _ => by simp [witnessX0]⟩
+  let hb2 : LeafClaimsBind witnessClaimsBindingV7 cb2 (.validated witnessB)
+      (fun x => x = witnessX2) (fun y => y = witnessX0 ∨ y = witnessX1)
+      (fun _ => False) (fun _ => False) :=
+    ⟨0, [3], [1, 2], hdec2, rfl, fun _ => by simp [witnessX2],
+      fun _ => by simp [witnessX0, witnessX1]⟩
+  let hb3 : LeafClaimsBind witnessClaimsBindingV7 cb3 (.validated witnessB)
+      (fun x => x = witnessX3) (fun y => y = witnessX1 ∨ y = witnessX2)
+      (fun _ => False) (fun _ => False) :=
+    ⟨0, [4], [2, 3], hdec3, rfl, fun _ => by simp [witnessX3],
+      fun _ => by simp [witnessX1, witnessX2]⟩
+  let l0 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX0) (fun _ => False)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 10)
+    .leaf vp0 hb0
       { unlinked := rfl
         disjoint := fun _ _ h => h
         checked_under_cond := fun _ x hx => ⟨rfl, Or.inl hx⟩
@@ -2457,10 +2851,10 @@ private def witnessQuad19Tree :
           · exact absurd h hne.1
           · exact absurd h hne.2.1
           · exact absurd h hne.2.2.1 }
-  let l1 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let l1 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX1) (fun y => y = witnessX0)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 11)
+    .leaf vp1 hb1
       { unlinked := rfl
         disjoint := fun x hx hy => hne.1 (hy.symm.trans hx)
         checked_under_cond := fun _ x hx => ⟨rfl, Or.inr (Or.inl hx)⟩
@@ -2470,11 +2864,11 @@ private def witnessQuad19Tree :
           · exact Or.inr hy
           · exact absurd h hne.2.2.2.1
           · exact absurd h hne.2.2.2.2.1 }
-  let l2 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let l2 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX2)
         (fun y => y = witnessX0 ∨ y = witnessX1)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 12)
+    .leaf vp2 hb2
       { unlinked := rfl
         disjoint := fun x hx hy => by
           rcases hy with h0 | h1
@@ -2487,11 +2881,11 @@ private def witnessQuad19Tree :
           · exact absurd h.symm hne.2.2.2.1
           · exact Or.inr hy
           · exact absurd h hne.2.2.2.2.2 }
-  let l3 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let l3 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX3)
         (fun y => y = witnessX1 ∨ y = witnessX2)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 13)
+    .leaf vp3 hb3
       { unlinked := rfl
         disjoint := fun x hx hy => by
           rcases hy with h1 | h2
@@ -2505,7 +2899,7 @@ private def witnessQuad19Tree :
           · exact absurd h.symm hne.2.2.2.2.2
           · exact Or.inr hy }
   .quadFlat false false false false rfl
-    (witnessProofV7 20) (witnessProofV7 21) (witnessProofV7 22) (witnessProofV7 23)
+    vp0 vp1 vp2 vp3 hb0 hb1 hb2 hb3
     l0 l1 l2 l3
     { subjects_iff := fun _ => Iff.rfl
       a0_preserved := fun _ h => h
@@ -2523,17 +2917,47 @@ private def witnessQuad19Tree :
 
 /-- Concrete non-vacuous Shape `20` (`quadStructural`) tree joining 4 children with overlapping
 subjects (`x0` in both child `0` and child `1`, illustrating duplicate-ownership harmlessness)
-into an unconditional root with `rootShape? = some .quadStructural` (`code = 20`). -/
+into an unconditional root with `rootShape? = some .quadStructural` (`code = 20`), with every
+leaf and child proof's `claimsBytes` bound to its statement via `witnessClaimsBindingV7`. -/
 private def witnessQuad20Tree :
-    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB)
         (fun x => x = witnessX0 ∨ x = witnessX1 ∨ x = witnessX2 ∨ x = witnessX3)
         (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)) :=
   let hne := witnessX_pairwise_ne
-  let c0 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let cb0 := witnessCheckEnvClaimsBytes 0 [1] []
+  let cb1 := witnessCheckEnvClaimsBytes 0 [1, 2] []
+  let cb2 := witnessCheckEnvClaimsBytes 0 [3] [1, 2]
+  let cb3 := witnessCheckEnvClaimsBytes 0 [4] [2, 3]
+  let hdec0 : decodeWitnessCheckEnvClaims? cb0 = some (0, [1], []) := by decide +kernel
+  let hdec1 : decodeWitnessCheckEnvClaims? cb1 = some (0, [1, 2], []) := by decide +kernel
+  let hdec2 : decodeWitnessCheckEnvClaims? cb2 = some (0, [3], [1, 2]) := by decide +kernel
+  let hdec3 : decodeWitnessCheckEnvClaims? cb3 = some (0, [4], [2, 3]) := by decide +kernel
+  let vp0 := witnessProofOfCheckEnv cb0 hdec0
+  let vp1 := witnessProofOfCheckEnv cb1 hdec1
+  let vp2 := witnessProofOfCheckEnv cb2 hdec2
+  let vp3 := witnessProofOfCheckEnv cb3 hdec3
+  let hb0 : LeafClaimsBind witnessClaimsBindingV7 cb0 (.validated witnessB)
+      (fun x => x = witnessX0) (fun _ => False) (fun _ => False) (fun _ => False) :=
+    ⟨0, [1], [], hdec0, rfl, fun _ => by simp [witnessX0], fun _ => by simp⟩
+  let hb1 : LeafClaimsBind witnessClaimsBindingV7 cb1 (.validated witnessB)
+      (fun x => x = witnessX0 ∨ x = witnessX1) (fun _ => False)
+      (fun _ => False) (fun _ => False) :=
+    ⟨0, [1, 2], [], hdec1, rfl, fun _ => by simp [witnessX0, witnessX1], fun _ => by simp⟩
+  let hb2 : LeafClaimsBind witnessClaimsBindingV7 cb2 (.validated witnessB)
+      (fun x => x = witnessX2) (fun y => y = witnessX0 ∨ y = witnessX1)
+      (fun _ => False) (fun _ => False) :=
+    ⟨0, [3], [1, 2], hdec2, rfl, fun _ => by simp [witnessX2],
+      fun _ => by simp [witnessX0, witnessX1]⟩
+  let hb3 : LeafClaimsBind witnessClaimsBindingV7 cb3 (.validated witnessB)
+      (fun x => x = witnessX3) (fun y => y = witnessX1 ∨ y = witnessX2)
+      (fun _ => False) (fun _ => False) :=
+    ⟨0, [4], [2, 3], hdec3, rfl, fun _ => by simp [witnessX3],
+      fun _ => by simp [witnessX1, witnessX2]⟩
+  let c0 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX0) (fun _ => False)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 30)
+    .leaf vp0 hb0
       { unlinked := rfl
         disjoint := fun _ _ h => h
         checked_under_cond := fun _ x hx => ⟨rfl, Or.inl hx⟩
@@ -2544,10 +2968,10 @@ private def witnessQuad20Tree :
           · exact absurd h hne.2.1
           · exact absurd h hne.2.2.1 }
   -- Child 1 intentionally re-owns `x0` alongside `x1` (permitted in Shape 20 structural join).
-  let c1 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let c1 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX0 ∨ x = witnessX1) (fun _ => False)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 31)
+    .leaf vp1 hb1
       { unlinked := rfl
         disjoint := fun _ _ h => h
         checked_under_cond := fun _ x hx => by
@@ -2564,11 +2988,11 @@ private def witnessQuad20Tree :
             · exact Or.inl (Or.inl hy)
             · exact absurd h hne.2.2.2.1
             · exact absurd h hne.2.2.2.2.1 }
-  let c2 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let c2 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX2)
         (fun y => y = witnessX0 ∨ y = witnessX1)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 32)
+    .leaf vp2 hb2
       { unlinked := rfl
         disjoint := fun x hx hy => by
           rcases hy with h0 | h1
@@ -2581,11 +3005,11 @@ private def witnessQuad20Tree :
           · exact absurd h.symm hne.2.2.2.1
           · exact Or.inr hy
           · exact absurd h hne.2.2.2.2.2 }
-  let c3 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let c3 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.checkEnv (.validated witnessB) (fun x => x = witnessX3)
         (fun y => y = witnessX1 ∨ y = witnessX2)
         (fun _ => False) (fun _ => False) (fun _ => False)) :=
-    .leaf (witnessProofV7 33)
+    .leaf vp3 hb3
       { unlinked := rfl
         disjoint := fun x hx hy => by
           rcases hy with h1 | h2
@@ -2599,7 +3023,7 @@ private def witnessQuad20Tree :
           · exact absurd h.symm hne.2.2.2.2.2
           · exact Or.inr hy }
   .quadStructural false true false false rfl
-    (witnessProofV7 40) (witnessProofV7 41) (witnessProofV7 42) (witnessProofV7 43)
+    vp0 vp1 vp2 vp3 hb0 hb1 hb2 hb3
     c0 c1 c2 c3
     { subjects_iff := fun _ => by tauto
       a0_preserved := fun _ h => h
@@ -2616,37 +3040,117 @@ private def witnessQuad20Tree :
     (fun _ => by tauto)
 
 /-- Concrete 4-way contiguous `Fp5Model` range tree (`[0, 1) + [1, 2) + [2, 3) + [3, 4) -> [0, 4)`)
-built from Shape `10` (`rangeLeaf`) and Shape `11` (`rangeJoin`). -/
+built from Shape `10` (`rangeLeaf`) and Shape `11` (`rangeJoin`) with claim-bound shard and
+range-statement proofs. -/
 private def witnessRangeQuadTree :
-    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.rangeStmt 0 0 4
         (((rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 0 1 +
            rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 1 2) +
           rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 2 3) +
          rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 3 4)) :=
-  let r01 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+  let hs0 : decodeWitnessRangeShardClaims? (witnessRangeShardClaimsBytes 0 0) = some (0, 0) := by decide +kernel
+  let hs1 : decodeWitnessRangeShardClaims? (witnessRangeShardClaimsBytes 0 1) = some (0, 1) := by decide +kernel
+  let hs2 : decodeWitnessRangeShardClaims? (witnessRangeShardClaimsBytes 0 2) = some (0, 2) := by decide +kernel
+  let hs3 : decodeWitnessRangeShardClaims? (witnessRangeShardClaimsBytes 0 3) = some (0, 3) := by decide +kernel
+  let hp01 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 0 1) = some (0, 0, 1) := by decide +kernel
+  let hp12 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 1 2) = some (0, 1, 2) := by decide +kernel
+  let hp02 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 0 2) = some (0, 0, 2) := by decide +kernel
+  let hp23 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 2 3) = some (0, 2, 3) := by decide +kernel
+  let hp03 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 0 3) = some (0, 0, 3) := by decide +kernel
+  let hp34 : decodeWitnessRangeStmtClaims? (witnessRangeStmtClaimsBytes 0 3 4) = some (0, 3, 4) := by decide +kernel
+  let s0 := witnessProofOfRangeShard (witnessRangeShardClaimsBytes 0 0) hs0
+  let s1 := witnessProofOfRangeShard (witnessRangeShardClaimsBytes 0 1) hs1
+  let s2 := witnessProofOfRangeShard (witnessRangeShardClaimsBytes 0 2) hs2
+  let s3 := witnessProofOfRangeShard (witnessRangeShardClaimsBytes 0 3) hs3
+  let p01 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 0 1) hp01
+  let p12 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 1 2) hp12
+  let p02 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 0 2) hp02
+  let p23 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 2 3) hp23
+  let p03 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 0 3) hp03
+  let p34 := witnessProofOfRangeStmt (witnessRangeStmtClaimsBytes 0 3 4) hp34
+  let r01 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.rangeStmt 0 0 1 (rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 0 1)) :=
-    .rangeLeaf [witnessProofV7 50] (by decide) (by decide) rfl
-  let r12 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    .rangeLeaf [s0] (by decide) (by decide) rfl
+      (fun i hi => by
+        have hi0 : i = 0 := by simp at hi; omega
+        subst hi0; exact hs0)
+  let r12 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.rangeStmt 0 1 2 (rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 1 2)) :=
-    .rangeLeaf [witnessProofV7 51] (by decide) (by decide) rfl
-  let r23 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    .rangeLeaf [s1] (by decide) (by decide) rfl
+      (fun i hi => by
+        have hi0 : i = 0 := by simp at hi; omega
+        subst hi0; exact hs1)
+  let r23 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.rangeStmt 0 2 3 (rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 2 3)) :=
-    .rangeLeaf [witnessProofV7 52] (by decide) (by decide) rfl
-  let r34 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessSemV7 witnessBatchClaim
+    .rangeLeaf [s2] (by decide) (by decide) rfl
+      (fun i hi => by
+        have hi0 : i = 0 := by simp at hi; omega
+        subst hi0; exact hs2)
+  let r34 : AcceptedAggrTreeV7 witnessChildVerifyV7 witnessClaimsBindingV7 witnessSemV7 witnessBatchClaim
       (.rangeStmt 0 3 4 (rangeSum fp5ResidualMonoid (witnessSemV7.shardResidual 0) 3 4)) :=
-    .rangeLeaf [witnessProofV7 53] (by decide) (by decide) rfl
-  let r02 := AcceptedAggrTreeV7.rangeJoin (witnessProofV7 60) (witnessProofV7 61) r01 r12
-  let r03 := AcceptedAggrTreeV7.rangeJoin (witnessProofV7 62) (witnessProofV7 63) r02 r23
-  AcceptedAggrTreeV7.rangeJoin (witnessProofV7 64) (witnessProofV7 65) r03 r34
+    .rangeLeaf [s3] (by decide) (by decide) rfl
+      (fun i hi => by
+        have hi0 : i = 0 := by simp at hi; omega
+        subst hi0; exact hs3)
+  let r02 := AcceptedAggrTreeV7.rangeJoin p01 p12 hp01 hp12 r01 r12
+  let r03 := AcceptedAggrTreeV7.rangeJoin p02 p23 hp02 hp23 r02 r23
+  AcceptedAggrTreeV7.rangeJoin p03 p34 hp03 hp34 r03 r34
+
+/-- **Negative Control (Red-Team A7):** `witnessChildVerifyV7` rejects empty and unframed
+`claimsBytes` (`ByteArray.empty`, `ByteArray.mk #[10]`), and `LeafClaimsBind witnessClaimsBindingV7`
+rejects valid claim frames whose subject or assumption sets disagree with the claimed statement. -/
+theorem witnessChildVerifyV7_rejects_invalid_and_mismatched_claims :
+    ¬ witnessChildVerifyV7 sampleValidV7Vk ByteArray.empty ∧
+    ¬ witnessChildVerifyV7 sampleValidV7Vk (ByteArray.mk #[10]) ∧
+    ¬ LeafClaimsBind witnessClaimsBindingV7 (witnessCheckEnvClaimsBytes 0 [2] [])
+        (.validated witnessB) (fun x => x = witnessX0) (fun _ => False)
+        (fun _ => False) (fun _ => False) ∧
+    ¬ LeafClaimsBind witnessClaimsBindingV7 (witnessCheckEnvClaimsBytes 0 [1] [2])
+        (.validated witnessB) (fun x => x = witnessX0) (fun _ => False)
+        (fun _ => False) (fun _ => False) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h
+    have hf : validWitnessClaimFrame ByteArray.empty = false := by decide +kernel
+    unfold witnessChildVerifyV7 at h
+    rw [hf] at h
+    exact Bool.noConfusion h.2
+  · intro h
+    have hf : validWitnessClaimFrame (ByteArray.mk #[10]) = false := by decide +kernel
+    unfold witnessChildVerifyV7 at h
+    rw [hf] at h
+    exact Bool.noConfusion h.2
+  · rintro ⟨bTag, subjTags, asmTags, hdec, _, hS, _⟩
+    have hEq : decodeWitnessCheckEnvClaims? (witnessCheckEnvClaimsBytes 0 [2] []) =
+        some (0, [2], []) := by decide +kernel
+    rw [hEq] at hdec
+    injection hdec with htuple
+    have hSubj : subjTags = [2] := by
+      have := congrArg (fun p => p.2.1) htuple
+      exact this.symm
+    subst hSubj
+    have hmem := (hS witnessX0).mp rfl
+    simp only [List.mem_singleton, exists_eq_left] at hmem
+    exact witnessX_pairwise_ne.1 hmem
+  · rintro ⟨bTag, subjTags, asmTags, hdec, _, _, hA⟩
+    have hEq : decodeWitnessCheckEnvClaims? (witnessCheckEnvClaimsBytes 0 [1] [2]) =
+        some (0, [1], [2]) := by decide +kernel
+    rw [hEq] at hdec
+    injection hdec with htuple
+    have hAsm : asmTags = [2] := by
+      have := congrArg (fun p => p.2.2) htuple
+      exact this.symm
+    subst hAsm
+    exact (hA witnessX1).mpr ⟨2, by simp, rfl⟩
 
 /-- **Concrete Non-Vacuity Witness (`acceptedAggrTreeV7_quadJoin_nonvacuous`):**
-Constructively inhabits `AcceptedAggrTreeV7` over real Pure `v7` `sampleValidV7Vk` headers and
-64-byte `Address`es, exercising **Shape `19` (`quadFlat`)**, **Shape `20` (`quadStructural`)**,
-and **Shapes `10–11` (`Fp5Model` contiguous 4-range folding `[0,4)`)**, and applying
-`acceptedAggrTreeV7_sound`, `acceptedAggrTreeV7_checkEnv_sound`, `acceptedAggrTreeV7_checkEnv_treeOrder`,
-and `acceptedAggrTreeV7_range_contiguity_sound` to derive unconditional root soundness across all
-four DAG-ordered subjects `x0, x1, x2, x3` with `dynamicLinkDischarges = 0`. -/
+Constructively inhabits `AcceptedAggrTreeV7` over real Pure `v7` `sampleValidV7Vk` headers,
+canonical `Wire.encodeClaims` claim frames, and 64-byte `Address`es, exercising **Shape `19`
+(`quadFlat`)**, **Shape `20` (`quadStructural`)**, and **Shapes `10–11` (`Fp5Model` contiguous
+4-range folding `[0,4)`)**, and applying `acceptedAggrTreeV7_sound`, `acceptedAggrTreeV7_checkEnv_sound`,
+`acceptedAggrTreeV7_checkEnv_treeOrder`, and `acceptedAggrTreeV7_range_contiguity_sound` to derive
+unconditional root soundness across all four DAG-ordered subjects `x0, x1, x2, x3` with
+`dynamicLinkDischarges = 0` and every child proof's claims verified & bound. -/
 theorem acceptedAggrTreeV7_quadJoin_nonvacuous :
     let S := fun x => x = witnessX0 ∨ x = witnessX1 ∨ x = witnessX2 ∨ x = witnessX3
     let Valid : Address → (Address → Prop) → Address → Prop :=
@@ -2694,6 +3198,10 @@ theorem acceptedAggrTreeV7_quadJoin_nonvacuous :
          ⟨rfl, hRng.2.2, hRng.2.1⟩⟩
 
 /-! ## 8. Mechanical `#guard_msgs` Axiom Fences (Strictly `⊆ [propext, Classical.choice, Quot.sound]`) -/
+
+/-- info: 'Ix.Cert.Aggr.witnessChildVerifyV7_rejects_invalid_and_mismatched_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms witnessChildVerifyV7_rejects_invalid_and_mismatched_claims
 
 /-- info: 'Ix.Cert.Aggr.aggregationV7_ast_shape_dispatch_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

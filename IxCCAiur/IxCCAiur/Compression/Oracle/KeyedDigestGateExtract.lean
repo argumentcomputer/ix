@@ -36,7 +36,7 @@ aggregation program `kA^O` (`toOracleGateWorld MultiStarkSource.Aggregate.source
      144-byte allowed blob and `B2M16` packed-digest collision escape.
    - `childSideConds_of_claimLengths`: discharges `OracleGatedChildSideConds` via
      `OracleGatedChildSideConds.ofLengths`.
-   - `oracleGateExtract_kAO` (and `oracleGateExtract_kAO_of_rom`): constructs
+   - `oracleGateExtract_kAO` (and `oracleGateExtract_kAO_of_traceSideConds`): constructs
      `Oracle.RelativizedAggrCore.OracleGateExtract R kA kV sysA sysV TA TV idxA` with `G := l.toFun default`,
      discharging log agreement, `BoundClaim`, `FieldArgsBounded`, `SampleBoundG`,
      `AllowedBlobPins`, and `OracleGatedChildSideConds`.
@@ -798,7 +798,7 @@ theorem allowedBlobPins_of_allowBlob {kA kV : Key} {k : Digest × Digest}
 
 /-- Discharge `OracleGatedChildSideConds` from distinct template keys (`checkKeys`), claim-length
 checks (`18` for aggregation, `10` for IxVM), `< 2 ^ 40` stream-size bounds, `¬ ExternalCheck`,
-and two-element plain-BLAKE3 collision escapes. -/
+and two-element 64-byte `B2M16` collision escapes. -/
 theorem childSideConds_of_claimLengths {R : RepIface} {kA kV : Key} {idxA : ℕ}
     {k : Digest × Digest} {cs : List (Call F)} {i : ℕ}
     (hdecA : ∀ e, decodeKey (encodeKey (keyWith kA e)) = some (keyWith kA e))
@@ -1024,5 +1024,25 @@ theorem obsFn_keyedDigest_to_oracleGate_v7 :
 /-- info: 'Oracle.KeyedDigestGateExtract.oracleGateExtract_kAO' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Oracle.KeyedDigestGateExtract.oracleGateExtract_kAO
+
+/-- info: 'Oracle.KeyedDigestGateExtract.oracleGateExtract_kAO_of_traceSideConds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.KeyedDigestGateExtract.oracleGateExtract_kAO_of_traceSideConds
+
+/-- info: 'Oracle.KeyedDigestGateExtract.allowedBlobPins_of_allowBlob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.KeyedDigestGateExtract.allowedBlobPins_of_allowBlob
+
+/-- info: 'Oracle.KeyedDigestGateExtract.childSideConds_of_claimLengths' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.KeyedDigestGateExtract.childSideConds_of_claimLengths
+
+/-- info: 'Oracle.KeyedDigestGateExtract.fieldArgsBounded_of_rom_retained' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.KeyedDigestGateExtract.fieldArgsBounded_of_rom_retained
+
+/-- info: 'Oracle.KeyedDigestGateExtract.boundClaim_of_entryClaimOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Oracle.KeyedDigestGateExtract.boundClaim_of_entryClaimOk
 
 end Oracle.KeyedDigestGateExtract

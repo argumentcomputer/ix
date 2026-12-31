@@ -2241,13 +2241,26 @@ def cosetBoundV7 (isZk : Bool) (sys : StarkSystem) : Nat :=
   else
     8 * sys.circuits.size * 2 ^ (maxLogDeg + sys.params.logBlowup)
 
+/-- Minimum admissible trace log-height blinding lower bound for Protocol `v7-zk` (`extDegree = 5`),
+matching `Cryptix.CertiFRI.Stark.minZkLogDegree numQueries 5 maxLogArity` and Rust
+`multi_stark::p3_adapter::zk::min_zk_log_degree(numQueries, 5, maxLogArity)`:
+enforces `minLogDegree ≤ 31` and `numQueries * 2 ^ max maxLogArity 1 + 2 * 5 ≤ 2 ^ minLogDegree`
+(giving floor `12` at `q = 187, mla = 4`, rejecting `0..11` fail-closed). -/
+def v7ZkMinLogDegreeOk (numQueries maxLogArity minLogDegree : Nat) : Bool :=
+  let effLogArity := max maxLogArity 1
+  let reqRows := numQueries * (1 <<< effLogArity) + 2 * 5
+  decide (minLogDegree ≤ 31) && decide (reqRows ≤ (1 <<< minLogDegree))
+
 /-- Protocol `v7` / `v7-zk` height admissibility: `v7MaxLogDegree > 0`, every circuit has
 `Nat.log2 preprocessedHeight ≤ v7MaxLogDegree`, and when `isZk = true`,
-`minLogDegree ≤ v7MaxLogDegree` and every nonzero `preprocessedHeight ≥ 2 ^ minLogDegree`. -/
+`minLogDegree ≤ v7MaxLogDegree`, `v7ZkMinLogDegreeOk numQueries maxLogArity minLogDegree`,
+and every nonzero `preprocessedHeight ≥ 2 ^ minLogDegree`. -/
 def admissibleHeightOkV7 (isZk : Bool) (sys : StarkSystem) : Bool :=
   let maxLogDeg := v7MaxLogDegree sys.params.logBlowup isZk
   decide (0 < maxLogDeg) &&
     (!isZk || decide (sys.params.minLogDegree ≤ maxLogDeg)) &&
+    (!isZk || (decide (sys.params.maxLogArity ≤ 31) &&
+      v7ZkMinLogDegreeOk sys.params.numQueries sys.params.maxLogArity sys.params.minLogDegree)) &&
     sys.circuits.all fun c =>
       decide (Nat.log2 c.preprocessedHeight ≤ maxLogDeg) &&
       (!isZk || c.preprocessedHeight == 0 ||
@@ -2410,6 +2423,8 @@ def readStarkSystemRawV7 (allowZk : Bool := false) : DecodeM (Bool × StarkSyste
       let maxV7LogDeg := v7MaxLogDegree logBlowup true
       unless maxV7LogDeg > 0 && mld ≤ maxV7LogDeg do
         throw s!"vk: Protocol v7-zk minLogDegree {mld} out of range for logBlowup {logBlowup} (max {maxV7LogDeg})"
+      unless maxLogArity ≤ 31 && v7ZkMinLogDegreeOk numQueries maxLogArity mld do
+        throw s!"vk: Protocol v7-zk minLogDegree {mld} below blinding lower bound for numQueries={numQueries}, maxLogArity={maxLogArity}"
       pure mld
     else
       pure 0

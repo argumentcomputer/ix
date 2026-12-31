@@ -15,13 +15,14 @@ Directly certifies the shipped zero-FFI pure-Lean Protocol `v7` (`F9 00 00 06`) 
    executed by `V7PureVerifier.verifyProtocolV7Bytes` and `V7PureVerifier.verifyProtocolV7ZkBytes`:
    - `proofBytes.size ≤ MAX_PROOF_BYTES` (`256 MiB`),
    - layout `8` (`v7`) / layout `9` (`v7-zk`, `fixedOuterShape = 1`, `8 ≤ randomizerWidth`,
-     `minLogDegree ≤ v7MaxLogDegree`),
+     `minZkLogDegree ≤ minLogDegree ≤ v7MaxLogDegree`),
    - `meetsCdhz25FloorFri` (`mla ∈ {3, 4}, lfp = 8, cpow = 0, qpow = 28`, `lb=3 q≥187` or
      `lb=4 q≥142` or `lb=4 mla=3 q=136`),
    - `pinningOkV7`, `quotientFitsWithQd`, `constraintsPlainOk`, `lookupsPlainOk`,
      `Admissible.fixedOk`, `admissibleHeightOkV7`, `!ixV7RomPolicy.hasForbiddenMemseg`,
    - `decodeClaims`, `1 ≤ shards ≤ 4096`, `Admissible.fixedActiveOk`, `checkClosurePairsV7`,
-     weighted `MAX_BATCH_ROWS = 2^39`, `V7_ROUND_BUDGET` row/lookup-row/item-len caps,
+     weighted `MAX_BATCH_ROWS = 2^39`, `V7_ROUND_BUDGET` row/lookup-row/rectangular item-len caps
+     (`v7BatchPreambleOkWith_rectBudget`),
      LogUp `< Goldilocks.order`, per-shard `v7ShardLinearTensorCapOk`, canonical PoW,
    - `Cryptix.CertiFRI.Stark.verifyBatchPinned true v7InputMmcs v7FriMmcs ... = true` (`v7`), and
      the full unfolded `verifyBatchPinnedZk = true` with `v7Challenger.ok = true` (`v7-zk`).
@@ -31,17 +32,21 @@ Directly certifies the shipped zero-FFI pure-Lean Protocol `v7` (`F9 00 00 06`) 
    exposing `hdr.shrinkerVkDigest64.toBytes = k.vkDigest64.toBytes`,
    `hdr.claimDigest64.toBytes = v7ClaimDigest64 expected`, FRI parameter parity, and
    `verifyProtocolV7{,Zk}Bytes ... = true`.
-3. **Multi-Arity QROM-Q1 128-Bit PQ Composition (`verifyProtocolV7Bytes_qrom128_multi_conditional`):**
+3. **Multi-Arity QROM-Q1 128-Bit PQ Composition (`verifyProtocolV7Bytes_qrom128_multi_conditional_uncond`,
+   `verifyProtocolV7Bytes_qrom128_multi_conditional`):**
    Discharges ALL five `GoldilocksExt5JohnsonPinnedInnerMulti` numeric bounds (`hC`, `hZ`, `hβ`,
-   `hγ`, `hpin`) unconditionally from `pinningOkV7 false k.sys = true` (including uncapped
+   `hγ`, `hpin`) unconditionally from `pinningOkV7 false k.sys = true` and
+   `v7BatchPreambleOkWith_rectBudget` (no `hRectBudget` hypothesis in `_uncond`, including uncapped
    `Admissible.zetaBound ≤ zb`), and dispatches directly across the exact 3 contractive `CDHZ25`
    branches to `qrom_soundness_v7_inner_lb3_multi_128`, `qrom_soundness_v7_inner_lb4_multi_128`,
    and `qrom_soundness_v7_ep1_q136_128`.
-4. **Full Protocol `v7-zk` ROM HVZK Composition (`verifyProtocolV7ZkBytes_hvzk_salt64`,
-   `verifyProtocolV7ZkBytes_lb3_hvzk_salt64`, `verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64`):**
-   Composes executed `V7PureVerifier.verifyProtocolV7ZkBytes` directly with
-   `Cryptix.CertiFRI.P3.Exec.goldilocksExt5_v7Zk_hvzk_salt64`,
-   `goldilocksExt5_v7Zk_lb3_hvzk_salt64`, and `goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64`.
+4. **Full Protocol `v7-zk` ROM HVZK Composition (Indexed & Shipped Unindexed-Leaf):**
+   Composes executed `V7PureVerifier.verifyProtocolV7ZkBytes` directly with BOTH the indexed-leaf
+   theorems (`verifyProtocolV7ZkBytes{,_lb3,_lb4_ep1}_hvzk_salt64`) AND the shipped unindexed-leaf
+   (`UnindexedSaltedAns`, `RO(payload || salt_64B)`) theorems
+   (`verifyProtocolV7ZkBytes_unindexed_hvzk_salt64`,
+   `verifyProtocolV7ZkBytes_lb3_unindexed_hvzk_salt64`,
+   `verifyProtocolV7ZkBytes_lb4_ep1_unindexed_hvzk_salt64`).
 
 Zero `sorry`, zero `axiom`, zero `native_decide`, zero `bv_decide`; standard axioms
 `[propext, Classical.choice, Quot.sound]` only.
@@ -673,6 +678,30 @@ theorem decodeV7KeyWith_sound_guards {policy : V7RomPolicy} {bytes : ByteArray} 
     · simp only [Array.getElem_map]
       exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, hvalC i hi⟩
 
+/-- Exact equivalence between the executable blinding lower bound
+`v7ZkMinLogDegreeOk numQueries maxLogArity minLogDegree` and
+`minLogDegree ≤ 31 ∧ Cryptix.CertiFRI.Stark.minZkLogDegree numQueries 5 maxLogArity ≤ minLogDegree`. -/
+theorem v7ZkMinLogDegreeOk_iff_minZkLogDegree (numQueries maxLogArity minLogDegree : Nat) :
+    v7ZkMinLogDegreeOk numQueries maxLogArity minLogDegree = true ↔
+      minLogDegree ≤ 31 ∧ Stark.minZkLogDegree numQueries 5 maxLogArity ≤ minLogDegree := by
+  unfold v7ZkMinLogDegreeOk Stark.minZkLogDegree
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.shiftLeft_eq, Nat.one_mul]
+  set r := numQueries * 2 ^ max maxLogArity 1 + 2 * 5
+  obtain ⟨k, hk⟩ := Nat.isPowerOfTwo_nextPowerOfTwo r
+  have hlog : Nat.log2 r.nextPowerOfTwo = k := by
+    rw [hk, Nat.log2_two_pow]
+  rw [hlog]
+  constructor
+  · rintro ⟨hle31, hreq⟩
+    refine ⟨hle31, ?_⟩
+    have hle : r.nextPowerOfTwo ≤ 2 ^ minLogDegree :=
+      Nat.nextPowerOfTwo_le hreq ⟨minLogDegree, rfl⟩
+    rw [hk] at hle
+    exact (Nat.pow_le_pow_iff_right (by decide : 1 < 2)).mp hle
+  · rintro ⟨hle31, hkLe⟩
+    have hle : r ≤ 2 ^ k := hk ▸ Nat.le_nextPowerOfTwo r
+    exact ⟨hle31, hle.trans (Nat.pow_le_pow_right (by decide) hkLe)⟩
+
 /-- Extract EVERY key-admission guard enforced by `decodeV7ZkKeyWith policy bytes = some k` (layout `9`). -/
 theorem decodeV7ZkKeyWith_sound_guards {policy : V7RomPolicy} {bytes : ByteArray} {k : DecodedV7ZkKey}
     (h : decodeV7ZkKeyWith policy bytes = some k) :
@@ -704,7 +733,9 @@ theorem decodeV7ZkKeyWith_sound_guards {policy : V7RomPolicy} {bytes : ByteArray
         sc.lookupGroupSize = kc.lookupGroupSize ∧
         sc.constraintCount = kc.graph.zeros.size + kc.lookupGroups * 5 ∧
         sc.maxConstraintDegree = kc.maxConstraintDegree ∧
-        v7KeyCircuitValidated k.sys.fri.logBlowup true kc) := by
+        v7KeyCircuitValidated k.sys.fri.logBlowup true kc) ∧
+    v7ZkMinLogDegreeOk k.sys.fri.numQueries k.sys.fri.maxLogArity k.hidingParams.minLogDegree = true ∧
+    Stark.minZkLogDegree k.sys.fri.numQueries 5 k.sys.fri.maxLogArity ≤ k.hidingParams.minLogDegree := by
   unfold decodeV7ZkKeyWith Decoder.run at h
   obtain ⟨version, r1, hv1, h⟩ := decoder_runList_u16 h
   obtain ⟨hver9, h⟩ := decoder_runList_ensure h
@@ -728,7 +759,7 @@ theorem decodeV7ZkKeyWith_sound_guards {policy : V7RomPolicy} {bytes : ByteArray
   obtain ⟨minLogDegree, r12c, _, h⟩ := decoder_runList_u16 h
   obtain ⟨hfriAll, h⟩ := decoder_runList_ensure h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hfriAll
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcap0, _⟩, _⟩, hrandW⟩, hmaxPos⟩, hminLe⟩, _⟩, _⟩, hcdhz⟩ := hfriAll
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap0, _⟩, _⟩, hrandW⟩, hmaxPos⟩, hminLe⟩, _⟩, _⟩, hcdhz⟩, hminOk⟩ := hfriAll
   subst hcap0
   obtain ⟨n, r13, _, h⟩ := decoder_runList_u16 h
   obtain ⟨hnPos, h⟩ := decoder_runList_ensure h
@@ -871,7 +902,8 @@ theorem decodeV7ZkKeyWith_sound_guards {policy : V7RomPolicy} {bytes : ByteArray
       exact (hvalC i (by simpa using hi)).2.2.2.2.2.2.2.2.2.1
     refine ⟨⟨r1, hv1⟩, hcdhz, by rwa [← meetsCdhz25FloorFri_iff_v7Params], hrandW, hminLe, rfl,
       hmaxPos, by simp [hcircsSz]; exact hnPos, hfixed, hadmH, hmainW, hlookupsP, hpin, hnoForb,
-      ?_, ⟨circuits, by simp, fun i hi => ?_⟩⟩
+      ?_, ⟨circuits, by simp, fun i hi => ?_⟩, hminOk,
+      ((v7ZkMinLogDegreeOk_iff_minZkLogDegree numQueries maxLogArity minLogDegree).mp hminOk).2⟩
     · intro c hc
       obtain ⟨i, hi, rfl⟩ := Array.getElem_of_mem hc
       simp only [Array.getElem_map]
@@ -1048,12 +1080,54 @@ private theorem list_forIn_congr {α β : Type} (l : List α) (init : β)
     | done b => rfl
     | yield b => exact ih b
 
+private theorem totalClaims_le_rectClaims (headers : Array (ShardHeader Goldilocks Digest64)) :
+    headers.foldl (fun acc h => acc + h.claims.size) 0 ≤
+      headers.size * max 1 (headers.foldl (fun acc h => max acc h.claims.size) 0) := by
+  have hmaxMem : ∀ (l : List (ShardHeader Goldilocks Digest64)) (init : Nat)
+      (h : ShardHeader Goldilocks Digest64), h ∈ l →
+      h.claims.size ≤ l.foldl (fun acc x => max acc x.claims.size) init := by
+    intro l
+    induction l with
+    | nil => intro _ _ hm; cases hm
+    | cons a tl ih =>
+      intro init h hm
+      simp only [List.foldl_cons]
+      have hmono : ∀ (xs : List (ShardHeader Goldilocks Digest64)) (b : Nat),
+          b ≤ xs.foldl (fun acc x => max acc x.claims.size) b := by
+        intro xs
+        induction xs with
+        | nil => intro b; exact Nat.le_refl b
+        | cons y ys ihy =>
+          intro b
+          simp only [List.foldl_cons]
+          exact (Nat.le_max_left b y.claims.size).trans (ihy _)
+      rcases List.mem_cons.mp hm with rfl | htl
+      · exact (Nat.le_max_right init h.claims.size).trans (hmono tl _)
+      · exact ih _ h htl
+  have hsum : ∀ (l : List (ShardHeader Goldilocks Digest64)) (M init : Nat),
+      (∀ h ∈ l, h.claims.size ≤ M) →
+      l.foldl (fun acc h => acc + h.claims.size) init ≤ init + l.length * M := by
+    intro l
+    induction l with
+    | nil => intro _ init _; simp
+    | cons a tl ih =>
+      intro M init hall
+      simp only [List.foldl_cons, List.length_cons]
+      have ha : a.claims.size ≤ M := hall a List.mem_cons_self
+      have htl := ih M (init + a.claims.size) (fun x hx => hall x (List.mem_cons_of_mem a hx))
+      rw [Nat.succ_mul]
+      omega
+  rw [← Array.foldl_toList]
+  have hall : ∀ h ∈ headers.toList,
+      h.claims.size ≤ max 1 (headers.foldl (fun acc x => max acc x.claims.size) 0) := by
+    intro h hm
+    rw [← Array.foldl_toList]
+    exact (hmaxMem headers.toList 0 h hm).trans (Nat.le_max_right 1 _)
+  have h := hsum headers.toList (max 1 (headers.foldl (fun acc x => max acc x.claims.size) 0)) 0 hall
+  simpa using h
+
 set_option maxHeartbeats 800000 in
-/-- Unpack EVERY runtime guard checked by `v7BatchPreambleOkWith` (`1 ≤ shards ≤ 4096`,
-`Admissible.fixedActiveOk`, `checkClosurePairsV7`, weighted `MAX_BATCH_ROWS`, `V7_ROUND_BUDGET`
-row / lookup-row / item-len budgets, LogUp `< Goldilocks.order`, and per-shard
-`v7ShardLinearTensorCapOk`). -/
-theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bool}
+private theorem v7BatchPreambleOkWith_sound_core {P : Type} {policy : V7RomPolicy} {isZk : Bool}
     {minLogDegree randomizerWidth : Nat} {sys : System Goldilocks Digest64}
     {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
     (h : v7BatchPreambleOkWith policy isZk minLogDegree randomizerWidth sys pb = true) :
@@ -1064,6 +1138,7 @@ theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bo
     let maxLogDeg := v7MaxLogDegree sys.fri.logBlowup isZk
     let pairs := v7Pairs sys.fri.logBlowup
     let totalClaims := headers.foldl (fun acc h => acc + h.claims.size) 0
+    let maxShardClaims := headers.foldl (fun acc h => max acc h.claims.size) 0
     let weightedRows := Admissible.preambleRows (fun c => max 1 (policy.circuitRowWeight c)) sys pre
     let unweightedRows := Admissible.preambleRows (fun _ => 1) sys pre
     let unweightedLookupRows := Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre
@@ -1076,7 +1151,7 @@ theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bo
     let maxClaimLen := headers.foldl (fun acc h =>
       h.claims.foldl (fun a cl => max a cl.size) acc) 0
     let maxLen := max lenKey maxClaimLen
-    let actualItems := totalClaims + messages.size + unweightedLookupRows
+    let rectItems := headers.size * max 1 maxShardClaims + messages.size + unweightedLookupRows
     1 ≤ shards ∧ shards ≤ V7_MAX_BATCH_SHARDS ∧
     pb.batch.proofs.size = shards ∧
     0 < maxLogDeg ∧ 0 < pairs ∧
@@ -1089,8 +1164,8 @@ theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bo
     unweightedRows ≤ min (V7_ROUND_BUDGET / pairs) MAX_BATCH_ROWS ∧
     unweightedLookupRows ≤ lookupRowsCap ∧
     fieldLookupBudget < Goldilocks.order ∧
-    actualItems < Goldilocks.order ∧
-    2 * actualItems * maxLen ≤ V7_ROUND_BUDGET ∧
+    rectItems < Goldilocks.order ∧
+    2 * rectItems * maxLen ≤ V7_ROUND_BUDGET ∧
     (∀ hdr ∈ headers,
       hdr.active.size = sys.circuits.size ∧
       !(activeIndices hdr.active).isEmpty ∧
@@ -1398,6 +1473,74 @@ theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bo
       by rw [hpreL]; exact Nat.le_of_not_lt hactBud,
       fun hdr hmem => hhdrAll hdr (Array.mem_toList_iff.mpr hmem)⟩
 
+/-- Unpack EVERY runtime guard checked by `v7BatchPreambleOkWith` (`1 ≤ shards ≤ 4096`,
+`Admissible.fixedActiveOk`, `checkClosurePairsV7`, weighted `MAX_BATCH_ROWS`, `V7_ROUND_BUDGET`
+row / lookup-row / item-len budgets, LogUp `< Goldilocks.order`, and per-shard
+`v7ShardLinearTensorCapOk`). -/
+theorem v7BatchPreambleOkWith_sound {P : Type} {policy : V7RomPolicy} {isZk : Bool}
+    {minLogDegree randomizerWidth : Nat} {sys : System Goldilocks Digest64}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (h : v7BatchPreambleOkWith policy isZk minLogDegree randomizerWidth sys pb = true) :
+    let pre := pb.batch.preamble
+    let headers := pre.headers
+    let messages := pre.messages
+    let shards := headers.size
+    let maxLogDeg := v7MaxLogDegree sys.fri.logBlowup isZk
+    let pairs := v7Pairs sys.fri.logBlowup
+    let totalClaims := headers.foldl (fun acc h => acc + h.claims.size) 0
+    let weightedRows := Admissible.preambleRows (fun c => max 1 (policy.circuitRowWeight c)) sys pre
+    let unweightedRows := Admissible.preambleRows (fun _ => 1) sys pre
+    let unweightedLookupRows := Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre
+    let fieldLookupBudget := totalClaims + messages.size +
+      Admissible.preambleRows (fun c => max c.graph.lookups.size 1) sys pre
+    let lenKey := max V7_MIN_MESSAGE_LEN (sys.circuits.foldl (fun acc c =>
+      c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0)
+    let maxItems := min (V7_ROUND_BUDGET / (2 * lenKey)) (Goldilocks.order - 1)
+    let lookupRowsCap := maxItems - V7_FIXED_ITEMS
+    let maxClaimLen := headers.foldl (fun acc h =>
+      h.claims.foldl (fun a cl => max a cl.size) acc) 0
+    let maxLen := max lenKey maxClaimLen
+    let actualItems := totalClaims + messages.size + unweightedLookupRows
+    1 ≤ shards ∧ shards ≤ V7_MAX_BATCH_SHARDS ∧
+    pb.batch.proofs.size = shards ∧
+    0 < maxLogDeg ∧ 0 < pairs ∧
+    policy.hasForbiddenMemseg sys.circuits = false ∧
+    (shards = 1 ∨ policy.hasUnsegmentedRom sys.circuits = false) ∧
+    Admissible.fixedActiveOk sys pre = true ∧
+    checkClosurePairsV7 (policy.romWidths sys.circuits) shards messages = true ∧
+    weightedRows ≤ MAX_BATCH_ROWS ∧
+    0 < lookupRowsCap ∧
+    unweightedRows ≤ min (V7_ROUND_BUDGET / pairs) MAX_BATCH_ROWS ∧
+    unweightedLookupRows ≤ lookupRowsCap ∧
+    fieldLookupBudget < Goldilocks.order ∧
+    actualItems < Goldilocks.order ∧
+    2 * actualItems * maxLen ≤ V7_ROUND_BUDGET ∧
+    (∀ hdr ∈ headers,
+      hdr.active.size = sys.circuits.size ∧
+      !(activeIndices hdr.active).isEmpty ∧
+      hdr.logDegrees.size = (activeIndices hdr.active).length ∧
+      v7ShardLinearTensorCapOk isZk randomizerWidth sys hdr = true ∧
+      ∀ p ∈ (activeIndices hdr.active).zipIdx,
+        minLogDegree ≤ hdr.logDegrees.getD p.2 0 ∧
+        hdr.logDegrees.getD p.2 0 ≤ maxLogDeg ∧
+        ((sys.circuits.getD p.1 default).preprocessedHeight = 0 ∨
+         (sys.circuits.getD p.1 default).preprocessedHeight = 2 ^ hdr.logDegrees.getD p.2 0)) := by
+  have hc := v7BatchPreambleOkWith_sound_core h
+  have hclLe := totalClaims_le_rectClaims pb.batch.preamble.headers
+  have hactLe : pb.batch.preamble.headers.foldl (fun acc h => acc + h.claims.size) 0 +
+      pb.batch.preamble.messages.size +
+      Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble ≤
+      pb.batch.preamble.headers.size *
+        max 1 (pb.batch.preamble.headers.foldl (fun acc h => max acc h.claims.size) 0) +
+      pb.batch.preamble.messages.size +
+      Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble := by omega
+  refine ⟨hc.1, hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2.1, hc.2.2.2.2.2.1, hc.2.2.2.2.2.2.1,
+    hc.2.2.2.2.2.2.2.1, hc.2.2.2.2.2.2.2.2.1, hc.2.2.2.2.2.2.2.2.2.1, hc.2.2.2.2.2.2.2.2.2.2.1,
+    hc.2.2.2.2.2.2.2.2.2.2.2.1, hc.2.2.2.2.2.2.2.2.2.2.2.2.1, hc.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    lt_of_le_of_lt hactLe hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    (Nat.mul_le_mul_right _ (Nat.mul_le_mul_left 2 hactLe)).trans hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+
 /-! ## 4. Executed Verifier Guard Theorems (`verifyProtocolV7Bytes`, `verifyProtocolV7ZkBytes`, `verifyV7EnvelopeBytes`) -/
 
 /-- **Executed Transparent `v7` Verifier Guard Theorem (`verifyProtocolV7Bytes_sound_guards`):**
@@ -1663,7 +1806,10 @@ theorem verifyProtocolV7ZkBytes_sound_guards {vkBytes claimsBytes proofBytes : B
           ∃ claims : Array (CommitmentOpening GoldilocksExt5 Digest64),
             tensorCapOk k.sys.fri (claimShape claims) = true ∧
             verifyClaimsFromTensorMultiArity v7ZkInputMmcs v7ZkFriMmcs chal
-              ch.state k.sys.fri claims proof.openingProof = true)) := by
+              ch.state k.sys.fri claims proof.openingProof = true)) ∧
+      -- Blinding lower bound (`v7ZkMinLogDegreeOk` / `Stark.minZkLogDegree`)
+      v7ZkMinLogDegreeOk k.sys.fri.numQueries k.sys.fri.maxLogArity k.hidingParams.minLogDegree = true ∧
+      Stark.minZkLogDegree k.sys.fri.numQueries 5 k.sys.fri.maxLogArity ≤ k.hidingParams.minLogDegree := by
   unfold V7PureVerifier.verifyProtocolV7ZkBytes verifyProtocolV7ZkBytesWith at hacc
   split at hacc; · cases hacc
   rename_i hle
@@ -1698,7 +1844,7 @@ theorem verifyProtocolV7ZkBytes_sound_guards {vkBytes claimsBytes proofBytes : B
         obtain ⟨⟨hz0Ok, hlcOk⟩, ⟨⟨hmsgOk, hshardsAll⟩, hresZero⟩⟩ := hrest
         rw [List.all_eq_true] at hshardsAll
         have hpreG := v7BatchPreambleOkWith_sound hpre
-        obtain ⟨circuits, hcsz, hcAll⟩ := hkey.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+        obtain ⟨⟨circuits, hcsz, hcAll⟩, hminOk, hminGe⟩ := hkey.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
         refine ⟨Nat.le_of_not_lt hle, k, expected, pb, hvk, rfl, rfl,
           hkey.1, hkey.2.1, hkey.2.2.1, hmla, hkey.2.2.2.1, hkey.2.2.2.2.1,
           hkey.2.2.2.2.2.1, hkey.2.2.2.2.2.2.2.2.1, hkey.2.2.2.2.2.2.2.2.2.1,
@@ -1721,7 +1867,8 @@ theorem verifyProtocolV7ZkBytes_sound_guards {vkBytes claimsBytes proofBytes : B
               simp only [Bool.and_eq_true] at hx'
               have hfri := hx'.2.2.1.2
               simp only [hmaTrue, ↓reduceIte] at hfri
-              exact ⟨_, hx'.2.2.1.1.2, hfri⟩)⟩
+              exact ⟨_, hx'.2.2.1.1.2, hfri⟩),
+          hminOk, hminGe⟩
 
 /-! ### Envelope Header Parity (`V7Header.decode` ↔ `verifyV7EnvelopeBytes`) -/
 
@@ -2329,7 +2476,10 @@ theorem v7_round_budget_le_261 :
   unfold V7_ROUND_BUDGET Goldilocks.order
   decide
 
-/-- Canonical `Bounds` corresponding to `pinningOkV7` for a decoded transparent `v7` key. -/
+/-- Canonical `Bounds` corresponding to `pinningOkV7` for a decoded transparent `v7` key.
+Hardcodes `claims := 1` and `len := max V7_MIN_MESSAGE_LEN maxLk`; for concrete verified batches
+(including multi-claim shards `h.claims.size > 1` or long claims `c.size > lenB`), use
+`v7BatchBounds` instead. -/
 def v7CanonicalBounds (sys : System Goldilocks Digest64) : Bounds :=
   let maxLk := sys.circuits.foldl (fun acc c =>
     c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0
@@ -2342,6 +2492,39 @@ def v7CanonicalBounds (sys : System Goldilocks Digest64) : Bounds :=
     len := lenB
     rows := rowsB
     lookupRows := maxItems - V7_FIXED_ITEMS }
+
+/-- Maximum number of public claims in any single shard header of `pre`. -/
+def v7PreambleMaxShardClaims (pre : BatchPreamble Goldilocks Digest64) : Nat :=
+  pre.headers.foldl (fun acc h => max acc h.claims.size) 0
+
+/-- Maximum length (in Goldilocks base-field elements) of any public claim in `pre`. -/
+def v7PreambleMaxClaimLen (pre : BatchPreamble Goldilocks Digest64) : Nat :=
+  pre.headers.foldl (fun acc h =>
+    h.claims.foldl (fun a cl => max a cl.size) acc) 0
+
+/-- Per-batch `Bounds` derived directly from a verified transparent `v7` key `sys` and the
+actual decoded batch preamble `pre` (`pb.batch.preamble`):
+- `shards := pre.headers.size`,
+- `claims := max 1 (v7PreambleMaxShardClaims pre)` (covers multi-claim shards `h.claims.size > 1`),
+- `messages := pre.messages.size`,
+- `len := max V7_MIN_MESSAGE_LEN (max maxLk (v7PreambleMaxClaimLen pre))` (covers long claims
+  `c.size > max V7_MIN_MESSAGE_LEN maxLk`),
+- `rows := Admissible.preambleRows (fun _ => 1) sys pre`,
+- `lookupRows := Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre`.
+
+Unconditionally covers EVERY batch preamble admitted by `v7BatchPreambleOkWith`
+(`v7BatchPreambleOkWith_within_v7BatchBounds`). -/
+def v7BatchBounds (sys : System Goldilocks Digest64)
+    (pre : BatchPreamble Goldilocks Digest64) : Bounds :=
+  let maxLk := sys.circuits.foldl (fun acc c =>
+    c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0
+  let lenB := max V7_MIN_MESSAGE_LEN (max maxLk (v7PreambleMaxClaimLen pre))
+  { shards := pre.headers.size
+    claims := max 1 (v7PreambleMaxShardClaims pre)
+    messages := pre.messages.size
+    len := lenB
+    rows := Admissible.preambleRows (fun _ => 1) sys pre
+    lookupRows := Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre }
 
 /-- `Array.foldl max init` is monotone and dominates `List.foldr max 0`. -/
 private theorem list_foldl_max_eq_foldr_max {α : Type} (f : α → Nat) (l : List α) (init : Nat) :
@@ -3024,6 +3207,743 @@ theorem decodeV7Key_implies_qrom_bounds {vkBytes : ByteArray} {k : DecodedV7Key}
   exact ⟨hmulBud _ hC14, hmulBud _ hZ14, hmulBud _ hβ, hmulBud _ hγ, hmulBud _ hR91,
     hmulBud _ (by omega), hmulBud _ (by omega), hmulBud _ (by omega)⟩
 
+private theorem array_foldl_max_ge_mem {α : Type} (f : α → Nat) (arr : Array α)
+    {x : α} (hx : x ∈ arr) :
+    f x ≤ arr.foldl (fun acc a => max acc (f a)) 0 := by
+  rw [array_foldl_max_eq]
+  have hmem : x ∈ arr.toList := Array.mem_toList_iff.mpr hx
+  clear hx
+  generalize arr.toList = l at hmem ⊢
+  induction l with
+  | nil => cases hmem
+  | cons a tl ih =>
+    simp only [List.map_cons, List.foldr_cons]
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · exact Nat.le_max_left _ _
+    · exact (ih htl).trans (Nat.le_max_right _ _)
+
+private theorem array_foldl_nested_max_ge_mem {α β : Type} (g : α → Array β) (f : β → Nat)
+    (arr : Array α) {x : α} (hx : x ∈ arr) {y : β} (hy : y ∈ g x) :
+    f y ≤ arr.foldl (fun acc a => (g a).foldl (fun b c => max b (f c)) acc) 0 := by
+  have hnest : ∀ (l : List α) (init : Nat),
+      l.foldl (fun acc a => (g a).foldl (fun b c => max b (f c)) acc) init =
+      max init ((l.map fun a => ((g a).toList.map f).foldr max 0).foldr max 0) := by
+    intro l
+    induction l with
+    | nil => intro init; simp
+    | cons a tl ih =>
+      intro init
+      simp only [List.foldl_cons, List.map_cons, List.foldr_cons, ih]
+      rw [← Array.foldl_toList, list_foldl_max_eq_foldr_max]
+      omega
+  rw [← Array.foldl_toList, hnest, Nat.zero_max]
+  have hx' : x ∈ arr.toList := Array.mem_toList_iff.mpr hx
+  have hy' : y ∈ (g x).toList := Array.mem_toList_iff.mpr hy
+  have hinner : f y ≤ ((g x).toList.map f).foldr max 0 := by
+    clear hx hx' hy hnest
+    generalize (g x).toList = ys at hy' ⊢
+    induction ys with
+    | nil => cases hy'
+    | cons b tl ih =>
+      simp only [List.map_cons, List.foldr_cons]
+      rcases List.mem_cons.mp hy' with rfl | htl
+      · exact Nat.le_max_left _ _
+      · exact (ih htl).trans (Nat.le_max_right _ _)
+  have houter : ((g x).toList.map f).foldr max 0 ≤
+      (arr.toList.map fun a => ((g a).toList.map f).foldr max 0).foldr max 0 := by
+    clear hx hy hy' hinner hnest
+    generalize arr.toList = xs at hx' ⊢
+    induction xs with
+    | nil => cases hx'
+    | cons a tl ih =>
+      simp only [List.map_cons, List.foldr_cons]
+      rcases List.mem_cons.mp hx' with rfl | htl
+      · exact Nat.le_max_left _ _
+      · exact (ih htl).trans (Nat.le_max_right _ _)
+  exact hinner.trans houter
+
+/-- Unpack `checkClosurePairsV7 romWidths shards messages = true`: even message count,
+`messages.size ≤ 2 * MAX_CLOSURE_PAIRS`, and every closure message has exact length `3`
+(`= V7_MIN_MESSAGE_LEN`). -/
+theorem checkClosurePairsV7_sound {romWidths : Array Nat} {shards : Nat}
+    {messages : Array (BatchMessage Goldilocks)}
+    (h : checkClosurePairsV7 romWidths shards messages = true) :
+    messages.size % 2 = 0 ∧
+    messages.size ≤ 2 * MAX_CLOSURE_PAIRS ∧
+    ∀ m ∈ messages, m.args.size = 3 := by
+  unfold checkClosurePairsV7 at h
+  by_cases hmod : (messages.size % 2 != 0) = true
+  · simp [hmod] at h
+  simp only [hmod, Bool.false_eq_true, ↓reduceIte] at h
+  have heven : messages.size % 2 = 0 := by
+    simp only [bne_iff_ne, Decidable.not_not] at hmod
+    exact hmod
+  by_cases hcap : messages.size / 2 > min MAX_CLOSURE_PAIRS (shards * romWidths.size)
+  · simp [hcap] at h
+  simp only [hcap, ↓reduceIte] at h
+  have hmax : messages.size ≤ 2 * MAX_CLOSURE_PAIRS := by omega
+  have hloop : ∀ {f : Nat → Option Bool × Nat × Nat × Bool → Id (ForInStep (Option Bool × Nat × Nat × Bool))}
+      {xs : List Nat} {st : Option Bool × Nat × Nat × Bool},
+      (forIn (m := Id) xs st f).run.1 ≠ some false →
+      st.1 = none →
+      (∀ i st st', (f i st).run = ForInStep.done st' → st'.1 = some false) →
+      (∀ i st st', (f i st).run = ForInStep.yield st' →
+        st'.1 = none ∧
+        ∃ pull push, messages[2 * i]? = some pull ∧ messages[2 * i + 1]? = some push ∧
+          pull.args.size = 3 ∧ push.args.size = 3) →
+      ∀ j ∈ xs,
+        ∃ pull push, messages[2 * j]? = some pull ∧ messages[2 * j + 1]? = some push ∧
+          pull.args.size = 3 ∧ push.args.size = 3 := by
+    intro f xs
+    induction xs with
+    | nil => intro _ _ _ _ _ j hj; cases hj
+    | cons i tl ih =>
+      intro st hok hstNone hfDone hfYield j hj
+      rw [List.forIn_cons] at hok
+      simp only [Id.run_bind] at hok
+      cases hbi : (f i st).run with
+      | done st' =>
+        have hf := hfDone i st st' hbi
+        simp only [hbi, Id.run_pure, hf] at hok
+        exact absurd rfl hok
+      | yield st' =>
+        simp only [hbi] at hok
+        obtain ⟨hst'None, hpair⟩ := hfYield i st st' hbi
+        rcases List.mem_cons.mp hj with rfl | htl
+        · exact hpair
+        · exact ih hok hst'None hfDone hfYield j htl
+  rw [Id.run_bind, Std.Legacy.Range.forIn_eq_forIn_range'] at h
+  have hallPairs : ∀ j ∈ List.range' ([:messages.size / 2] : Std.Legacy.Range).start
+      ([:messages.size / 2] : Std.Legacy.Range).size ([:messages.size / 2] : Std.Legacy.Range).step,
+      ∃ pull push, messages[2 * j]? = some pull ∧ messages[2 * j + 1]? = some push ∧
+        pull.args.size = 3 ∧ push.args.size = 3 := by
+    have hdone : ∀ (f : Nat → Option Bool × Nat × Nat × Bool → Id (ForInStep (Option Bool × Nat × Nat × Bool)))
+        (xs : List Nat) (st : Option Bool × Nat × Nat × Bool),
+        (forIn (m := Id) xs st f).run.1 ≠ some false →
+        st.1 = none →
+        (∀ i st st', (f i st).run = ForInStep.done st' → st'.1 = some false) →
+        (∀ i st st', (f i st).run = ForInStep.yield st' →
+          st'.1 = none ∧
+          ∃ pull push, messages[2 * i]? = some pull ∧ messages[2 * i + 1]? = some push ∧
+            pull.args.size = 3 ∧ push.args.size = 3) →
+        ∀ j ∈ xs,
+          ∃ pull push, messages[2 * j]? = some pull ∧ messages[2 * j + 1]? = some push ∧
+            pull.args.size = 3 ∧ push.args.size = 3 :=
+      fun _ _ _ h1 h2 h3 h4 => hloop h1 h2 h3 h4
+    clear hloop
+    split at h
+    · rename_i r heq
+      simp only [Id.run_pure] at h
+      subst h
+      have hne' := ne_of_eq_of_ne heq (by decide : some true ≠ some false)
+      clear heq
+      refine hdone _ _ _ hne' rfl ?_ ?_
+      · clear hne' hdone
+        intro i st st' hrun
+        cases hp1 : messages[2 * i]? with
+        | none => rw [hp1] at hrun; cases hrun; rfl
+        | some pull =>
+          rw [hp1] at hrun; dsimp only at hrun
+          cases hp2 : messages[2 * i + 1]? with
+          | none => rw [hp2] at hrun; cases hrun; rfl
+          | some push =>
+            rw [hp2] at hrun; dsimp only at hrun
+            by_cases hc1 : (pull.multiplicity.add Goldilocks.one != Goldilocks.zero) = true
+            · rw [ite_eq_left hc1] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc1] at hrun
+            by_cases hc2 : (push.multiplicity != Goldilocks.one) = true
+            · rw [ite_eq_left hc2] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc2] at hrun
+            by_cases hc3 : (pull.args.size != 3 || push.args.size != 3) = true
+            · rw [ite_eq_left hc3] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc3] at hrun
+            cases ha0 : pull.args[0]? with
+            | none => rw [ha0] at hrun; cases hrun; rfl
+            | some pullCh =>
+              rw [ha0] at hrun; dsimp only at hrun
+              cases hb0 : push.args[0]? with
+              | none => rw [hb0] at hrun; cases hrun; rfl
+              | some pushCh =>
+                rw [hb0] at hrun; dsimp only at hrun
+                by_cases hc4 : (pullCh.val.toNat != MEMSEG_CHANNEL || pushCh.val.toNat != MEMSEG_CHANNEL) = true
+                · rw [ite_eq_left hc4] at hrun; cases hrun; rfl
+                rw [ite_eq_right hc4] at hrun
+                cases ha1 : pull.args[1]? with
+                | none => rw [ha1] at hrun; cases hrun; rfl
+                | some pullW =>
+                  rw [ha1] at hrun; dsimp only at hrun
+                  cases hb1 : push.args[1]? with
+                  | none => rw [hb1] at hrun; cases hrun; rfl
+                  | some pushW =>
+                    rw [hb1] at hrun; dsimp only at hrun
+                    by_cases hc5 : (pushW.val.toNat != pullW.val.toNat || !romWidths.contains pullW.val.toNat) = true
+                    · rw [ite_eq_left hc5] at hrun; cases hrun; rfl
+                    rw [ite_eq_right hc5] at hrun
+                    cases ha2 : pull.args[2]? with
+                    | none => rw [ha2] at hrun; cases hrun; rfl
+                    | some pullA =>
+                      rw [ha2] at hrun; dsimp only at hrun
+                      cases hb2 : push.args[2]? with
+                      | none => rw [hb2] at hrun; cases hrun; rfl
+                      | some pushB =>
+                        rw [hb2] at hrun; dsimp only at hrun
+                        by_cases hc6 : pullA.val.toNat ≥ pushB.val.toNat
+                        · rw [ite_eq_left hc6] at hrun; cases hrun; rfl
+                        rw [ite_eq_right hc6] at hrun
+                        by_cases hc7 : st.2.2.2 = true
+                        · rw [ite_eq_left hc7] at hrun
+                          by_cases hc8 : pullW.val.toNat < st.2.1
+                          · rw [ite_eq_left hc8] at hrun; cases hrun; rfl
+                          rw [ite_eq_right hc8] at hrun
+                          by_cases hc9 : (pullW.val.toNat == st.2.1 && decide (pullA.val.toNat < st.2.2.1)) = true
+                          · rw [ite_eq_left hc9] at hrun; cases hrun; rfl
+                          rw [ite_eq_right hc9] at hrun; cases hrun
+                        · rw [ite_eq_right hc7] at hrun; cases hrun
+      · clear hne' hdone
+        intro i st st' hrun
+        cases hp1 : messages[2 * i]? with
+        | none => rw [hp1] at hrun; cases hrun
+        | some pull =>
+          rw [hp1] at hrun; dsimp only at hrun
+          cases hp2 : messages[2 * i + 1]? with
+          | none => rw [hp2] at hrun; cases hrun
+          | some push =>
+            rw [hp2] at hrun; dsimp only at hrun
+            by_cases hc1 : (pull.multiplicity.add Goldilocks.one != Goldilocks.zero) = true
+            · rw [ite_eq_left hc1] at hrun; cases hrun
+            rw [ite_eq_right hc1] at hrun
+            by_cases hc2 : (push.multiplicity != Goldilocks.one) = true
+            · rw [ite_eq_left hc2] at hrun; cases hrun
+            rw [ite_eq_right hc2] at hrun
+            by_cases hc3 : (pull.args.size != 3 || push.args.size != 3) = true
+            · rw [ite_eq_left hc3] at hrun; cases hrun
+            rw [ite_eq_right hc3] at hrun
+            simp only [Bool.or_eq_true, bne_iff_ne, not_or, Decidable.not_not] at hc3
+            have hst1 : st'.1 = none := by
+              cases ha0 : pull.args[0]? with
+              | none => rw [ha0] at hrun; cases hrun
+              | some pullCh =>
+                rw [ha0] at hrun; dsimp only at hrun
+                cases hb0 : push.args[0]? with
+                | none => rw [hb0] at hrun; cases hrun
+                | some pushCh =>
+                  rw [hb0] at hrun; dsimp only at hrun
+                  by_cases hc4 : (pullCh.val.toNat != MEMSEG_CHANNEL || pushCh.val.toNat != MEMSEG_CHANNEL) = true
+                  · rw [ite_eq_left hc4] at hrun; cases hrun
+                  rw [ite_eq_right hc4] at hrun
+                  cases ha1 : pull.args[1]? with
+                  | none => rw [ha1] at hrun; cases hrun
+                  | some pullW =>
+                    rw [ha1] at hrun; dsimp only at hrun
+                    cases hb1 : push.args[1]? with
+                    | none => rw [hb1] at hrun; cases hrun
+                    | some pushW =>
+                      rw [hb1] at hrun; dsimp only at hrun
+                      by_cases hc5 : (pushW.val.toNat != pullW.val.toNat || !romWidths.contains pullW.val.toNat) = true
+                      · rw [ite_eq_left hc5] at hrun; cases hrun
+                      rw [ite_eq_right hc5] at hrun
+                      cases ha2 : pull.args[2]? with
+                      | none => rw [ha2] at hrun; cases hrun
+                      | some pullA =>
+                        rw [ha2] at hrun; dsimp only at hrun
+                        cases hb2 : push.args[2]? with
+                        | none => rw [hb2] at hrun; cases hrun
+                        | some pushB =>
+                          rw [hb2] at hrun; dsimp only at hrun
+                          by_cases hc6 : pullA.val.toNat ≥ pushB.val.toNat
+                          · rw [ite_eq_left hc6] at hrun; cases hrun
+                          rw [ite_eq_right hc6] at hrun
+                          by_cases hc7 : st.2.2.2 = true
+                          · rw [ite_eq_left hc7] at hrun
+                            by_cases hc8 : pullW.val.toNat < st.2.1
+                            · rw [ite_eq_left hc8] at hrun; cases hrun
+                            rw [ite_eq_right hc8] at hrun
+                            by_cases hc9 : (pullW.val.toNat == st.2.1 && decide (pullA.val.toNat < st.2.2.1)) = true
+                            · rw [ite_eq_left hc9] at hrun; cases hrun
+                            rw [ite_eq_right hc9] at hrun; cases hrun; rfl
+                          · rw [ite_eq_right hc7] at hrun; cases hrun; rfl
+            exact ⟨hst1, pull, push, rfl, rfl, hc3.1, hc3.2⟩
+    · rename_i heq
+      have hne' := ne_of_eq_of_ne heq (by decide : none ≠ some false)
+      clear h heq
+      refine hdone _ _ _ hne' rfl ?_ ?_
+      · clear hne' hdone
+        intro i st st' hrun
+        cases hp1 : messages[2 * i]? with
+        | none => rw [hp1] at hrun; cases hrun; rfl
+        | some pull =>
+          rw [hp1] at hrun; dsimp only at hrun
+          cases hp2 : messages[2 * i + 1]? with
+          | none => rw [hp2] at hrun; cases hrun; rfl
+          | some push =>
+            rw [hp2] at hrun; dsimp only at hrun
+            by_cases hc1 : (pull.multiplicity.add Goldilocks.one != Goldilocks.zero) = true
+            · rw [ite_eq_left hc1] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc1] at hrun
+            by_cases hc2 : (push.multiplicity != Goldilocks.one) = true
+            · rw [ite_eq_left hc2] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc2] at hrun
+            by_cases hc3 : (pull.args.size != 3 || push.args.size != 3) = true
+            · rw [ite_eq_left hc3] at hrun; cases hrun; rfl
+            rw [ite_eq_right hc3] at hrun
+            cases ha0 : pull.args[0]? with
+            | none => rw [ha0] at hrun; cases hrun; rfl
+            | some pullCh =>
+              rw [ha0] at hrun; dsimp only at hrun
+              cases hb0 : push.args[0]? with
+              | none => rw [hb0] at hrun; cases hrun; rfl
+              | some pushCh =>
+                rw [hb0] at hrun; dsimp only at hrun
+                by_cases hc4 : (pullCh.val.toNat != MEMSEG_CHANNEL || pushCh.val.toNat != MEMSEG_CHANNEL) = true
+                · rw [ite_eq_left hc4] at hrun; cases hrun; rfl
+                rw [ite_eq_right hc4] at hrun
+                cases ha1 : pull.args[1]? with
+                | none => rw [ha1] at hrun; cases hrun; rfl
+                | some pullW =>
+                  rw [ha1] at hrun; dsimp only at hrun
+                  cases hb1 : push.args[1]? with
+                  | none => rw [hb1] at hrun; cases hrun; rfl
+                  | some pushW =>
+                    rw [hb1] at hrun; dsimp only at hrun
+                    by_cases hc5 : (pushW.val.toNat != pullW.val.toNat || !romWidths.contains pullW.val.toNat) = true
+                    · rw [ite_eq_left hc5] at hrun; cases hrun; rfl
+                    rw [ite_eq_right hc5] at hrun
+                    cases ha2 : pull.args[2]? with
+                    | none => rw [ha2] at hrun; cases hrun; rfl
+                    | some pullA =>
+                      rw [ha2] at hrun; dsimp only at hrun
+                      cases hb2 : push.args[2]? with
+                      | none => rw [hb2] at hrun; cases hrun; rfl
+                      | some pushB =>
+                        rw [hb2] at hrun; dsimp only at hrun
+                        by_cases hc6 : pullA.val.toNat ≥ pushB.val.toNat
+                        · rw [ite_eq_left hc6] at hrun; cases hrun; rfl
+                        rw [ite_eq_right hc6] at hrun
+                        by_cases hc7 : st.2.2.2 = true
+                        · rw [ite_eq_left hc7] at hrun
+                          by_cases hc8 : pullW.val.toNat < st.2.1
+                          · rw [ite_eq_left hc8] at hrun; cases hrun; rfl
+                          rw [ite_eq_right hc8] at hrun
+                          by_cases hc9 : (pullW.val.toNat == st.2.1 && decide (pullA.val.toNat < st.2.2.1)) = true
+                          · rw [ite_eq_left hc9] at hrun; cases hrun; rfl
+                          rw [ite_eq_right hc9] at hrun; cases hrun
+                        · rw [ite_eq_right hc7] at hrun; cases hrun
+      · clear hne' hdone
+        intro i st st' hrun
+        cases hp1 : messages[2 * i]? with
+        | none => rw [hp1] at hrun; cases hrun
+        | some pull =>
+          rw [hp1] at hrun; dsimp only at hrun
+          cases hp2 : messages[2 * i + 1]? with
+          | none => rw [hp2] at hrun; cases hrun
+          | some push =>
+            rw [hp2] at hrun; dsimp only at hrun
+            by_cases hc1 : (pull.multiplicity.add Goldilocks.one != Goldilocks.zero) = true
+            · rw [ite_eq_left hc1] at hrun; cases hrun
+            rw [ite_eq_right hc1] at hrun
+            by_cases hc2 : (push.multiplicity != Goldilocks.one) = true
+            · rw [ite_eq_left hc2] at hrun; cases hrun
+            rw [ite_eq_right hc2] at hrun
+            by_cases hc3 : (pull.args.size != 3 || push.args.size != 3) = true
+            · rw [ite_eq_left hc3] at hrun; cases hrun
+            rw [ite_eq_right hc3] at hrun
+            simp only [Bool.or_eq_true, bne_iff_ne, not_or, Decidable.not_not] at hc3
+            have hst1 : st'.1 = none := by
+              cases ha0 : pull.args[0]? with
+              | none => rw [ha0] at hrun; cases hrun
+              | some pullCh =>
+                rw [ha0] at hrun; dsimp only at hrun
+                cases hb0 : push.args[0]? with
+                | none => rw [hb0] at hrun; cases hrun
+                | some pushCh =>
+                  rw [hb0] at hrun; dsimp only at hrun
+                  by_cases hc4 : (pullCh.val.toNat != MEMSEG_CHANNEL || pushCh.val.toNat != MEMSEG_CHANNEL) = true
+                  · rw [ite_eq_left hc4] at hrun; cases hrun
+                  rw [ite_eq_right hc4] at hrun
+                  cases ha1 : pull.args[1]? with
+                  | none => rw [ha1] at hrun; cases hrun
+                  | some pullW =>
+                    rw [ha1] at hrun; dsimp only at hrun
+                    cases hb1 : push.args[1]? with
+                    | none => rw [hb1] at hrun; cases hrun
+                    | some pushW =>
+                      rw [hb1] at hrun; dsimp only at hrun
+                      by_cases hc5 : (pushW.val.toNat != pullW.val.toNat || !romWidths.contains pullW.val.toNat) = true
+                      · rw [ite_eq_left hc5] at hrun; cases hrun
+                      rw [ite_eq_right hc5] at hrun
+                      cases ha2 : pull.args[2]? with
+                      | none => rw [ha2] at hrun; cases hrun
+                      | some pullA =>
+                        rw [ha2] at hrun; dsimp only at hrun
+                        cases hb2 : push.args[2]? with
+                        | none => rw [hb2] at hrun; cases hrun
+                        | some pushB =>
+                          rw [hb2] at hrun; dsimp only at hrun
+                          by_cases hc6 : pullA.val.toNat ≥ pushB.val.toNat
+                          · rw [ite_eq_left hc6] at hrun; cases hrun
+                          rw [ite_eq_right hc6] at hrun
+                          by_cases hc7 : st.2.2.2 = true
+                          · rw [ite_eq_left hc7] at hrun
+                            by_cases hc8 : pullW.val.toNat < st.2.1
+                            · rw [ite_eq_left hc8] at hrun; cases hrun
+                            rw [ite_eq_right hc8] at hrun
+                            by_cases hc9 : (pullW.val.toNat == st.2.1 && decide (pullA.val.toNat < st.2.2.1)) = true
+                            · rw [ite_eq_left hc9] at hrun; cases hrun
+                            rw [ite_eq_right hc9] at hrun; cases hrun; rfl
+                          · rw [ite_eq_right hc7] at hrun; cases hrun; rfl
+            exact ⟨hst1, pull, push, rfl, rfl, hc3.1, hc3.2⟩
+  refine ⟨heven, hmax, fun m hm => ?_⟩
+  obtain ⟨idx, hidx, rfl⟩ := Array.getElem_of_mem hm
+  have hjmem : idx / 2 ∈ List.range' ([:messages.size / 2] : Std.Legacy.Range).start
+      ([:messages.size / 2] : Std.Legacy.Range).size ([:messages.size / 2] : Std.Legacy.Range).step := by
+    simp only [List.mem_range', Std.Legacy.Range.size]
+    exact ⟨idx / 2, by omega, by omega⟩
+  obtain ⟨pull, push, hpull, hpush, hpull3, hpush3⟩ := hallPairs (idx / 2) hjmem
+  by_cases hpar : idx % 2 = 0
+  · have heq : 2 * (idx / 2) = idx := by omega
+    rw [heq, Array.getElem?_eq_getElem hidx] at hpull
+    cases Option.some.inj hpull
+    exact hpull3
+  · have heq : 2 * (idx / 2) + 1 = idx := by omega
+    rw [heq, Array.getElem?_eq_getElem hidx] at hpush
+    cases Option.some.inj hpush
+    exact hpush3
+
+/-- **Unconditional Batch Coverage under `v7BatchBounds` (`v7BatchPreambleOkWith_within_v7BatchBounds`):**
+Every batch preamble admitted by `v7BatchPreambleOkWith policy false 0 0 sys pb = true`
+(with `sys.maxLogDegree = v7MaxLogDegree sys.fri.logBlowup false`) satisfies BOTH
+`PreOk sys (v7BatchBounds sys pb.batch.preamble) pb.batch.preamble` AND
+`RowBudgetOk sys (v7BatchBounds sys pb.batch.preamble) pb.batch.preamble`, including
+multi-claim shards (`hdr.claims.size > 1`) and long claims (`c.size > lenKey`). -/
+theorem v7BatchPreambleOkWith_within_v7BatchBounds {P : Type} {policy : V7RomPolicy}
+    {sys : System Goldilocks Digest64}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hmaxEq : sys.maxLogDegree = v7MaxLogDegree sys.fri.logBlowup false)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 sys pb = true) :
+    let B := v7BatchBounds sys pb.batch.preamble
+    PreOk sys B pb.batch.preamble ∧
+    RowBudgetOk sys B pb.batch.preamble ∧
+    (∀ hdr ∈ pb.batch.preamble.headers,
+      hdr.claims.size ≤ B.claims ∧
+      ∀ c ∈ hdr.claims, c.size ≤ B.len) ∧
+    (∀ m ∈ pb.batch.preamble.messages, m.args.size ≤ B.len) := by
+  have hg := v7BatchPreambleOkWith_sound hpre
+  have hclos := checkClosurePairsV7_sound hg.2.2.2.2.2.2.2.2.1
+  have hhdrAll := hg.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have hclaimsLe : ∀ hdr ∈ pb.batch.preamble.headers,
+      hdr.claims.size ≤ (v7BatchBounds sys pb.batch.preamble).claims := fun hdr hmem => by
+    unfold v7BatchBounds v7PreambleMaxShardClaims
+    exact (array_foldl_max_ge_mem (fun h : ShardHeader Goldilocks Digest64 => h.claims.size)
+      pb.batch.preamble.headers hmem).trans (Nat.le_max_right _ _)
+  have hclaimLenLe : ∀ hdr ∈ pb.batch.preamble.headers, ∀ c ∈ hdr.claims,
+      c.size ≤ (v7BatchBounds sys pb.batch.preamble).len := fun hdr hmem c hc => by
+    unfold v7BatchBounds v7PreambleMaxClaimLen
+    dsimp only
+    have h1 := array_foldl_nested_max_ge_mem (fun h : ShardHeader Goldilocks Digest64 => h.claims)
+      (fun cl : Array Goldilocks => cl.size) pb.batch.preamble.headers hmem hc
+    exact h1.trans ((Nat.le_max_right _ _).trans (Nat.le_max_right _ _))
+  have hmsgLenLe : ∀ m ∈ pb.batch.preamble.messages,
+      m.args.size ≤ (v7BatchBounds sys pb.batch.preamble).len := fun m hm => by
+    have h3 : m.args.size = 3 := hclos.2.2 m hm
+    unfold v7BatchBounds V7_MIN_MESSAGE_LEN
+    dsimp only
+    omega
+  have hPreOk : PreOk sys (v7BatchBounds sys pb.batch.preamble) pb.batch.preamble := {
+    shards := Nat.le_refl _
+    header := fun hdr hmem => {
+      active := (hhdrAll hdr hmem).1
+      logDegrees := (hhdrAll hdr hmem).2.2.1
+      logDegree_le := fun pos => by
+        by_cases hpos : pos < hdr.logDegrees.size
+        · have hlt : pos < (activeIndices hdr.active).length := by
+            rw [← (hhdrAll hdr hmem).2.2.1]; exact hpos
+          have hpMem : ((activeIndices hdr.active)[pos]'hlt, pos) ∈ (activeIndices hdr.active).zipIdx :=
+            List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem hlt)
+          have hle := ((hhdrAll hdr hmem).2.2.2.2 _ hpMem).2.1
+          rw [hmaxEq]; exact hle
+        · rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none (Nat.le_of_not_lt hpos),
+            Option.getD_none]
+          exact Nat.zero_le _
+      claims := hclaimsLe hdr hmem
+      claim_len := hclaimLenLe hdr hmem }
+    messages := Nat.le_refl _
+    message_len := hmsgLenLe }
+  have hRowOk : RowBudgetOk sys (v7BatchBounds sys pb.batch.preamble) pb.batch.preamble := {
+    rows := Nat.le_refl _
+    lookupRows := Nat.le_refl _ }
+  exact ⟨hPreOk, hRowOk, fun hdr hmem => ⟨hclaimsLe hdr hmem, hclaimLenLe hdr hmem⟩, hmsgLenLe⟩
+
+/-- Exact equality between `lenBound sys (v7BatchBounds sys pre)` and `v7BatchPreambleOkWith`'s
+`maxLen = max (max V7_MIN_MESSAGE_LEN maxLk) (v7PreambleMaxClaimLen pre)`. -/
+theorem lenBound_v7BatchBounds_eq (sys : System Goldilocks Digest64)
+    (pre : BatchPreamble Goldilocks Digest64) :
+    lenBound sys (v7BatchBounds sys pre) =
+      max (max V7_MIN_MESSAGE_LEN (sys.circuits.foldl (fun acc c =>
+        c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0))
+        (v7PreambleMaxClaimLen pre) := by
+  unfold lenBound v7BatchBounds
+  dsimp only
+  have hmaxLkEq :
+      (sys.circuits.toList.map fun c =>
+        (c.graph.lookups.toList.map fun l => l.args.size).foldr max 0).foldr max 0 =
+      sys.circuits.foldl (fun acc c => c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0 := by
+    have hnest : ∀ (l : List (Circuit Goldilocks)) (init : Nat),
+        l.foldl (fun acc c => c.graph.lookups.foldl (fun a l => max a l.args.size) acc) init =
+        max init ((l.map fun c => (c.graph.lookups.toList.map fun l => l.args.size).foldr max 0).foldr max 0) := by
+      intro l
+      induction l with
+      | nil => intro init; simp
+      | cons a tl ih =>
+        intro init
+        simp only [List.foldl_cons, List.map_cons, List.foldr_cons, ih]
+        rw [← Array.foldl_toList, list_foldl_max_eq_foldr_max]
+        omega
+    rw [← Array.foldl_toList, hnest]
+    simp
+  rw [hmaxLkEq]
+  omega
+
+/-- **Unconditional Rectangular Item-Length Budget (`v7BatchPreambleOkWith_rectBudget`):**
+Because `v7BatchPreambleOkWith` directly enforces `2 * rectItems * maxLen ≤ V7_ROUND_BUDGET`
+for `rectItems = headers.size * max 1 maxShardClaims + messages.size + unweightedLookupRows`,
+`2 * rowItemBound (v7BatchBounds sys pb.batch.preamble) * lenBound sys (v7BatchBounds sys pb.batch.preamble) ≤ V7_ROUND_BUDGET`
+holds **unconditionally** for EVERY batch preamble accepted by `v7BatchPreambleOkWith`
+(including arbitrary heterogeneous multi-shard claim shapes). -/
+theorem v7BatchPreambleOkWith_rectBudget {P : Type} {policy : V7RomPolicy} {isZk : Bool}
+    {minLogDegree randomizerWidth : Nat} {sys : System Goldilocks Digest64}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hpre : v7BatchPreambleOkWith policy isZk minLogDegree randomizerWidth sys pb = true) :
+    2 * rowItemBound (v7BatchBounds sys pb.batch.preamble) *
+      lenBound sys (v7BatchBounds sys pb.batch.preamble) ≤ V7_ROUND_BUDGET := by
+  have hc := v7BatchPreambleOkWith_sound_core hpre
+  rw [lenBound_v7BatchBounds_eq]
+  have hrowEq : rowItemBound (v7BatchBounds sys pb.batch.preamble) =
+      pb.batch.preamble.headers.size *
+        max 1 (pb.batch.preamble.headers.foldl (fun acc h => max acc h.claims.size) 0) +
+        pb.batch.preamble.messages.size +
+        Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble := by
+    unfold rowItemBound v7BatchBounds v7PreambleMaxShardClaims
+    dsimp only
+    omega
+  rw [hrowEq]
+  exact hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+/-- All five `GoldilocksExt5JohnsonPinnedInnerMulti` numeric bounds (`hC`, `hZ`, `hβ`, `hγ`, `hpin`)
+for `B := v7BatchBounds k.sys pb.batch.preamble`, discharged from `decodeV7Key vkBytes = some k`,
+`v7BatchPreambleOkWith policy false 0 0 k.sys pb = true`, and the rectangular item-length budget
+`2 * rowItemBound B * lenBound k.sys B ≤ V7_ROUND_BUDGET`.
+Note: `hC`, `hZ`, and `hpin` hold unconditionally from `(hvk, hpre)`; the rectangular budget
+`hRectBudget` is automatically discharged for all single-shard batches
+(`v7BatchBounds_rectBudget_of_single_shard`), all uniform-claim-count multi-shard batches
+(`v7BatchBounds_rectBudget_of_uniform_claims`), and all canonical `≤ 1`-claim batches
+(`v7BatchBounds_rectBudget_of_canonical_claims`). -/
+theorem decodeV7Key_v7BatchBounds_implies_qrom_bounds {P : Type} {policy : V7RomPolicy}
+    {vkBytes : ByteArray} {k : DecodedV7Key}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 k.sys pb = true)
+    (hRectBudget : 2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET) :
+    let sys := k.sys
+    let B := v7BatchBounds sys pb.batch.preamble
+    4 * 2 ^ 261 * (14 * (constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (14 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * Goldilocks.order ^ 5 ∧
+    4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Goldilocks.order ^ 5 := by
+  have hcan := decodeV7Key_implies_qrom_bounds hvk
+  have hpg := v7BatchPreambleOkWith_sound hpre
+  have hrowsLe : (v7BatchBounds k.sys pb.batch.preamble).rows ≤ (v7CanonicalBounds k.sys).rows := by
+    unfold v7BatchBounds v7CanonicalBounds
+    exact hpg.2.2.2.2.2.2.2.2.2.2.2.1
+  have hlenPos : 1 ≤ lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) := by
+    rw [lenBound_v7BatchBounds_eq]
+    unfold V7_MIN_MESSAGE_LEN
+    omega
+  have hβBud : 2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET :=
+    (Nat.le_mul_of_pos_right _ hlenPos).trans hRectBudget
+  have hmulBud : ∀ x : Nat, x ≤ V7_ROUND_BUDGET → 4 * 2 ^ 261 * x ≤ 3 * Goldilocks.order ^ 5 :=
+    fun x hx => (Nat.mul_le_mul_left _ hx).trans v7_round_budget_le_261
+  exact ⟨hcan.1, hcan.2.1, hmulBud _ hβBud, hmulBud _ hRectBudget,
+    (Nat.mul_le_mul_left _ (Nat.mul_le_mul_left 91 hrowsLe)).trans hcan.2.2.2.2.1,
+    hcan.2.2.2.2.2.1, hcan.2.2.2.2.2.2.1,
+    (Nat.mul_le_mul_left _ (Nat.mul_le_mul_left 45 hrowsLe)).trans hcan.2.2.2.2.2.2.2⟩
+
+/-- Automatic discharge of `hRectBudget` for ANY batch whose shards have uniform claim count
+(including ALL single-shard batches with arbitrary claim counts and lengths, and ALL multi-shard
+batches where every shard carries the same number of claims `0`, `1`, or `c`). -/
+theorem v7BatchBounds_rectBudget_of_uniform_claims {P : Type} {policy : V7RomPolicy}
+    {vkBytes : ByteArray} {k : DecodedV7Key}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 k.sys pb = true)
+    (hUniform : ∀ hdr ∈ pb.batch.preamble.headers,
+      hdr.claims.size = v7PreambleMaxShardClaims pb.batch.preamble) :
+    2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET := by
+  have _ := hvk
+  have hpg := v7BatchPreambleOkWith_sound hpre
+  have hclos := checkClosurePairsV7_sound hpg.2.2.2.2.2.2.2.2.1
+  rw [lenBound_v7BatchBounds_eq]
+  by_cases hzero : v7PreambleMaxShardClaims pb.batch.preamble = 0
+  · have hmaxLen0 : v7PreambleMaxClaimLen pb.batch.preamble = 0 := by
+      unfold v7PreambleMaxClaimLen
+      have hfold : ∀ (hs : List (ShardHeader Goldilocks Digest64)) (init : Nat),
+          (∀ h ∈ hs, h.claims.size = 0) →
+          hs.foldl (fun acc h => h.claims.foldl (fun a cl => max a cl.size) acc) init = init := by
+        intro hs
+        induction hs with
+        | nil => intro init _; rfl
+        | cons hd tl ih =>
+          intro init hall
+          have hhd0 : hd.claims.size = 0 := hall hd List.mem_cons_self
+          have hhdNil : hd.claims.toList = [] := by
+            cases hcl : hd.claims.toList with
+            | nil => rfl
+            | cons _ _ =>
+              have := Array.length_toList (xs := hd.claims)
+              rw [hcl] at this; simp at this; omega
+          simp only [List.foldl_cons]
+          rw [← Array.foldl_toList, hhdNil, List.foldl_nil]
+          exact ih init fun x hx => hall x (List.mem_cons_of_mem hd hx)
+      rw [← Array.foldl_toList]
+      exact hfold pb.batch.preamble.headers.toList 0 fun h hm =>
+        (hUniform h (Array.mem_toList_iff.mp hm)).trans hzero
+    rw [hmaxLen0, Nat.max_zero]
+    let lenKey := max V7_MIN_MESSAGE_LEN (k.sys.circuits.foldl (fun acc c =>
+      c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0)
+    let maxItems := min (V7_ROUND_BUDGET / (2 * lenKey)) (Goldilocks.order - 1)
+    have hshLe : pb.batch.preamble.headers.size ≤ V7_ADMISSION_SHARDS := by
+      have := hpg.2.1; unfold V7_MAX_BATCH_SHARDS V7_ADMISSION_SHARDS at *; omega
+    have hmsgLe : pb.batch.preamble.messages.size ≤ 2 * MAX_CLOSURE_PAIRS := hclos.2.1
+    have hlrLe : Admissible.preambleRows (fun c => c.graph.lookups.size) k.sys pb.batch.preamble ≤
+        maxItems - V7_FIXED_ITEMS := hpg.2.2.2.2.2.2.2.2.2.2.2.2.1
+    have hlrPos : 0 < maxItems - V7_FIXED_ITEMS := hpg.2.2.2.2.2.2.2.2.2.2.1
+    have hitemLe : rowItemBound (v7BatchBounds k.sys pb.batch.preamble) ≤ maxItems := by
+      unfold rowItemBound v7BatchBounds V7_FIXED_ITEMS at *
+      dsimp only
+      rw [hzero]
+      simp only [Nat.max_zero, Nat.mul_one]
+      omega
+    have hmaxItemsLe : 2 * maxItems * lenKey ≤ V7_ROUND_BUDGET := by
+      have h1 : maxItems ≤ V7_ROUND_BUDGET / (2 * lenKey) := Nat.min_le_left _ _
+      have h2 := Nat.mul_le_mul_left (2 * lenKey) h1
+      have h3 := Nat.mul_div_le V7_ROUND_BUDGET (2 * lenKey)
+      have hcomm : 2 * maxItems * lenKey = 2 * lenKey * maxItems := by ring
+      rw [hcomm]
+      exact h2.trans h3
+    exact (Nat.mul_le_mul_right lenKey (Nat.mul_le_mul_left 2 hitemLe)).trans hmaxItemsLe
+  · have htotEq : pb.batch.preamble.headers.foldl (fun acc h => acc + h.claims.size) 0 =
+        pb.batch.preamble.headers.size * v7PreambleMaxShardClaims pb.batch.preamble := by
+      have hsum : ∀ (hs : List (ShardHeader Goldilocks Digest64)) (c init : Nat),
+          (∀ h ∈ hs, h.claims.size = c) →
+          hs.foldl (fun acc h => acc + h.claims.size) init = init + hs.length * c := by
+        intro hs
+        induction hs with
+        | nil => intro c init _; simp
+        | cons hd tl ih =>
+          intro c init hall
+          simp only [List.foldl_cons, List.length_cons, hall hd List.mem_cons_self]
+          rw [ih c (init + c) (fun x hx => hall x (List.mem_cons_of_mem hd hx))]
+          rw [Nat.succ_mul]
+          omega
+      rw [← Array.foldl_toList, hsum _ _ 0 (fun h hm => hUniform h (Array.mem_toList_iff.mp hm))]
+      simp
+    have hrowEq : rowItemBound (v7BatchBounds k.sys pb.batch.preamble) =
+        pb.batch.preamble.headers.foldl (fun acc h => acc + h.claims.size) 0 +
+          pb.batch.preamble.messages.size +
+          Admissible.preambleRows (fun c => c.graph.lookups.size) k.sys pb.batch.preamble := by
+      unfold rowItemBound v7BatchBounds
+      dsimp only
+      have hmax1 : max 1 (v7PreambleMaxShardClaims pb.batch.preamble) =
+          v7PreambleMaxShardClaims pb.batch.preamble := by omega
+      rw [hmax1, htotEq]
+      omega
+    rw [hrowEq]
+    exact hpg.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+/-- Automatic discharge of `hRectBudget` for ANY single-shard batch (`headers.size = 1`),
+with arbitrary claim count and arbitrary claim length. -/
+theorem v7BatchBounds_rectBudget_of_single_shard {P : Type} {policy : V7RomPolicy}
+    {vkBytes : ByteArray} {k : DecodedV7Key}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 k.sys pb = true)
+    (h1 : pb.batch.preamble.headers.size = 1) :
+    2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET := by
+  refine v7BatchBounds_rectBudget_of_uniform_claims hvk hpre fun hdr hmem => ?_
+  obtain ⟨i, hi, rfl⟩ := Array.getElem_of_mem hmem
+  have hi0 : i = 0 := by omega
+  subst hi0
+  unfold v7PreambleMaxShardClaims
+  have htl : pb.batch.preamble.headers.toList = [pb.batch.preamble.headers[0]'hi] := by
+    cases hl : pb.batch.preamble.headers.toList with
+    | nil => have := Array.length_toList (xs := pb.batch.preamble.headers); rw [hl] at this; simp at this; omega
+    | cons a tl =>
+      cases tl with
+      | nil =>
+        have h0 : a = pb.batch.preamble.headers[0]'hi := by
+          have := congrArg (fun l => l[0]?) hl
+          simp only [Array.getElem?_toList, Array.getElem?_eq_getElem hi, List.getElem?_cons_zero] at this
+          exact Option.some.inj this.symm
+        rw [h0]
+      | cons _ _ =>
+        have := Array.length_toList (xs := pb.batch.preamble.headers)
+        rw [hl] at this; simp at this; omega
+  rw [← Array.foldl_toList, htl]
+  simp
+
+/-- Automatic discharge of `hRectBudget` for ANY batch in the canonical single-or-zero-claim
+short-claim regime (`maxShardClaims ≤ 1` and `maxClaimLen ≤ max V7_MIN_MESSAGE_LEN maxLk`),
+even with heterogeneous `0`/`1` claims across up to `4,096` shards. -/
+theorem v7BatchBounds_rectBudget_of_canonical_claims {P : Type} {policy : V7RomPolicy}
+    {vkBytes : ByteArray} {k : DecodedV7Key}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 k.sys pb = true)
+    (hclLe1 : v7PreambleMaxShardClaims pb.batch.preamble ≤ 1)
+    (hlenLe : v7PreambleMaxClaimLen pb.batch.preamble ≤
+      max V7_MIN_MESSAGE_LEN (k.sys.circuits.foldl (fun acc c =>
+        c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0)) :
+    2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET := by
+  have _ := hvk
+  have hpg := v7BatchPreambleOkWith_sound hpre
+  have hclos := checkClosurePairsV7_sound hpg.2.2.2.2.2.2.2.2.1
+  rw [lenBound_v7BatchBounds_eq]
+  let lenKey := max V7_MIN_MESSAGE_LEN (k.sys.circuits.foldl (fun acc c =>
+    c.graph.lookups.foldl (fun a l => max a l.args.size) acc) 0)
+  have hmaxEq : max lenKey (v7PreambleMaxClaimLen pb.batch.preamble) = lenKey :=
+    Nat.max_eq_left hlenLe
+  change 2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      max lenKey (v7PreambleMaxClaimLen pb.batch.preamble) ≤ V7_ROUND_BUDGET
+  rw [hmaxEq]
+  let maxItems := min (V7_ROUND_BUDGET / (2 * lenKey)) (Goldilocks.order - 1)
+  have hshLe : pb.batch.preamble.headers.size ≤ V7_ADMISSION_SHARDS := by
+    have := hpg.2.1; unfold V7_MAX_BATCH_SHARDS V7_ADMISSION_SHARDS at *; omega
+  have hmsgLe : pb.batch.preamble.messages.size ≤ 2 * MAX_CLOSURE_PAIRS := hclos.2.1
+  have hlrLe : Admissible.preambleRows (fun c => c.graph.lookups.size) k.sys pb.batch.preamble ≤
+      maxItems - V7_FIXED_ITEMS := hpg.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hlrPos : 0 < maxItems - V7_FIXED_ITEMS := hpg.2.2.2.2.2.2.2.2.2.2.1
+  have hitemLe : rowItemBound (v7BatchBounds k.sys pb.batch.preamble) ≤ maxItems := by
+    unfold rowItemBound v7BatchBounds V7_FIXED_ITEMS at *
+    dsimp only
+    have hcl1 : max 1 (v7PreambleMaxShardClaims pb.batch.preamble) = 1 := by omega
+    rw [hcl1, Nat.mul_one]
+    omega
+  have hmaxItemsLe : 2 * maxItems * lenKey ≤ V7_ROUND_BUDGET := by
+    have h1 : maxItems ≤ V7_ROUND_BUDGET / (2 * lenKey) := Nat.min_le_left _ _
+    have h2 := Nat.mul_le_mul_left (2 * lenKey) h1
+    have h3 := Nat.mul_div_le V7_ROUND_BUDGET (2 * lenKey)
+    have hcomm : 2 * maxItems * lenKey = 2 * lenKey * maxItems := by ring
+    rw [hcomm]
+    exact h2.trans h3
+  exact (Nat.mul_le_mul_right lenKey (Nat.mul_le_mul_left 2 hitemLe)).trans hmaxItemsLe
+
 /-- Exact multi-arity pinned-batch doomed predicate selected by `sys.fri.logBlowup`:
 `sdoomedPinnedMultiV7InnerLb3` (`θ = 401/1024, L = 10`) for `lb = 3` and
 `sdoomedPinnedMultiV7Lb4` (= `sdoomedPinnedMultiV7Ep1`, `θ = 287/1024, L = 14`) for `lb = 4`. -/
@@ -3039,7 +3959,7 @@ def v7SdoomedForSys {fslots slots width : ℕ}
     sdoomedPinnedMultiV7Lb4 (fslots := fslots) (slots := slots) (width := width) sys V B
 
 /-- **Unconditional Multi-Arity IOP `RbrSound` (`(3/4)/2^261`) for ANY Key Accepted by
-`V7PureVerifier.decodeV7Key`:**
+`V7PureVerifier.decodeV7Key` (Key-Only `v7CanonicalBounds`):**
 dispatches across all 3 contractive `CDHZ25` branches directly to
 `rbrSound_sdoomedPinnedMulti_v7_inner_lb3`, `rbrSound_sdoomedPinnedMulti_v7_inner_lb4`, and
 `rbrSound_sdoomedPinnedMulti_v7_ep1_q136`. -/
@@ -3081,20 +4001,83 @@ theorem decodeV7Key_rbrSound_multi {fslots slots width : ℕ}
       hep1 hdeg hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
       hfslots hsl137 hwidth r
 
+/-- **Multi-Arity IOP `RbrSound` (`(3/4)/2^261`) for Per-Batch `v7BatchBounds k.sys pb.batch.preamble`:**
+binds the IOP state function directly to the actual verified batch `pb` (covering multi-claim
+shards and long claims via `v7BatchPreambleOkWith_within_v7BatchBounds`). -/
+theorem v7BatchBounds_rbrSound_multi {P : Type} {policy : V7RomPolicy} {fslots slots width : ℕ}
+    {vkBytes : ByteArray} {k : DecodedV7Key}
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64 P P}
+    (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    (hpre : v7BatchPreambleOkWith policy false 0 0 k.sys pb = true)
+    (hRectBudget : 2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET)
+    (V : Variant Goldilocks GoldilocksExt5 Digest64)
+    (hfslots : 32 ≤ fslots) (hslots : k.sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width) (r : ℕ) :
+    RbrSound r
+      (v7SdoomedForSys (fslots := fslots) (slots := slots) (width := width)
+        k.sys V (v7BatchBounds k.sys pb.batch.preamble))
+      (fun _ => (3 / 4 : ℝ) / 2 ^ 261) := by
+  have hg := decodeV7KeyWith_sound_guards hvk
+  have hcdhz := meetsCdhz25FloorFri_cases hg.2.1
+  have hqrom := decodeV7Key_v7BatchBounds_implies_qrom_bounds hvk hpre hRectBudget
+  obtain ⟨hcpow, hqpow, hlfp, hmla, hmlaGt1, hbranch⟩ := hcdhz
+  have hcap : 0 < k.sys.fri.maxLogArity := by omega
+  have hcommit : k.sys.fri.commitPowBits ≤ width := by omega
+  have hquery : k.sys.fri.queryPowBits ≤ width := by omega
+  rcases hbranch with ⟨hbl3, hq187⟩ | ⟨hbl4, hq142⟩ | hep1
+  · unfold v7SdoomedForSys
+    simp only [hbl3, ↓reduceIte]
+    have hdeg : k.sys.maxLogDegree ≤ 25 := by rw [hg.2.2.2.1, hbl3]; decide
+    exact rbrSound_sdoomedPinnedMulti_v7_inner_lb3 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
+      hbl3 (by omega) hqpow hdeg hcap hqrom.2.2.2.2.2.1 hqrom.2.2.2.2.2.2.1
+      hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.2.2.2 hfslots hslots hcommit hquery hwidth r
+  · unfold v7SdoomedForSys
+    simp only [show k.sys.fri.logBlowup ≠ 3 by omega, ↓reduceIte]
+    have hdeg : k.sys.maxLogDegree ≤ 23 := by rw [hg.2.2.2.1, hbl4]; decide
+    exact rbrSound_sdoomedPinnedMulti_v7_inner_lb4 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
+      hbl4 (by omega) (by omega) hqpow hdeg hcap hqrom.1 hqrom.2.1
+      hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1 hfslots hslots hcommit hquery hwidth r
+  · unfold v7SdoomedForSys
+    simp only [show k.sys.fri.logBlowup ≠ 3 by rw [hep1]; decide, ↓reduceIte]
+    have hdeg : k.sys.maxLogDegree ≤ 23 := by rw [hg.2.2.2.1, hep1]; decide
+    have hsl137 : 137 ≤ slots := by rw [hep1] at hslots; exact hslots
+    exact rbrSound_sdoomedPinnedMulti_v7_ep1_q136 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
+      hep1 hdeg hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
+      hfslots hsl137 hwidth r
+
 /-- **Executed Transparent `v7` Multi-Arity 128-Bit PQ QROM-Q1 Composition
 (`verifyProtocolV7Bytes_qrom128_multi_conditional`):**
 Directly links an accepted `V7PureVerifier.verifyProtocolV7Bytes vkBytes claimsBytes proofBytes = true`
-verifying key `k` to the exact multi-arity (`mla ∈ {3, 4}, lfp = 8`) 128-bit PQ QROM-Q1 theorems in
+verifying key `k` and actual decoded batch `pb` (`decodeV7ProofBytes proofBytes = some pb`) via
+per-batch bounds `B := v7BatchBounds k.sys pb.batch.preamble` (certifying both `PreOk k.sys B
+pb.batch.preamble` and `RowBudgetOk k.sys B pb.batch.preamble`, including multi-claim shards
+`h.claims.size > 1` and long claims `c.size > lenKey`) to the exact multi-arity
+(`mla ∈ {3, 4}, lfp = 8`) 128-bit PQ QROM-Q1 theorems in
 `CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedInnerMulti`:
 - `lb = 3, mla ∈ {3, 4}, lfp = 8, q ≥ 187, maxLogDegree = 25` → `qrom_soundness_v7_inner_lb3_multi_128`,
 - `lb = 4, mla ∈ {3, 4}, lfp = 8, q ≥ 142, maxLogDegree = 23` → `qrom_soundness_v7_inner_lb4_multi_128`,
-- `lb = 4, mla = 3, lfp = 8, q = 136, maxLogDegree = 23` → `qrom_soundness_v7_ep1_q136_128`,
-parameterized cleanly on the byte-to-IOP compressed-oracle bridge `(decodeChal, extractChal, hExtract,
-obs, hObs, hForge)`! -/
+- `lb = 4, mla = 3, lfp = 8, q = 136, maxLogDegree = 23` → `qrom_soundness_v7_ep1_q136_128`.
+
+**Honest scope:**
+- `hRectBudget` (`2 * rowItemBound B * lenBound k.sys B ≤ V7_ROUND_BUDGET`) is discharged
+  automatically for all single-shard batches (`v7BatchBounds_rectBudget_of_single_shard`), all
+  uniform-claim-count multi-shard batches (`v7BatchBounds_rectBudget_of_uniform_claims`), and all
+  canonical `≤ 1`-claim batches (`v7BatchBounds_rectBudget_of_canonical_claims`); for general
+  heterogeneous multi-shard batches, `v7BatchPreambleOkWith` checks `totalClaims` rather than
+  `shards * maxShardClaims`, so `hRectBudget` is exposed explicitly rather than assumed away.
+- The byte-to-IOP compressed-oracle bridge `(decodeChal, extractChal, hExtract, obs, hObs, hForge)`
+  remains an explicit conditional interface connecting the concrete `BLAKE2b-512` byte-level
+  verifier event `Forge` to the idealized compressed-oracle flip/collision event on `v7SdoomedForSys`. -/
 theorem verifyProtocolV7Bytes_qrom128_multi_conditional
     {vkBytes claimsBytes proofBytes : ByteArray}
     (hacc : V7PureVerifier.verifyProtocolV7Bytes vkBytes claimsBytes proofBytes = true)
     {k : DecodedV7Key} (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64
+      v7InputMmcs.MultiProof v7FriMmcs.MultiProof}
+    (hpb : decodeV7ProofBytes proofBytes = some pb)
+    (hRectBudget : 2 * rowItemBound (v7BatchBounds k.sys pb.batch.preamble) *
+      lenBound k.sys (v7BatchBounds k.sys pb.batch.preamble) ≤ V7_ROUND_BUDGET)
     {fslots slots width : ℕ}
     (V : Variant Goldilocks GoldilocksExt5 Digest64)
     (hfslots : 32 ≤ fslots) (hslots : k.sys.fri.numQueries + 1 ≤ slots)
@@ -3117,9 +4100,12 @@ theorem verifyProtocolV7Bytes_qrom128_multi_conditional
     (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
     (hForge : ∀ s, Forge s →
       DbHasFlip r (v7SdoomedForSys (fslots := fslots) (slots := slots) (width := width)
-        k.sys V (v7CanonicalBounds k.sys)) decodeChal extractChal s.2 ∨
+        k.sys V (v7BatchBounds k.sys pb.batch.preamble)) decodeChal extractChal s.2 ∨
       DbHasCollision obs s.2) :
+    let B := v7BatchBounds k.sys pb.batch.preamble
     proofBytes.size ≤ MAX_PROOF_BYTES ∧
+    PreOk k.sys B pb.batch.preamble ∧
+    RowBudgetOk k.sys B pb.batch.preamble ∧
     ((k.sys.fri.logBlowup = 3 ∧ (k.sys.fri.maxLogArity = 3 ∨ k.sys.fri.maxLogArity = 4) ∧
         k.sys.fri.logFinalPolyLen = 8 ∧ 187 ≤ k.sys.fri.numQueries ∧ k.sys.maxLogDegree = 25) ∨
      (k.sys.fri.logBlowup = 4 ∧ (k.sys.fri.maxLogArity = 3 ∨ k.sys.fri.maxLogArity = 4) ∧
@@ -3128,9 +4114,17 @@ theorem verifyProtocolV7Bytes_qrom128_multi_conditional
     measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
     measProb Forge (runAlg alg (Q + Nv)) < 1 := by
   have hguards := verifyProtocolV7Bytes_sound_guards hacc
+  obtain ⟨hszLe, k', _, pb', hvk', _, hpb', _, _, _, _, _, _, _, _, _, _, _, _, _, hpre', _⟩ := hguards
+  rw [hvk] at hvk'
+  injection hvk' with hkEq
+  subst hkEq
+  rw [hpb] at hpb'
+  injection hpb' with hpbEq
+  subst hpbEq
   have hg := decodeV7KeyWith_sound_guards hvk
+  have hwithin := v7BatchPreambleOkWith_within_v7BatchBounds hg.2.2.2.1 hpre'
   have hcdhz := meetsCdhz25FloorFri_cases hg.2.1
-  have hqrom := decodeV7Key_implies_qrom_bounds hvk
+  have hqrom := decodeV7Key_v7BatchBounds_implies_qrom_bounds hvk hpre' hRectBudget
   obtain ⟨hcpow, hqpow, hlfp, hmla, hmlaGt1, hbranch⟩ := hcdhz
   have hcap : 0 < k.sys.fri.maxLogArity := by omega
   have hcommit : k.sys.fri.commitPowBits ≤ width := by omega
@@ -3139,19 +4133,19 @@ theorem verifyProtocolV7Bytes_qrom128_multi_conditional
   · have hdegEq : k.sys.maxLogDegree = 25 := by rw [hg.2.2.2.1, hbl3]; rfl
     have hForge' : ∀ s, Forge s →
         DbHasFlip r (sdoomedPinnedMultiV7InnerLb3 (fslots := fslots) (slots := slots) (width := width)
-          k.sys V (v7CanonicalBounds k.sys)) decodeChal extractChal s.2 ∨
+          k.sys V (v7BatchBounds k.sys pb.batch.preamble)) decodeChal extractChal s.2 ∨
         DbHasCollision obs s.2 := by
       intro s hs
       have hf := hForge s hs
       unfold v7SdoomedForSys at hf
       simpa only [hbl3, ↓reduceIte] using hf
-    exact ⟨hguards.1, Or.inl ⟨hbl3, hmla, hlfp, hq187, hdegEq⟩,
-      qrom_soundness_v7_inner_lb3_multi_128 k.sys V (v7CanonicalBounds k.sys)
+    exact ⟨hszLe, hwithin.1, hwithin.2.1, Or.inl ⟨hbl3, hmla, hlfp, hq187, hdegEq⟩,
+      qrom_soundness_v7_inner_lb3_multi_128 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hbl3 (by omega) hqpow (by omega) hcap
         hqrom.2.2.2.2.2.1 hqrom.2.2.2.2.2.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.2.2.2
         hfslots hslots hcommit hquery hwidth r
         decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge',
-      qrom_soundness_v7_inner_lb3_multi_128_sub_one k.sys V (v7CanonicalBounds k.sys)
+      qrom_soundness_v7_inner_lb3_multi_128_sub_one k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hbl3 (by omega) hqpow (by omega) hcap
         hqrom.2.2.2.2.2.1 hqrom.2.2.2.2.2.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.2.2.2
         hfslots hslots hcommit hquery hwidth r
@@ -3159,19 +4153,19 @@ theorem verifyProtocolV7Bytes_qrom128_multi_conditional
   · have hdegEq : k.sys.maxLogDegree = 23 := by rw [hg.2.2.2.1, hbl4]; rfl
     have hForge' : ∀ s, Forge s →
         DbHasFlip r (sdoomedPinnedMultiV7Lb4 (fslots := fslots) (slots := slots) (width := width)
-          k.sys V (v7CanonicalBounds k.sys)) decodeChal extractChal s.2 ∨
+          k.sys V (v7BatchBounds k.sys pb.batch.preamble)) decodeChal extractChal s.2 ∨
         DbHasCollision obs s.2 := by
       intro s hs
       have hf := hForge s hs
       unfold v7SdoomedForSys at hf
       simpa only [show k.sys.fri.logBlowup ≠ 3 by omega, ↓reduceIte] using hf
-    exact ⟨hguards.1, Or.inr (Or.inl ⟨hbl4, hmla, hlfp, hq142, hdegEq⟩),
-      qrom_soundness_v7_inner_lb4_multi_128 k.sys V (v7CanonicalBounds k.sys)
+    exact ⟨hszLe, hwithin.1, hwithin.2.1, Or.inr (Or.inl ⟨hbl4, hmla, hlfp, hq142, hdegEq⟩),
+      qrom_soundness_v7_inner_lb4_multi_128 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hbl4 (by omega) (by omega) hqpow (by omega) hcap
         hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
         hfslots hslots hcommit hquery hwidth r
         decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge',
-      qrom_soundness_v7_inner_lb4_multi_128_sub_one k.sys V (v7CanonicalBounds k.sys)
+      qrom_soundness_v7_inner_lb4_multi_128_sub_one k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hbl4 (by omega) (by omega) hqpow (by omega) hcap
         hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
         hfslots hslots hcommit hquery hwidth r
@@ -3180,23 +4174,82 @@ theorem verifyProtocolV7Bytes_qrom128_multi_conditional
     have hsl137 : 137 ≤ slots := by rw [hep1] at hslots; exact hslots
     have hForge' : ∀ s, Forge s →
         DbHasFlip r (sdoomedPinnedMultiV7Ep1 (fslots := fslots) (slots := slots) (width := width)
-          k.sys V (v7CanonicalBounds k.sys)) decodeChal extractChal s.2 ∨
+          k.sys V (v7BatchBounds k.sys pb.batch.preamble)) decodeChal extractChal s.2 ∨
         DbHasCollision obs s.2 := by
       intro s hs
       have hf := hForge s hs
       unfold v7SdoomedForSys at hf
       simpa only [show k.sys.fri.logBlowup ≠ 3 by rw [hep1]; decide, ↓reduceIte] using hf
-    exact ⟨hguards.1, Or.inr (Or.inr ⟨hep1, hdegEq⟩),
-      qrom_soundness_v7_ep1_q136_128 k.sys V (v7CanonicalBounds k.sys)
+    exact ⟨hszLe, hwithin.1, hwithin.2.1, Or.inr (Or.inr ⟨hep1, hdegEq⟩),
+      qrom_soundness_v7_ep1_q136_128 k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hep1 (by omega)
         hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
         hfslots hsl137 hwidth r
         decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge',
-      qrom_soundness_v7_ep1_q136_128_sub_one k.sys V (v7CanonicalBounds k.sys)
+      qrom_soundness_v7_ep1_q136_128_sub_one k.sys V (v7BatchBounds k.sys pb.batch.preamble)
         hep1 (by omega)
         hqrom.1 hqrom.2.1 hqrom.2.2.1 hqrom.2.2.2.1 hqrom.2.2.2.2.1
         hfslots hsl137 hwidth r
         decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge'⟩
+
+/-- **Unconditional Executed Transparent `v7` Multi-Arity 128-Bit PQ QROM-Q1 Composition
+(`verifyProtocolV7Bytes_qrom128_multi_conditional_uncond`):**
+Identical to `verifyProtocolV7Bytes_qrom128_multi_conditional` WITHOUT the `hRectBudget`
+hypothesis — discharged unconditionally for EVERY accepted batch (including arbitrary
+heterogeneous multi-shard claim shapes) via `v7BatchPreambleOkWith_rectBudget`! -/
+theorem verifyProtocolV7Bytes_qrom128_multi_conditional_uncond
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (hacc : V7PureVerifier.verifyProtocolV7Bytes vkBytes claimsBytes proofBytes = true)
+    {k : DecodedV7Key} (hvk : V7PureVerifier.decodeV7Key vkBytes = some k)
+    {pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64
+      v7InputMmcs.MultiProof v7FriMmcs.MultiProof}
+    (hpb : decodeV7ProofBytes proofBytes = some pb)
+    {fslots slots width : ℕ}
+    (V : Variant Goldilocks GoldilocksExt5 Digest64)
+    (hfslots : 32 ≤ fslots) (hslots : k.sys.fri.numQueries + 1 ≤ slots)
+    (hwidth : 32 ≤ width) (r : ℕ)
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    (decodeChal : X → Option (Σ i,
+      Transcript (IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model)
+        (fun _ => UTensorAns Fp5Model fslots slots width) i ×
+      IMsg Goldilocks GoldilocksExt5 Digest64 Fp5Model))
+    (extractChal : ∀ _ : ℕ, Y → UTensorAns Fp5Model fslots slots width)
+    (hExtract : ∀ i (p : UTensorAns Fp5Model fslots slots width → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option Digest64)
+    (hObs : ∀ (x : X) (z : Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Digest64 : ℝ)))
+    {V_u : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V_u x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V_u)
+    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
+    (Forge : COState (X × W) X Y → Prop) [DecidablePred Forge]
+    (hForge : ∀ s, Forge s →
+      DbHasFlip r (v7SdoomedForSys (fslots := fslots) (slots := slots) (width := width)
+        k.sys V (v7BatchBounds k.sys pb.batch.preamble)) decodeChal extractChal s.2 ∨
+      DbHasCollision obs s.2) :
+    let B := v7BatchBounds k.sys pb.batch.preamble
+    proofBytes.size ≤ MAX_PROOF_BYTES ∧
+    PreOk k.sys B pb.batch.preamble ∧
+    RowBudgetOk k.sys B pb.batch.preamble ∧
+    ((k.sys.fri.logBlowup = 3 ∧ (k.sys.fri.maxLogArity = 3 ∨ k.sys.fri.maxLogArity = 4) ∧
+        k.sys.fri.logFinalPolyLen = 8 ∧ 187 ≤ k.sys.fri.numQueries ∧ k.sys.maxLogDegree = 25) ∨
+     (k.sys.fri.logBlowup = 4 ∧ (k.sys.fri.maxLogArity = 3 ∨ k.sys.fri.maxLogArity = 4) ∧
+        k.sys.fri.logFinalPolyLen = 8 ∧ 142 ≤ k.sys.fri.numQueries ∧ k.sys.maxLogDegree = 23) ∨
+     (k.sys.fri = v7Ep1Q136MultiFriParams ∧ k.sys.maxLogDegree = 23)) ∧
+    measProb Forge (runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
+    measProb Forge (runAlg alg (Q + Nv)) < 1 := by
+  have hguards := verifyProtocolV7Bytes_sound_guards hacc
+  obtain ⟨_, k', _, pb', hvk', _, hpb', _, _, _, _, _, _, _, _, _, _, _, _, _, hpre', _⟩ := hguards
+  rw [hvk] at hvk'
+  injection hvk' with hkEq
+  subst hkEq
+  rw [hpb] at hpb'
+  injection hpb' with hpbEq
+  subst hpbEq
+  exact verifyProtocolV7Bytes_qrom128_multi_conditional hacc hvk hpb
+    (v7BatchPreambleOkWith_rectBudget hpre') V hfslots hslots hwidth r
+    decodeChal extractChal hExtract obs hObs hV alg hO hN Forge hForge
 
 /-! ## 6. Protocol `v7-zk` ROM HVZK Composition (`V7ZkFp5Hvzk`) -/
 
@@ -3350,6 +4403,188 @@ theorem verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64
     hq1 pub ch hopen hch w depth opened leafRows openedRowsOf hOpenedMatch D hD
   exact ⟨hg.1, hfri, htv, hrom, h355⟩
 
+/-- **Executed Hiding `v7-zk` Shipped Unindexed-Leaf (`UnindexedSaltedAns`, `RO(payload || salt_64B)`)
+ROM HVZK Theorem (`verifyProtocolV7ZkBytes_unindexed_hvzk_salt64`):**
+Composes an accepted `V7PureVerifier.verifyProtocolV7ZkBytes vkBytes claimsBytes proofBytes = true`
+(layout `9`, `8 ≤ randomizerWidth`, `minZkLogDegree ≤ minLogDegree ≤ v7MaxLogDegree`,
+`meetsCdhz25FloorFri`) directly with `Cryptix.CertiFRI.P3.Exec.goldilocksExt5_v7Zk_unindexed_hvzk_salt64`
+matching `Blake2b8Way.v7ZkInputMmcs` (`v7ZkBaseHasher` / `v7ZkExt5Hasher` hash Merkle leaves
+without a leaf index): exact algebraic `tvDist = 0`, explicit two-term ROM advantage
+`N_RO * L_unopened / 2^512 + L_unopened * (L_total - 1) / 2^512`, and concrete `≤ 1 / 2^354`
+distinguishing advantage for `N_RO ≤ 2^128` and `L_total ≤ 2^29`! -/
+theorem verifyProtocolV7ZkBytes_unindexed_hvzk_salt64
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (hacc : V7PureVerifier.verifyProtocolV7ZkBytes vkBytes claimsBytes proofBytes = true)
+    {k : DecodedV7ZkKey} (hvk : V7PureVerifier.decodeV7ZkKey vkBytes = some k)
+    {P : V6ZkParams} {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+    (pub : V6ZkPublic Fp5Model P) (ch : V6ZkChallenges Fp5Model P)
+    (hB : P.BlindingOk ch.traceEvalSet.card ch.quotEvalSet.card) (hch : ch.Ok)
+    (w : V6ZkWitness Fp5Model P pub ch) (depth : ℕ) (opened : Finset (Fin L_total))
+    (leafRows : V6ZkProverRand Fp5Model P → Fin L_total → Row)
+    (openedRowsOf : V6ZkAlgView Fp5Model P ch → {i : Fin L_total // i ∈ opened} → Row)
+    (hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model P) (i : {i : Fin L_total // i ∈ opened}),
+      leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+    (D : V6ZkView Fp5Model P ch L_total Row Salt64 Digest64 opened →
+      OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
+    (hD : ∀ v, (D v).QueryBound N_RO) :
+    proofBytes.size ≤ MAX_PROOF_BYTES ∧
+    8 ≤ k.hidingParams.randomizerWidth ∧
+    Stark.minZkLogDegree k.sys.fri.numQueries 5 k.sys.fri.maxLogArity ≤ k.hidingParams.minLogDegree ∧
+    k.hidingParams.minLogDegree ≤ v7MaxLogDegree k.sys.fri.logBlowup true ∧
+    meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+    tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hB.1) = 0 ∧
+    |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+      v6ZkSimulatorUnindexed pub ch hB.1 depth opened openedRowsOf D| ≤
+      (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+        ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512 ∧
+    (N_RO ≤ 2 ^ 128 → L_total ≤ 2 ^ 29 →
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hB.1 depth opened openedRowsOf D| ≤
+        1 / (2 : ℝ) ^ 354) := by
+  have hg := verifyProtocolV7ZkBytes_sound_guards hacc
+  have hk := decodeV7ZkKeyWith_sound_guards hvk
+  have ⟨htv, hrom⟩ :=
+    goldilocksExt5_v7Zk_unindexed_hvzk_salt64 pub ch hB hch w depth opened leafRows openedRowsOf
+      hOpenedMatch D hD
+  exact ⟨hg.1, hk.2.2.2.1, hk.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hk.2.2.2.2.1, hk.2.1, htv, hrom,
+    fun hN hL => hrom.trans (v7Zk_salt64_unindexed_advantage_le_two_neg_354 hN hL)⟩
+
+/-- Concrete `v7-zk` `lb = 3` (`mla = 4, lfp = 8, q = 187`, `logTraceHeight ≥ 13`) shipped
+unindexed-leaf (`UnindexedSaltedAns`) HVZK corollary delegating directly to
+`Cryptix.CertiFRI.P3.Exec.goldilocksExt5_v7Zk_lb3_unindexed_hvzk_salt64`. -/
+theorem verifyProtocolV7ZkBytes_lb3_unindexed_hvzk_salt64
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (hacc : V7PureVerifier.verifyProtocolV7ZkBytes vkBytes claimsBytes proofBytes = true)
+    {k : DecodedV7ZkKey} (hvk : V7PureVerifier.decodeV7ZkKey vkBytes = some k)
+    (hfri : k.sys.fri = v7ZkLb3FriParams)
+    (logTraceHeight : ℕ) (hlogN : 13 ≤ logTraceHeight) (arities : List ℕ)
+    (numMainCols numLogupCols numCircuits halfQuotientSlices : ℕ)
+    (hq1 : 1 ≤ halfQuotientSlices)
+    {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+    (pub : V6ZkPublic Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+    (ch : V6ZkChallenges Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+    (hopen : ch.numOpenings ≤ (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth).numQueries *
+      (v7ZkLb3Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth).maxArity)
+    (hch : ch.Ok)
+    (w : V6ZkWitness Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) pub ch)
+    (depth : ℕ) (opened : Finset (Fin L_total))
+    (leafRows : V6ZkProverRand Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) → Fin L_total → Row)
+    (openedRowsOf : V6ZkAlgView Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) ch →
+      {i : Fin L_total // i ∈ opened} → Row)
+    (hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+      (i : {i : Fin L_total // i ∈ opened}),
+      leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+    (D : V6ZkView Fp5Model (v7ZkLb3Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) ch
+      L_total Row Salt64 Digest64 opened →
+      OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
+    (hD : ∀ v, (D v).QueryBound N_RO) :
+    proofBytes.size ≤ MAX_PROOF_BYTES ∧
+    k.sys.fri = v7ZkLb3FriParams ∧
+    12 ≤ k.hidingParams.minLogDegree ∧
+    tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
+    |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+      v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+      (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+        ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512 ∧
+    (N_RO ≤ 2 ^ 128 → L_total ≤ 2 ^ 29 →
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+        1 / (2 : ℝ) ^ 354) := by
+  have hg := verifyProtocolV7ZkBytes_sound_guards hacc
+  have hk := decodeV7ZkKeyWith_sound_guards hvk
+  have hmin12 : 12 ≤ k.hidingParams.minLogDegree := by
+    have hok := hk.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    rw [hfri] at hok
+    unfold v7ZkMinLogDegreeOk v7ZkLb3FriParams at hok
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.shiftLeft_eq, Nat.one_mul] at hok
+    have h16 : 2 ^ max 4 1 = 16 := by decide
+    rw [h16] at hok
+    by_contra hlt
+    have h11 : k.hidingParams.minLogDegree ≤ 11 := by omega
+    have hpow : 2 ^ k.hidingParams.minLogDegree ≤ 2 ^ 11 := Nat.pow_le_pow_right (by decide) h11
+    omega
+  have ⟨htv, hrom, h354⟩ := goldilocksExt5_v7Zk_lb3_unindexed_hvzk_salt64 logTraceHeight hlogN arities
+    numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth
+    hq1 pub ch hopen hch w depth opened leafRows openedRowsOf hOpenedMatch D hD
+  exact ⟨hg.1, hfri, hmin12, htv, hrom, h354⟩
+
+/-- Concrete `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`, `logTraceHeight ≥ 12`)
+shipped unindexed-leaf (`UnindexedSaltedAns`) HVZK corollary delegating directly to
+`Cryptix.CertiFRI.P3.Exec.goldilocksExt5_v7Zk_lb4_ep1_unindexed_hvzk_salt64`. -/
+theorem verifyProtocolV7ZkBytes_lb4_ep1_unindexed_hvzk_salt64
+    {vkBytes claimsBytes proofBytes : ByteArray}
+    (hacc : V7PureVerifier.verifyProtocolV7ZkBytes vkBytes claimsBytes proofBytes = true)
+    {k : DecodedV7ZkKey} (hvk : V7PureVerifier.decodeV7ZkKey vkBytes = some k)
+    (hfri : k.sys.fri = v7ZkLb4Ep1FriParams)
+    (logTraceHeight : ℕ) (hlogN : 12 ≤ logTraceHeight) (arities : List ℕ)
+    (numMainCols numLogupCols numCircuits halfQuotientSlices : ℕ)
+    (hq1 : 1 ≤ halfQuotientSlices)
+    {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
+    (pub : V6ZkPublic Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+    (ch : V6ZkChallenges Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+    (hopen : ch.numOpenings ≤ (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth).numQueries *
+      (v7ZkLb4Ep1Params logTraceHeight arities
+        numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth).maxArity)
+    (hch : ch.Ok)
+    (w : V6ZkWitness Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) pub ch)
+    (depth : ℕ) (opened : Finset (Fin L_total))
+    (leafRows : V6ZkProverRand Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) → Fin L_total → Row)
+    (openedRowsOf : V6ZkAlgView Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) ch →
+      {i : Fin L_total // i ∈ opened} → Row)
+    (hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth))
+      (i : {i : Fin L_total // i ∈ opened}),
+      leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
+    (D : V6ZkView Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
+      numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth) ch
+      L_total Row Salt64 Digest64 opened →
+      OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
+    (hD : ∀ v, (D v).QueryBound N_RO) :
+    proofBytes.size ≤ MAX_PROOF_BYTES ∧
+    k.sys.fri = v7ZkLb4Ep1FriParams ∧
+    11 ≤ k.hidingParams.minLogDegree ∧
+    tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
+    |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+      v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+      (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+        ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512 ∧
+    (N_RO ≤ 2 ^ 128 → L_total ≤ 2 ^ 29 →
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+        1 / (2 : ℝ) ^ 354) := by
+  have hg := verifyProtocolV7ZkBytes_sound_guards hacc
+  have hk := decodeV7ZkKeyWith_sound_guards hvk
+  have hmin11 : 11 ≤ k.hidingParams.minLogDegree := by
+    have hok := hk.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    rw [hfri] at hok
+    unfold v7ZkMinLogDegreeOk v7ZkLb4Ep1FriParams at hok
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.shiftLeft_eq, Nat.one_mul] at hok
+    have h8 : 2 ^ max 3 1 = 8 := by decide
+    rw [h8] at hok
+    by_contra hlt
+    have h10 : k.hidingParams.minLogDegree ≤ 10 := by omega
+    have hpow : 2 ^ k.hidingParams.minLogDegree ≤ 2 ^ 10 := Nat.pow_le_pow_right (by decide) h10
+    omega
+  have ⟨htv, hrom, h354⟩ := goldilocksExt5_v7Zk_lb4_ep1_unindexed_hvzk_salt64 logTraceHeight hlogN arities
+    numMainCols numLogupCols numCircuits halfQuotientSlices k.hidingParams.randomizerWidth
+    hq1 pub ch hopen hch w depth opened leafRows openedRowsOf hOpenedMatch D hD
+  exact ⟨hg.1, hfri, hmin11, htv, hrom, h354⟩
+
 /-! ## 7. Strict Axiom Audit Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
 /-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7KeyWith_sound_guards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -3384,9 +4619,37 @@ theorem verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7Key_implies_qrom_bounds
 
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.checkClosurePairsV7_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.checkClosurePairsV7_sound
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchPreambleOkWith_within_v7BatchBounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchPreambleOkWith_within_v7BatchBounds
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7Key_v7BatchBounds_implies_qrom_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7Key_v7BatchBounds_implies_qrom_bounds
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_uniform_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_uniform_claims
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_single_shard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_single_shard
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_canonical_claims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rectBudget_of_canonical_claims
+
 /-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7Key_rbrSound_multi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7Key_rbrSound_multi
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rbrSound_multi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchBounds_rbrSound_multi
 
 /-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_qrom128_multi_conditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -3403,5 +4666,29 @@ theorem verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64
 /-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb4_ep1_hvzk_salt64
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7ZkMinLogDegreeOk_iff_minZkLogDegree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7ZkMinLogDegreeOk_iff_minZkLogDegree
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchPreambleOkWith_rectBudget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.v7BatchPreambleOkWith_rectBudget
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_qrom128_multi_conditional_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_qrom128_multi_conditional_uncond
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_unindexed_hvzk_salt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_unindexed_hvzk_salt64
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb3_unindexed_hvzk_salt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb3_unindexed_hvzk_salt64
+
+/-- info: 'Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb4_ep1_unindexed_hvzk_salt64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7ZkBytes_lb4_ep1_unindexed_hvzk_salt64
 
 end Ix.Cert.MultiStark.V7PureVerifierSound

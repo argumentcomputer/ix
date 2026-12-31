@@ -4,6 +4,7 @@ import IxCCAiur.IxVM.CompiledChain
 import IxCCAiur.IxVM.CompiledEndToEnd
 import CryptixProofs.CertiFRI.P3.BitsDischarge
 import CryptixProofs.CertiFRI.P3.SetupKeyedSim
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendLinkGate
 import Aiur.MultiStarkBridgeV7
 import Ix.Cert.MultiStark.V7PureVerifier
 import Ix.Cert.V7.Params
@@ -5291,10 +5292,17 @@ theorem compiled_frontend_elab_ixon_lite_certified_bits_124_withCap_fused_perChi
 
 /-- **Pure Protocol `v7` + Fused `checkStaticHfuelParametric true` Vectorized Frontend Soundness
 (`compiled_frontend_v7_vectorized_fused_soundness`):**
-combines `V7PureVerifier.decodeV7Key` + `Ix.Cert.V7.meetsCdhz25Floor` (`lb=3, mla=4, lfp=8, q≥187, qpow=28,
-maxLogDegree=25`), `CertifiedFrontendLinkedBelowFused` (`checkStaticHfuelParametric true`),
-and `Aiur.MultiStarkBridgeV7` horizontally vectorized Stage-2 soundness directly into any frontend
-semantic conclusion `Concl d8` (instantiable for `parse`, `elab`, `elab_stx`, and `elab_ixon_lite`). -/
+combines the executed Pure Protocol `v7` dual-digest verifying-key gate
+(`FrontendLinkGate.checkV7KeyPin vkV7Bytes vkB2m16Hex vk64B2m16Hex = true`, unpacked via
+`FrontendLinkGate.checkV7KeyDecodedPin_sound` to discharge `decodeV7Key`, `CDHZ25` FRI bounds
+`lb=3, mla=4, lfp=8, 187 ≤ k.sys.fri.numQueries, qpow=28, cpow=0`, `pinningOkV7`,
+`admissibleHeightOkV7`, `maxLogDegree = 25`, `!hasForbiddenMemseg`, and BOTH 64-byte `B2M16`
+digests `vkB2m16Hex` = `b2m16Pure vkV7Bytes` and `vk64B2m16Hex` = `k.vkDigest64.toBytes`),
+`CertifiedFrontendLinkedBelowFused` (`checkStaticHfuelParametric true`), and
+`Aiur.MultiStarkBridgeV7` horizontally vectorized Stage-2 soundness (with FRI queries bound
+directly to `FrontendLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries`) directly into
+any frontend semantic conclusion `Concl d8` (instantiable for `parse`, `elab`, `elab_stx`, and
+`elab_ixon_lite`). -/
 theorem compiled_frontend_v7_vectorized_fused_soundness
     {rowCap u32D : Nat} {constFoldFlag : Bool}
     {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
@@ -5321,13 +5329,8 @@ theorem compiled_frontend_v7_vectorized_fused_soundness
         c.bindSlope c.bindSlack ptrSlope ptrSlack
         (effectiveRomDepthBound vcert.base.compiled.system vcert.base.specialized.program.enums ptrSlope rowCap)
         u32D constFoldFlag = true)
-    {vkV7Bytes : ByteArray} {k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key}
-    (hV7Key : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k)
-    (hFri : k.sys.fri.logBlowup = 3 ∧ k.sys.fri.maxLogArity = 4 ∧
-      k.sys.fri.logFinalPolyLen = 8 ∧ 187 ≤ k.sys.fri.numQueries ∧
-      k.sys.fri.queryPowBits = 28 ∧ k.sys.fri.commitPowBits = 0)
-    (hPinV7 : MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true)
-    (hMaxDeg25 : k.sys.maxLogDegree = 25)
+    {vkV7Bytes : ByteArray} {vkB2m16Hex vk64B2m16Hex : String}
+    (hV7KeyPin : IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin vkV7Bytes vkB2m16Hex vk64B2m16Hex = true)
     (hrowCap : rowCap ≤ 2 ^ 39)
     {d8 : Digest8}
     {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
@@ -5349,14 +5352,15 @@ theorem compiled_frontend_v7_vectorized_fused_soundness
     (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
     (hsat : Aiur.MultiStarkBridgeV7.LoweredVectorizedSystemSatisfiedWithPolicy callableId vcert.vplan
       fixedMaps romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout
-      isZk k.sys.fri.numQueries .friAware root
+      isZk (IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries vkV7Bytes) .friAware root
       (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
     (hrowsBound : Aiur.MultiStarkBridge.totalWeightedRows callableId vcert.vplan traces ≤ rowCap)
     (hromLen : (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).entries.length ≤ rowCap)
     (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
       (Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy callableId vcert.vplan fixedMaps
-        romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware)
+        romWidths 3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk
+        (IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries vkV7Bytes) .friAware)
       traces < Aiur.Library.U32.Goldilocks.modulus)
     (hromCnt : List.Forall₂ (fun w tr =>
       (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 < Aiur.Library.U32.Goldilocks.modulus)
@@ -5368,59 +5372,73 @@ theorem compiled_frontend_v7_vectorized_fused_soundness
       (Aiur.Tiling.Grouped.allChips vcert.vplan.base) callableId root Aiur.Library.U32.Goldilocks.modulus = true)
     (hctxEmpty : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
       (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ()) :
-    Ix.Cert.V7.meetsCdhz25Floor
-      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
-        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
-        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
-        capHeight := 0 } = true ∧
-    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
-    k.sys.maxLogDegree = 25 ∧
-    MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+    (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes = some k ∧
+      IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries vkV7Bytes = k.sys.fri.numQueries ∧
+      IxCC.AiurBackend.FrontendLinkGate.checkV7FriParams k.sys.fri = true ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.FrontendLinkGate.friToV7Params k.sys.fri) = true ∧
+      MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+      k.sys.fri.logBlowup = 3 ∧
+      k.sys.fri.maxLogArity = 4 ∧
+      k.sys.fri.logFinalPolyLen = 8 ∧
+      187 ≤ k.sys.fri.numQueries ∧
+      k.sys.fri.queryPowBits = 28 ∧
+      k.sys.fri.commitPowBits = 0 ∧
+      k.sys.maxLogDegree = 25 ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some vkB2m16Hex) =
+        some (_root_.Address.b2m16Pure vkV7Bytes).hash ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some vk64B2m16Hex) =
+        some k.vkDigest64.toBytes) ∧
     (Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)).Valid ∧
     Concl d8 := by
-  let _ := hV7Key
-  obtain ⟨hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0⟩ := hFri
-  have hCdhz : Ix.Cert.V7.meetsCdhz25Floor
-      { logBlowup := k.sys.fri.logBlowup, numQueries := k.sys.fri.numQueries,
-        commitPowBits := k.sys.fri.commitPowBits, queryPowBits := k.sys.fri.queryPowBits,
-        maxLogArity := k.sys.fri.maxLogArity, logFinalPolyLen := k.sys.fri.logFinalPolyLen,
-        capHeight := 0 } = true := by
-    unfold Ix.Cert.V7.meetsCdhz25Floor
-    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
-  have hCdhzFri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true := by
-    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
-    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
-  have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused
-    c vcert.base hbud hDepthCap hHfuel
-  set rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
-    (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)
-  have hromValid : rom.Valid :=
-    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod
-      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus callableId idOk vcert.vplan vcert.valid
-      vcert.base.wellFormedActivation names fixedMaps romWidths hndRom hromWidths
-      3 Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
-      root ivlsOf hdisj traces hsat hromCnt
-  have hctx : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
-      (Aiur.Circuit.Erasure.rawROM rom) root = .ok () := by
-    obtain ⟨hformed, hpub, _, hwf⟩ := Aiur.Circuit.System.checkContext_iff.mp hctxEmpty
-    exact Aiur.Circuit.System.checkContext_iff.mpr
-      ⟨hformed, hpub, Aiur.Circuit.Erasure.rawROM_valid hromValid, hwf⟩
-  obtain ⟨vrows, hwtLe, hchecked⟩ :=
-    Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo
-      callableId idOk vcert.vplan vcert.valid vcert.base.wellFormedActivation names fixedMaps romWidths
-      3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
-      root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces hsat
-      Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
-      Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus hbudget hromWidths hmemWidth hshaped hctx
-  obtain ⟨rows, value, heap, hrowsLen, _, hevalB, hrep, hcells, hromDecValid⟩ :=
-    evalFnBoundedCells_of_vectorizedCheckMemo vcert hromValid signed rooted outside
-      (hwtLe.trans hrowsBound) hrowCap hchecked arguments decoded
-  cases hrep
-  rename_i hnil
-  cases hnil
-  obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
-  exact ⟨hCdhz, hCdhzFri, hMaxDeg25, hPinV7, hromValid, hSem p d8 hOkP hv⟩
+  unfold IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin at hV7KeyPin
+  cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | none => rw [hdk] at hV7KeyPin; exact nomatch hV7KeyPin
+  | some k =>
+    rw [hdk] at hV7KeyPin
+    obtain ⟨hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+      hPinV7, hAdmH, hNoMemseg, _hMaxDegEq, hMaxDeg25, hFullDig, hVk64Dig⟩ :=
+      IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin_sound hV7KeyPin
+    have hNumQ : IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries vkV7Bytes =
+        k.sys.fri.numQueries := by
+      simp [IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries, hdk]
+    rw [hNumQ] at hsat hbudget
+    have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_fused
+      c vcert.base hbud hDepthCap hHfuel
+    set rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.vecRomTracesOf callableId vcert.vplan fixedMaps 3 traces)
+    have hromValid : rom.Valid :=
+      Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_extractWidthROM_valid_segmented_zmod
+        Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus callableId idOk vcert.vplan vcert.valid
+        vcert.base.wellFormedActivation names fixedMaps romWidths hndRom hromWidths
+        3 Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+        root ivlsOf hdisj traces hsat hromCnt
+    have hctx : (Aiur.Optimized.Depth.system vcert.base.cfg vcert.base.prepared.system).checkContext
+        (Aiur.Circuit.Erasure.rawROM rom) root = .ok () := by
+      obtain ⟨hformed, hpub, _, hwf⟩ := Aiur.Circuit.System.checkContext_iff.mp hctxEmpty
+      exact Aiur.Circuit.System.checkContext_iff.mpr
+        ⟨hformed, hpub, Aiur.Circuit.Erasure.rawROM_valid hromValid, hwf⟩
+    obtain ⟨vrows, hwtLe, hchecked⟩ :=
+      Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemWithPolicy_satisfied_implies_checkMemo
+        callableId idOk vcert.vplan vcert.valid vcert.base.wellFormedActivation names fixedMaps romWidths
+        3 true Aiur.MultiStarkSpec.goldilocksV7ExtDegree romLayout isZk k.sys.fri.numQueries .friAware
+        root (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces hsat
+        Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+        Aiur.MultiStarkBridge.goldilocks_sixteen_lt_modulus hbudget hromWidths hmemWidth hshaped hctx
+    obtain ⟨rows, value, heap, hrowsLen, _, hevalB, hrep, hcells, hromDecValid⟩ :=
+      evalFnBoundedCells_of_vectorizedCheckMemo vcert hromValid signed rooted outside
+        (hwtLe.trans hrowsBound) hrowCap hchecked arguments decoded
+    cases hrep
+    rename_i hnil
+    cases hnil
+    obtain ⟨p, hOkP, hv⟩ := hProg d8 rom rows heap hromValid hromLen hrowsLen hcells hromDecValid hevalB
+    exact ⟨⟨k, rfl, hNumQ, hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+        hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩,
+      hromValid, hSem p d8 hOkP hv⟩
 
 /-- **IX-19 Content-Fidelity Composed Frontend + `IxVM` Conclusion (`FrontendIxVMComposedFidelityConclusion`):**
 extends `FrontendIxVMComposedConclusion hΩ dF dV` with `IxVMCompiledSelfContainedFidelityVSet hΩ dV`

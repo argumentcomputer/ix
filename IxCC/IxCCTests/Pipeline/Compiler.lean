@@ -734,6 +734,14 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   expect a (has msg "mode 0x04" && has msg "isa x86_64-avx512" && has msg "features 0x" &&
       has msg "certification: grounded")
     s!"IN3 Mode 0x04 verify-exe output: {msg}"
+  -- Fail-closed Mode 0x04: `--root`, `--stack`, `--region` refused both directly and under `--replay-only`.
+  for badFlags in [
+      ["--root", "entry"], ["--stack", "65536"], ["--region", "1048576"],
+      ["--replay-only", "--root", "entry"],
+      ["--replay-only", "--stack", "65536"],
+      ["--replay-only", "--region", "1048576"]] do
+    let (code, msg) ← cliCapture t (["verify-exe", m04Exe.toString] ++ in3PinFlags ++ badFlags)
+    expectEq a code 2 s!"IN3 Mode 0x04 verify-exe {badFlags} must fail closed (exit 2): {msg}"
   let m04Bytes ← IO.FS.readBinFile m04Exe
   -- Tampered `requiredFeatures` inside Mode `0x04` trailer must be rejected.
   match X86.Exe.Cert.extractTrailer m04Bytes with
@@ -792,6 +800,14 @@ private def failClosedMode03 (a : Assert) (t : Tools) (w : FilePath) : IO String
   expect a (has msg "mode 0x03" && has msg "certification: grounded" && !has msg "trap-allowing" &&
       has msg "object-hash" && has msg s!"elf-blake3 {m03ElfHash}")
     s!"IN3 auto-dispatch Mode 0x03 verify-exe output: {msg}"
+  -- Fail-closed Mode 0x03: `--root`, `--stack`, `--region` refused both directly and under `--replay-only`.
+  for badFlags in [
+      ["--root", "entry"], ["--stack", "65536"], ["--region", "1048576"],
+      ["--replay-only", "--root", "entry"],
+      ["--replay-only", "--stack", "65536"],
+      ["--replay-only", "--region", "1048576"]] do
+    let (code, msg) ← cliCapture t (["verify-exe", m03Exe.toString] ++ in3PinFlags ++ badFlags)
+    expectEq a code 2 s!"IN3 Mode 0x03 verify-exe {badFlags} must fail closed (exit 2): {msg}"
   -- Canonical Mode `0x03` wire-layout golden check (field #3 = `isStdin` at byte index 11).
   let m03GoldenP : Exe.Cert.CellsGroundedPayload := {
     isOpt := true, isaV3 := false, isStdin := true,

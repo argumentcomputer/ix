@@ -105,4 +105,8 @@ theorem ixvm_two_run_soundness_displayed {vkBytes : ByteArray} {key : Key}
   exact ⟨accB, accA, _, _, cb, ca,
     fun h => hnot (displayedConsumer_of_consumer2 spec a c hb hc hs hctx ha h)⟩
 
+/-- info: 'Ix.Cert.IxVMBridge.ixvm_two_run_soundness_displayed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvm_two_run_soundness_displayed
+
 end Ix.Cert.IxVMBridge

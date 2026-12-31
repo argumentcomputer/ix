@@ -60,7 +60,7 @@ open Refine.EndToEnd.CompiledIxVMAggrExecution
 open Refine.Aggr.FixedTraversal
 open Refine.Aggr.FixedChildBridge
 open Refine.Lenient (SampleBound)
-open Refine.Range (Collision)
+open Refine.Range (Collision64)
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure AggregateSpec WireBridge
 
 /-! ## Weak pinned byte-verifier and two-key gate helpers -/
@@ -980,7 +980,7 @@ theorem observations_of_deployed_fixedWeak {s : Generic.Source Fp} {kb vkA : Byt
         TreeClosed (kb := kb) read vkA blob d n od →
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+          (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
   classical
   have pick (m : ByteNode) :
       ∃ p : Option (NodeStep s kb tbl idxA m) × Option (List (Call Fp)),

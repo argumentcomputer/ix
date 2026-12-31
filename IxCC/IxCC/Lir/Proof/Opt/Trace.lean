@@ -63,6 +63,7 @@ theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
       · rfl
   | stripMine fi ph h b ivIdx step => exact stripMine4LoopSite_withMain p g fi ph h b ivIdx step
   | mergeJump fi a b => exact mergeJumpSite_withMain p g fi a b
+  | relabel fi perm => exact relabelSite_withMain p g fi perm
   | splitEdges fi =>
       simp only [applyStep, Option.map_some]
       rw [splitCriticalEdgesAt_withMain]
@@ -119,6 +120,23 @@ theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
       · cases h
   | stripMine fi ph hl b ivIdx step => exact stripMine4LoopSite_sim h args mem ctx
   | mergeJump fi a b => exact mergeJumpSite_sim h args mem ctx
+  | relabel fi perm =>
+      have hlen : perm.length ≠ 0 := by
+        intro h0
+        unfold applyStep relabelSite isValidBlockPerm at h
+        cases hpfi : p.funcs[fi]? with
+        | none => simp [hpfi] at h
+        | some F =>
+            simp only [hpfi] at h
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.size_toArray] at hc
+              omega
+            · cases h
+      have hc : stepClock (.relabel fi perm) = fun k => perm.length * k + perm.length := by
+        funext k; simp [stepClock, hlen]
+      rw [hc]
+      exact relabelSite_sim h args mem ctx
   | splitEdges fi =>
       simp only [applyStep, Option.some.injEq] at h
       subst h
@@ -144,6 +162,7 @@ theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some
       · cases h
   | stripMine fi ph hl b ivIdx step => exact stripMine4LoopSite_sameIface h
   | mergeJump fi a b => exact (mergeJumpSite_sameIfaceAt h).1
+  | relabel fi perm => exact (relabelSite_sameIfaceAt h).1
   | splitEdges fi =>
       simp only [applyStep, Option.some.injEq] at h
       subst h
@@ -278,6 +297,13 @@ theorem stepClock_ge (s : Step) (k : Nat) : k ≤ stepClock s k := by
   | inlineCall => simp only [stepClock]; omega
   | inlineTail => simp only [stepClock]; omega
   | stripMine => simp only [stepClock]; omega
+  | relabel fi perm =>
+      simp only [stepClock]
+      split
+      · exact Nat.le_refl _
+      · rename_i hlen
+        have := Nat.le_mul_of_pos_left k (Nat.pos_of_ne_zero hlen)
+        omega
   | _ => exact Nat.le_refl _
 
 /-- A trace's clock map is everywhere at least the identity. -/

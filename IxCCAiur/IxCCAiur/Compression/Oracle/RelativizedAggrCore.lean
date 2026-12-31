@@ -63,9 +63,9 @@ leaf children (needing neither `hChildWeak` nor `keyRowWeightsMirrorOk` on the I
     and `prob_hasTwoAllNonCan_le_pow257`) and collision (`1 / 2^256 * Q_tot * (Q_tot - 1) / 2`, via
     `prob_digestCollision_le`) bounds directly on the right-hand side.
 * **Explicit side conditions:** `RefineG.Transcript.SampleBoundG G 64 cs` (rejection-sampling fuel
-  bound), the two-element plain-BLAKE3 collision escape `NoKeyCollision` on child key bytes against
+  bound), the two-element `B2M16` collision escape `NoKeyCollision` on child key bytes against
   the setup-generated keys `setupVkA kA k` and `setupVkV kV k` (plus `AllowedBlobPins` binding the
-  80-byte allowed blob to those two keys), `tensorKeyOk sys 3 = true` (discharging
+  144-byte allowed blob to those two keys), `tensorKeyOk sys 3 = true` (discharging
   `programKeyBoundsOk` on the setup key family), `c.1.size < 2 ^ 40` and `c.2.2.size < 2 ^ 40`
   (challenger-buffer stream-size bounds for dynamic-key children), `¬ ExternalCheck cs i`
   (excluding external `aggr_dynamic_link` checks whose keys lie outside the two-key family),
@@ -1028,7 +1028,7 @@ structure OracleGatedChildStructSideConds (R : RepIface) (kA kV : Key) (idxA : �
 
 /-- Combine deterministic `OracleGatedChildStructSideConds` with explicit collision escapes
 `noColA` and `noColV` to build `OracleGatedChildSideConds`. -/
-def OracleGatedChildStructSideConds.toSideConds {R : RepIface} {kA kV : Key} {idxA : ℕ}
+theorem OracleGatedChildStructSideConds.toSideConds {R : RepIface} {kA kV : Key} {idxA : ℕ}
     {k : Digest × Digest} {cs : List (Call F)} {i : ℕ}
     (hs : OracleGatedChildStructSideConds R kA kV idxA k cs i)
     (hcolA : NoKeyCollision (childDec R cs i).1 (setupVkA kA k))
@@ -1058,8 +1058,8 @@ def OracleGatedStructWitness (R : RepIface) (kA kV : Key) (idxA : ℕ)
 
 /-- Explicit probabilistic escape events for a single extracted `ObsFnV6 W G` execution of
 `MultiStark::ix_aggr` on public allowed digest `ad` and call trace `cs`:
-1. a plain-BLAKE3 child-key collision against `setupVkA kA k` or `setupVkV kV k`,
-2. a plain-BLAKE3 allowed-blob collision violating `AllowedBlobPins kA kV k ad`, or
+1. a `B2M16` child-key collision against `setupVkA kA k` or `setupVkV kV k`,
+2. a `B2M16` allowed-blob collision violating `AllowedBlobPins kA kV k ad`, or
 3. a Goldilocks rejection-sampling fuel exceedance violating `RefineG.Transcript.SampleBoundG G 64 cs`. -/
 def OracleGateTraceBadEvents (R : RepIface) (kA kV : Key)
     (k : Digest × Digest) (G : ByteOracleFn) (ad : Digest32Words) (cs : List (Call F)) : Prop :=
@@ -1068,6 +1068,19 @@ def OracleGateTraceBadEvents (R : RepIface) (kA kV : Key)
     ¬ NoKeyCollision (childDec R cs i).1 (setupVkV kV k)) ∨
   ¬ AllowedBlobPins kA kV k ad ∨
   ¬ RefineG.Transcript.SampleBoundG G 64 cs
+
+/-- An accepting `ObsFnV6 W G` execution of `MultiStark::ix_aggr` on node `n` with call trace `cs`
+and oracle trace `tr`, meeting the bound, sampler-fuel, allowed-blob, and child side conditions. -/
+def OracleGatedAggrWitness (R : RepIface) (kA kV : Key) (idxA : ℕ)
+    (k : Digest × Digest) (n : ByteNode) (G : ByteOracleFn)
+    (cs : List (Call F)) (tr : OracleTrace) : Prop :=
+  ∃ (ad od : Digest32Words) (ret : SourceValue F) (heap : Heap F),
+    BoundClaim idxA n ad od ∧
+    ObsFnV6 W G "MultiStark::ix_aggr" [wordsV ad, wordsV od] [] ret heap cs tr ∧
+    FieldArgsBounded cs callBound ∧
+    RefineG.Transcript.SampleBoundG G 64 cs ∧
+    AllowedBlobPins kA kV k ad ∧
+    ∀ i < (childChecks cs).length, OracleGatedChildSideConds R kA kV idxA k cs i
 
 /-- A deterministic structural witness whose trace avoids `OracleGateTraceBadEvents` induces a full
 `OracleGatedAggrWitness`. -/
@@ -1095,19 +1108,6 @@ theorem oracleGatedAggrWitness_of_struct_noBadEvents {R : RepIface} {kA kV : Key
     exact hnb (Or.inr (Or.inr hbad))
   exact ⟨ad, od, ret, heap, hbc, hob, hfb, hsb, hpins,
     fun i hi => (hch i hi).toSideConds (hnoCol i hi).1 (hnoCol i hi).2⟩
-
-/-- An accepting `ObsFnV6 W G` execution of `MultiStark::ix_aggr` on node `n` with call trace `cs`
-and oracle trace `tr`, meeting the bound, sampler-fuel, allowed-blob, and child side conditions. -/
-def OracleGatedAggrWitness (R : RepIface) (kA kV : Key) (idxA : ℕ)
-    (k : Digest × Digest) (n : ByteNode) (G : ByteOracleFn)
-    (cs : List (Call F)) (tr : OracleTrace) : Prop :=
-  ∃ (ad od : Digest32Words) (ret : SourceValue F) (heap : Heap F),
-    BoundClaim idxA n ad od ∧
-    ObsFnV6 W G "MultiStark::ix_aggr" [wordsV ad, wordsV od] [] ret heap cs tr ∧
-    FieldArgsBounded cs callBound ∧
-    RefineG.Transcript.SampleBoundG G 64 cs ∧
-    AllowedBlobPins kA kV k ad ∧
-    ∀ i < (childChecks cs).length, OracleGatedChildSideConds R kA kV idxA k cs i
 
 private theorem wordsCanon_of_boundClaim {idx : ℕ} {n : ByteNode} {ad od : Digest32Words}
     (h : BoundClaim idx n ad od) : WordsCanon ad := by
@@ -2050,6 +2050,7 @@ theorem ixAggr_oracleGate_pcd_bits_123_explicit_badEvents_of_rel (R : RepIface)
     obtain ⟨hr, -⟩ := Ix.Cert.Aggr.RelativizedRom.outcome_resolveWith hout
     by_cases hlog : ValidTreeCallsLogged (RS r.1.1) l (root r.1) d
     · refine Or.inl ?_
+      dsimp only [E₀] at hr
       rw [← experimentAfter_const] at hr
       obtain ⟨l₀, _, hsetup, _, hv, hpre⟩ := outcome_experimentAfter hr
       have hroot : Outcome ((RS r.1.1).verifier.verifyM (root r.1)) l true l :=
@@ -2334,7 +2335,7 @@ private theorem drainG_og (G : ByteOracleFn) :
   | 0, st, len => by
     refine ⟨0, le_rfl, ?_⟩
     cases e : st.output <;> simp [RefineG.Transcript.drawnG, e]
-    simp [e, byteListLen] at len
+    simp [e] at len
   | n + 1, st, len => by
     cases e : st.output with
     | nil => exact ⟨0, Nat.zero_le _, e⟩
@@ -2559,12 +2560,9 @@ theorem digestCollision_of_not_allowedBlobPins {l : Log ByteAns} {kA kV : Key}
   by_contra hnc
   have hmemX := List.of_mem_dlookup (hcovCol blob hlen hkd hne)
   have hmemY := List.of_mem_dlookup hcovAllow
-  have hx' : (⟨blob.toArray⟩ : ByteArray).data.toList = blob := Array.toList_toArray blob
-  have hy' : (⟨allowBlob.toArray⟩ : ByteArray).data.toList = allowBlob :=
-    Array.toList_toArray allowBlob
   have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemX hmemY
     (z := digest32ToP3 (b2m16Prefix32 blob))
-    (by simp [hx']) (by simp [hy', hbh])
+    (by simp) (by simp [hbh])
   exact hneArr (Cryptix.CertiFRI.P3.ByteTranscript.tInput_inj hq)
 
 /-- Explicit byte-ROM coverage of all probabilistic escape events in `OracleGateBadEvents`:

@@ -22,11 +22,13 @@ Single canonical zero-FFI, Mathlib-free pure-Lean verifier shared by both `Multi
    - `MAX_PROOF_BYTES = 256 MiB` pre-decode size cap,
    - `h > 0 → preprocessedWidth > 0`, `lookups.size < 2^24`, `quotientFitsWithQd`,
      `constraintsPlainOk`, `v7MaxLogDegree` (`25`/`24` for `lb=3`, `23`/`22` for `lb=4`),
-     ZK `minLogDegree ≤ v7MaxLogDegree` & `preprocessedHeight ≥ 2 ^ minLogDegree`,
+     ZK `v7ZkMinLogDegreeOk` blinding lower bound, `minLogDegree ≤ v7MaxLogDegree`, &
+     `preprocessedHeight ≥ 2 ^ minLogDegree`,
      `pinningOkV7` (`V7_ROUND_BUDGET`, `L = 14`, `C(14,2) = 91`), and `!hasForbiddenMemseg`,
    - `fixedActiveOk` on every shard header, `MEMSEG = 16` `checkClosurePairs` over `romWidths`,
      single-shard restriction on unsegmented ROM, weighted `MAX_BATCH_ROWS = 2^39`,
-     `V7_ROUND_BUDGET` batch row/lookup-row/item-len caps, LogUp `< Goldilocks.order` caps,
+     `V7_ROUND_BUDGET` batch row/lookup-row/rectangular item-len caps (`headers.size * max 1 maxShardClaims`),
+     LogUp `< Goldilocks.order` caps,
      shard linear tensor cap `(kCol + kOpen) * 2^logMaxHeight ≤ 2^33 (lb=3) / 2^32 (lb=4)`,
      and explicit challenger health checks `z0.2.ok && lc.2.2.ok && ch.state.ok`.
 -/
@@ -667,6 +669,16 @@ structure DecodedV7ZkKey where
   vkDigest64 : Digest64
   seed : ByteArray
 
+/-- Minimum admissible trace log-height blinding lower bound for Protocol `v7-zk` (`extDegree = 5`),
+matching `Cryptix.CertiFRI.Stark.minZkLogDegree numQueries 5 maxLogArity` and Rust
+`multi_stark::p3_adapter::zk::min_zk_log_degree(numQueries, 5, maxLogArity)`:
+enforces `minLogDegree ≤ 31` and `numQueries * 2 ^ max maxLogArity 1 + 2 * 5 ≤ 2 ^ minLogDegree`
+(giving floor `12` at `q = 187, mla = 4`, rejecting `0..11` fail-closed). -/
+def v7ZkMinLogDegreeOk (numQueries maxLogArity minLogDegree : Nat) : Bool :=
+  let effLogArity := max maxLogArity 1
+  let reqRows := numQueries * (1 <<< effLogArity) + 2 * 5
+  decide (minLogDegree ≤ 31) && decide (reqRows ≤ (1 <<< minLogDegree))
+
 /-- Decode and fully validate a hiding Protocol `v7-zk` (layout `9`) verifying key under
 an explicit `V7RomPolicy`. -/
 def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV7ZkKey :=
@@ -694,7 +706,8 @@ def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option Decode
       && 8 ≤ randomizerWidth && maxLogDeg > 0
       && minLogDegree ≤ maxLogDeg
       && commitPowBits ≤ maxPowBits && queryPowBits ≤ maxPowBits
-      && meetsCdhz25FloorFri capHeight fri)
+      && meetsCdhz25FloorFri capHeight fri
+      && v7ZkMinLogDegreeOk numQueries maxLogArity minLogDegree)
     let n ← u16
     ensure (n > 0)
     let circuits ← many keyCircuit n
@@ -840,7 +853,8 @@ def v7ShardLinearTensorCapOk (isZk : Bool) (randomizerWidth : Nat)
 - `Admissible.fixedActiveOk` on every shard header,
 - `checkClosurePairsV7` over `preamble.messages` using `policy.romWidths`,
 - per-shard `minLogDeg ≤ ld ≤ v7MaxLogDegree`, preprocessed height match,
-- weighted `MAX_BATCH_ROWS = 2^39`, `V7_ROUND_BUDGET` row/lookup-row/item-len caps,
+- weighted `MAX_BATCH_ROWS = 2^39`, `V7_ROUND_BUDGET` row/lookup-row/rectangular item-len caps
+  (`headers.size * max 1 maxShardClaims + messages.size + unweightedLookupRows`),
 - LogUp `< Goldilocks.order` caps, and per-shard linear tensor cap. -/
 def v7BatchPreambleOkWith {P : Type} (policy : V7RomPolicy) (isZk : Bool)
     (minLogDegree randomizerWidth : Nat) (sys : System Goldilocks Digest64)
@@ -888,12 +902,13 @@ def v7BatchPreambleOkWith {P : Type} (policy : V7RomPolicy) (isZk : Bool)
     let lookupRowsCap := maxItems - V7_FIXED_ITEMS
     if lookupRowsCap == 0 || unweightedRows > rowsCap || unweightedLookupRows > lookupRowsCap then
       return false
+    let maxShardClaims := headers.foldl (fun acc h => max acc h.claims.size) 0
     let maxClaimLen := headers.foldl (fun acc h =>
       h.claims.foldl (fun a cl => max a cl.size) acc) 0
     let maxLen := max lenKey maxClaimLen
-    let actualItems := totalClaims + messages.size + unweightedLookupRows
-    if actualItems ≥ Goldilocks.order then return false
-    if 2 * actualItems * maxLen > V7_ROUND_BUDGET then return false
+    let rectItems := headers.size * max 1 maxShardClaims + messages.size + unweightedLookupRows
+    if rectItems ≥ Goldilocks.order then return false
+    if 2 * rectItems * maxLen > V7_ROUND_BUDGET then return false
     return true
 
 /-! ## 5. Pinned Batch Verification (`v7` Transparent & `v7-zk` Hiding) -/

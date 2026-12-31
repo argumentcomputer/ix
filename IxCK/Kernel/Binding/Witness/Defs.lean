@@ -7,6 +7,8 @@ import IxCK.Kernel.Verify.SubstFast
 import IxCK.Kernel.Verify.Silent
 import IxCK.Kernel.Verify.BlockRel.Nat
 import IxCK.Kernel.Verify.BlockRel.PureEval
+import IxCK.Kernel.Verify.Inductives.StructBody
+import IxCK.Kernel.Checker.NativeFast
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
@@ -275,7 +277,7 @@ structure NativeSpec where
   fieldSorts : List (List Level)
 
 def NativeSpec.kinds (s : NativeSpec) : List (List Ix.Kernel.RecFieldKind) :=
-  s.ctors.map fun c => (recCtorKinds s.cvT.name s.cvT.levelParams s.nP 0 c).getD []
+  s.ctors.map fun c => (Ix.Kernel.recCtorKindsFO s.cvT.name s.cvT.levelParams s.nP 0 c).getD []
 
 def NativeSpec.recLps (s : NativeSpec) : List LevelParam :=
   if s.large then s.elim :: s.cvT.levelParams else s.cvT.levelParams
@@ -333,7 +335,7 @@ def NativeSpec.installInto (s : NativeSpec) (env : Env .anon) : Env .anon :=
   | [(c, nF)], [sorts] =>
     match Ix.Kernel.structProjBodies s.cvT.name s.nP nF c.type with
     | some bodies =>
-      let guards := Ix.Kernel.structProjGuards c.type s.nP nF sorts
+      let guards := Ix.Kernel.structProjGuardsFO c.type s.nP nF sorts
       ⟨.projInfo ⟨s.cvT.name, s.cvT.levelParams, s.nP, c.name, nF, s.resSort, bodies, guards, 1⟩ :: env3.consts⟩
     | none => env3
   | _, _ => env3
@@ -3372,7 +3374,328 @@ private theorem opsFastLeq_opsRelAt (F : Nat) (pre : Bool) (env : Env .anon) :
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
     (fun _ => rfl) (fun u v b h => leqWhitelisted_refines F pre u v b h) env
 
-private def checkDeclFastLeq (F : Nat) (ev : Evidences .anon)
+/-! Kernel-reducible `Expr.data`-free twin of `checkBlockPure`:
+    Waves 1–9 packed `opaque mixHash`/`mixHash32` into `Expr.data`, making
+    `Expr.bvarB`, `Expr.fvarB`, and `Expr.hasLooseBVarB` irreducible to `decide +kernel`.
+    These thin wrappers substitute `Expr.bvarBound`, `Expr.fvarRange`, and `Expr.hasLooseBVar`
+    and prove exact functional equality to `Ix.Kernel.checkBlockPure`. -/
+
+private theorem wit_bind_congr {α β : Type} {x₁ x₂ : Ix.Kernel.SilentM .anon α}
+    {f₁ f₂ : α → Ix.Kernel.SilentM .anon β}
+    (hx : x₁ = x₂) (hf : ∀ a, f₁ a = f₂ a) : (x₁ >>= f₁) = (x₂ >>= f₂) := by
+  subst hx; cases x₁ with
+  | error _ => rfl
+  | ok a => exact hf a
+
+private theorem wit_throw_bind_congr {α β : Type} {e₁ e₂ : Ix.Kernel.CheckError .anon}
+    {f₁ f₂ : α → Ix.Kernel.SilentM .anon β} :
+    ((throw e₁ : Ix.Kernel.SilentM .anon α) >>= f₁) =
+      ((throw e₂ : Ix.Kernel.SilentM .anon α) >>= f₂) := rfl
+
+private theorem wit_ite_congr {P : Prop} [Decidable P] {α : Type} {a₁ a₂ b₁ b₂ : α}
+    (ha : P → a₁ = a₂) (hb : ¬ P → b₁ = b₂) :
+    (if P then a₁ else b₁) = (if P then a₂ else b₂) := by
+  by_cases h : P
+  · simp only [h, ↓reduceIte]; exact ha h
+  · simp only [h, ↓reduceIte]; exact hb h
+
+private theorem wit_ite_congr2 {P Q : Prop} [Decidable P] [Decidable Q] {α : Type}
+    {a₁ a₂ b₁ b₂ : α} (hpq : P ↔ Q) (ha : P → a₁ = a₂) (hb : ¬ P → b₁ = b₂) :
+    (if P then a₁ else b₁) = (if Q then a₂ else b₂) := by
+  by_cases h : P
+  · have hq : Q := hpq.mp h
+    simp only [h, hq, ↓reduceIte]; exact ha h
+  · have hq : ¬ Q := fun h' => h (hpq.mpr h')
+    simp only [h, hq, ↓reduceIte]; exact hb h
+
+private def structUsedLaterRed (cty : KExpr) (nP j : Nat) : Bool :=
+  match cty.stripPis (nP + j + 1) with
+  | some (_, rest) => rest.hasLooseBVar 0
+  | none => false
+
+private theorem structUsedLaterRed_eq (cty : KExpr) (nP j : Nat) :
+    structUsedLaterRed cty nP j = Ix.Kernel.structUsedLater cty nP j := by
+  unfold structUsedLaterRed Ix.Kernel.structUsedLater
+  cases cty.stripPis (nP + j + 1) with
+  | none => rfl
+  | some p => exact (Ix.Kernel.Expr.hasLooseBVarB_eq 0 p.2).symm
+
+private def structProjGuardsRed (cty : KExpr) (nP nF : Nat) (sorts : List Level) : List Level :=
+  (List.range nF).map fun i =>
+    (List.range i).foldl
+      (fun acc j =>
+        if structUsedLaterRed cty nP j then .max acc (sorts.getD j .zero)
+        else acc)
+      (sorts.getD i .zero)
+
+private theorem structProjGuardsRed_eq (cty : KExpr) (nP nF : Nat) (sorts : List Level) :
+    structProjGuardsRed cty nP nF sorts = Ix.Kernel.structProjGuards cty nP nF sorts := by
+  unfold structProjGuardsRed Ix.Kernel.structProjGuards
+  simp only [structUsedLaterRed_eq]
+
+private def nestCtorsPureRed (ctx : Ix.Kernel.NestCtx .anon)
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon)) (env : Env .anon)
+    (rec : KExpr → List (Ix.Kernel.NestHole .anon) → Nat → Nat → KExpr →
+      Ix.Kernel.NestState .anon →
+      Ix.Kernel.SilentM .anon (Ix.Kernel.NestFieldKind × KExpr × Ix.Kernel.NestState .anon))
+    (prog : List (Ix.Kernel.NestHole .anon)) (hi : Nat) (us : List Level) (ds : List KExpr)
+    (names : List KKey) (holes : List KExpr) :
+    List (ConstantVal .anon × Nat) → Ix.Kernel.NestState .anon →
+      Ix.Kernel.SilentM .anon (List (List Ix.Kernel.NestFieldKind × KExpr) × Ix.Kernel.NestState .anon)
+  | [], st => pure ([], st)
+  | (cv, nF) :: cs, st => do
+    let crest ← Ix.Kernel.unwrapOr
+      (Ix.Kernel.PureEval.nestCrestPure names us ds holes
+        (cv.type.instantiateLevelParams cv.levelParams us))
+      (.invalid "")
+    let ty ← ops.inferType env hi crest
+    let _ ← ops.ensureSort env hi ty
+    let (ks, nds, cur, st) ← Ix.Kernel.nestFields (rec crest) prog hi (.invalid "") nF 0 crest st
+    if (List.range nF).any (fun i => ks.getD i .ordinary != .ordinary &&
+        structUsedLaterRed (Ix.Kernel.closeTelescope nds hi cur) 0 i) then
+      throw (.invalid "")
+    unless Ix.Kernel.nestResHead cur && cur.getAppArgs.all (fun x => !x.nestOcc ctx.names ctx.nP hi) do
+      throw (.invalid "")
+    unless nds.all (fun b => b.1.memberFree ctx.names) &&
+        cur.getAppArgs.all (fun x => x.memberFree ctx.names) do
+      throw (.invalid "")
+    let st := { st with ctorNfs := st.ctorNfs.push (Ix.Kernel.PureEval.nestCtorNfPure ctx prog hi us ds cv nds cur) }
+    let (os, st) ← nestCtorsPureRed ctx ops env rec prog hi us ds names holes cs st
+    pure ((ks, Ix.Kernel.closeTelescope nds hi cur) :: os, st)
+
+private theorem nestCtorsPureRed_eq (ctx : Ix.Kernel.NestCtx .anon)
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon)) (env : Env .anon)
+    (rec : KExpr → List (Ix.Kernel.NestHole .anon) → Nat → Nat → KExpr →
+      Ix.Kernel.NestState .anon →
+      Ix.Kernel.SilentM .anon (Ix.Kernel.NestFieldKind × KExpr × Ix.Kernel.NestState .anon))
+    (prog : List (Ix.Kernel.NestHole .anon)) (hi : Nat) (us : List Level) (ds : List KExpr)
+    (names : List KKey) (holes : List KExpr) :
+    ∀ cs st,
+      nestCtorsPureRed ctx ops env rec prog hi us ds names holes cs st =
+        Ix.Kernel.PureEval.nestCtorsPure ctx ops env rec prog hi us ds names holes cs st
+  | [], _ => rfl
+  | (cv, nF) :: cs, st => by
+    unfold nestCtorsPureRed Ix.Kernel.PureEval.nestCtorsPure
+    simp only [structUsedLaterRed_eq]
+    refine wit_bind_congr rfl fun crest => ?_
+    refine wit_bind_congr rfl fun ty => ?_
+    refine wit_bind_congr rfl fun _ => ?_
+    refine wit_bind_congr rfl fun ⟨ks, nds, cur, st1⟩ => ?_
+    refine wit_ite_congr (fun _ => wit_throw_bind_congr) fun _ => ?_
+    refine wit_ite_congr (fun _ => ?_) (fun _ => wit_throw_bind_congr)
+    refine wit_ite_congr (fun _ => ?_) (fun _ => wit_throw_bind_congr)
+    exact wit_bind_congr
+      (nestCtorsPureRed_eq ctx ops env rec prog hi us ds names holes cs _) fun _ => rfl
+
+private def nestRootPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (ctx : Ix.Kernel.NestCtx .anon) (holes : List KExpr) :
+    List (List (ConstantVal .anon × Nat)) → Ix.Kernel.NestState .anon →
+      Ix.Kernel.SilentM .anon (List (List (List Ix.Kernel.NestFieldKind × KExpr)) × Ix.Kernel.NestState .anon)
+  | [], st => pure ([], st)
+  | cs :: css, st => do
+    let (o, st) ← nestCtorsPureRed ctx ops env
+      (fun crest => Ix.Kernel.PureEval.nestPosPure ops env ctx (Ix.Kernel.PureEval.whnfWalkFuelPure crest))
+      [] (ctx.hiAt 0) (ctx.lps.map .param) ctx.params ctx.names holes cs st
+    let (os, st) ← nestRootPureRed ops env ctx holes css st
+    pure (o :: os, st)
+
+private theorem nestRootPureRed_eq (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (ctx : Ix.Kernel.NestCtx .anon) (holes : List KExpr) :
+    ∀ css st,
+      nestRootPureRed ops env ctx holes css st =
+        Ix.Kernel.PureEval.nestRootPure ops env ctx holes css st
+  | [], _ => rfl
+  | cs :: css, st => by
+    unfold nestRootPureRed Ix.Kernel.PureEval.nestRootPure
+    refine wit_bind_congr
+      (nestCtorsPureRed_eq ctx ops env _ _ _ _ _ _ _ cs st) fun ⟨o, st'⟩ => ?_
+    exact wit_bind_congr
+      (nestRootPureRed_eq ops env ctx holes css st') fun _ => rfl
+
+private def checkBlockPositivityPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env₁ : Env .anon) (find? : KKey → Option (ConstantInfo .anon)) (p : Ix.Kernel.BlockParts .anon)
+    (cvTas : List (ConstantVal .anon)) (ctorsAs : List (List (ConstantVal .anon × Nat))) :
+    Ix.Kernel.SilentM .anon
+      (List (List (List Ix.Kernel.NestFieldKind)) × List (List KExpr) × Ix.Kernel.NestState .anon) := do
+  let (ctx, holes) ← Ix.Kernel.blockNestCtx p.toBlockShape cvTas find?
+  Ix.Kernel.PureEval.nestUniformPure ctx (p.members.map (·.ctors))
+  Ix.Kernel.PureEval.nestUniformPure ctx ctorsAs
+  let (outs, st) ← nestRootPureRed ops env₁ ctx holes ctorsAs {}
+  Ix.Kernel.PureEval.checkAbsCtorSortsAllPure ops env₁ ctx ctorsAs outs
+  pure (outs.map (·.map (·.1)), outs.map (·.map (·.2)), st)
+
+private theorem checkBlockPositivityPureRed_eq
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env₁ : Env .anon) (find? : KKey → Option (ConstantInfo .anon)) (p : Ix.Kernel.BlockParts .anon)
+    (cvTas : List (ConstantVal .anon)) (ctorsAs : List (List (ConstantVal .anon × Nat))) :
+    checkBlockPositivityPureRed ops env₁ find? p cvTas ctorsAs =
+      Ix.Kernel.PureEval.checkBlockPositivityPure ops env₁ find? p cvTas ctorsAs := by
+  unfold checkBlockPositivityPureRed Ix.Kernel.PureEval.checkBlockPositivityPure
+  refine wit_bind_congr rfl fun ⟨ctx, holes⟩ => ?_
+  refine wit_bind_congr rfl fun _ => ?_
+  refine wit_bind_congr rfl fun _ => ?_
+  exact wit_bind_congr
+    (nestRootPureRed_eq ops env₁ ctx holes ctorsAs {}) fun _ => rfl
+
+private def classKeyOfPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (nP : Nat) (params : List KExpr) (k : Ix.Kernel.ClassKey .anon) :
+    Ix.Kernel.SilentM .anon (Ix.Kernel.ClassKey .anon) := do
+  let k := Ix.Kernel.PureEval.classKeyCanonPure params k
+  unless k.ds.all (fun x => x.bvarBound == 0 && x.fvarRange ≤ nP) do throw (.invalid "")
+  let ds ← k.ds.mapM (ops.annotate env nP)
+  pure { k with ds := ds }
+
+private theorem classKeyOfPureRed_eq (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (nP : Nat) (params : List KExpr) (k : Ix.Kernel.ClassKey .anon) :
+    classKeyOfPureRed ops env nP params k =
+      Ix.Kernel.PureEval.classKeyOfPure ops env nP params k := by
+  unfold classKeyOfPureRed Ix.Kernel.PureEval.classKeyOfPure
+  simp only [Ix.Kernel.Expr.bvarB_eq, Ix.Kernel.Expr.fvarB_eq]
+
+private def checkBlockClassesPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env₁ : Env .anon) (p : Ix.Kernel.BlockShape .anon) (params : List KExpr)
+    (ctorsAs : List (List (ConstantVal .anon × Nat))) :
+    Ix.Kernel.SilentM .anon
+      (Ix.Kernel.ClassRead .anon × List (Ix.Kernel.TargetMajor .anon) × List (Ix.Kernel.AuxClassEntry .anon)) := do
+  let rd ← Ix.Kernel.unwrapOr (Ix.Kernel.classRead p.nP (Ix.Kernel.PureEval.classNPcOfPure p env₁) p.recs) (.invalid "")
+  let keys ← rd.classes.mapM (classKeyOfPureRed ops env₁ p.nP params)
+  let Ms ← Ix.Kernel.PureEval.classMajorsPure ops env₁ p ctorsAs params keys
+  unless (Ms.take p.k).map (·.member) == (List.range p.k).map some do throw (.invalid "")
+  let outMs := Ms.drop p.k
+  unless outMs.all (·.member.isNone) do throw (.invalid "")
+  let auxList ← Ix.Kernel.PureEval.computeAuxClassesPure env₁.find? p.memberNames p.nP params p.allCtors p.recs.length
+  let gotAux : List (Ix.Kernel.AuxClassEntry .anon) := outMs.map fun M => ⟨M.ind, M.lvls, M.ds⟩
+  Ix.Kernel.checkAuxClassesMatch auxList gotAux
+  unless Ix.Kernel.auxMatesAgree auxList gotAux do throw (.invalid "")
+  unless p.recs.length == Ms.length && rd.recCls == List.range Ms.length do throw (.invalid "")
+  pure (rd, Ms, auxList)
+
+private theorem checkBlockClassesPureRed_eq
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env₁ : Env .anon) (p : Ix.Kernel.BlockShape .anon) (params : List KExpr)
+    (ctorsAs : List (List (ConstantVal .anon × Nat))) :
+    checkBlockClassesPureRed ops env₁ p params ctorsAs =
+      Ix.Kernel.PureEval.checkBlockClassesPure ops env₁ p params ctorsAs := by
+  unfold checkBlockClassesPureRed Ix.Kernel.PureEval.checkBlockClassesPure
+  refine wit_bind_congr rfl fun rd => ?_
+  have hm : rd.classes.mapM (classKeyOfPureRed ops env₁ p.nP params) =
+      rd.classes.mapM (Ix.Kernel.PureEval.classKeyOfPure ops env₁ p.nP params) := by
+    have hfun : classKeyOfPureRed ops env₁ p.nP params =
+        Ix.Kernel.PureEval.classKeyOfPure ops env₁ p.nP params :=
+      funext (classKeyOfPureRed_eq ops env₁ p.nP params)
+    rw [hfun]
+  exact wit_bind_congr hm fun _ => rfl
+
+private def checkBlockTablesPureRed (p : Ix.Kernel.BlockShape .anon) :
+    List (Ix.Kernel.MemberShape .anon × List (ConstantVal .anon × Nat) × List (List Level)) →
+      Env .anon → Ix.Kernel.SilentM .anon (Env .anon)
+  | [], env => pure env
+  | (ms, ctorsA, sortss) :: rest, env => do
+    let env' ←
+      (match ctorsA, sortss with
+       | [cA], [sorts] =>
+         if ms.nIdx == 0 then
+           Ix.Kernel.checkStructProjTable ms.cvT.name cA.1.name p.lps p.nP cA.2 p.resSort
+             (structProjGuardsRed cA.1.type p.nP cA.2 sorts) 1 cA.1 env
+         else pure env
+       | _, _ => pure env)
+    checkBlockTablesPureRed p rest env'
+
+private theorem checkBlockTablesPureRed_eq (p : Ix.Kernel.BlockShape .anon) :
+    ∀ items env,
+      checkBlockTablesPureRed p items env =
+        (Ix.Kernel.checkBlockTables p items env : Ix.Kernel.SilentM .anon (Env .anon))
+  | [], _ => rfl
+  | (ms, ctorsA, sortss) :: rest, env => by
+    unfold checkBlockTablesPureRed Ix.Kernel.checkBlockTables
+    refine wit_bind_congr ?_ fun env' => checkBlockTablesPureRed_eq p rest env'
+    cases ctorsA with
+    | nil => rfl
+    | cons cA csA =>
+      cases csA with
+      | cons _ _ => rfl
+      | nil =>
+        cases sortss with
+        | nil => rfl
+        | cons s ss =>
+          cases ss with
+          | cons _ _ => rfl
+          | nil =>
+            dsimp only
+            rw [structProjGuardsRed_eq]
+
+private def checkBlockPassPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (p₀ : Ix.Kernel.BlockParts .anon) (isRec : Bool) :
+    Ix.Kernel.SilentM .anon (Ix.Kernel.BlockPass .anon (Env .anon)) := do
+  let (env₁, cvTas, p₁) ← Ix.Kernel.PureEval.checkBlockIndsPure ops env p₀ isRec
+  let pC := p₀.complete p₁
+  let (ctorsAs, sortsss, singleCtorSub) ← Ix.Kernel.checkBlockCtors ops env env₁ pC.toBlockShape
+    (pC.members.zip cvTas)
+  let (ctx, holes) ← Ix.Kernel.blockNestCtx pC.toBlockShape cvTas env₁.find?
+  let (rd, Ms, auxList) ← checkBlockClassesPureRed ops env₁ pC.toBlockShape ctx.params ctorsAs
+  let (kinds, nfs, pos) ← checkBlockPositivityPureRed ops env₁ env₁.find? pC cvTas ctorsAs
+  let st ← Ix.Kernel.PureEval.nestSeedsPure ops env₁ ctx
+    (Ix.Kernel.PureEval.classSeedsPure ctx holes Ms) pos
+  pure ⟨env₁, cvTas, pC, ctorsAs, sortsss, singleCtorSub, kinds, nfs, ctx.params, rd, Ms, auxList,
+    st.ctorNfs⟩
+
+private theorem checkBlockPassPureRed_eq
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (p₀ : Ix.Kernel.BlockParts .anon) (isRec : Bool) :
+    checkBlockPassPureRed ops env p₀ isRec =
+      Ix.Kernel.PureEval.checkBlockPassPure ops env p₀ isRec := by
+  unfold checkBlockPassPureRed Ix.Kernel.PureEval.checkBlockPassPure
+  refine wit_bind_congr rfl fun ⟨env₁, cvTas, p₁⟩ => ?_
+  refine wit_bind_congr rfl fun ⟨ctorsAs, sortsss, singleCtorSub⟩ => ?_
+  refine wit_bind_congr rfl fun ⟨ctx, holes⟩ => ?_
+  refine wit_bind_congr (checkBlockClassesPureRed_eq ..) fun ⟨rd, Ms, auxList⟩ => ?_
+  exact wit_bind_congr (checkBlockPositivityPureRed_eq ..) fun _ => rfl
+
+private def checkBlockTailPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (block : List (ConstantInfo .anon)) (q : Ix.Kernel.BlockPass .anon (Env .anon)) :
+    Ix.Kernel.SilentM .anon (Env .anon) := do
+  let p := q.p
+  let _isorts ← Ix.Kernel.checkBlockIdxSorts ops q.env₁ p.toBlockShape (p.members.zip q.cvTas)
+  let env₂ := Ix.Kernel.consBlockCtors p.nP q.ctorsAs q.env₁
+  let (out, envR, _cvRis) ← Ix.Kernel.PureEval.genRecCheckPure ops env₂ p.toBlockShape
+    (Ix.Kernel.blockNestedBit p.toBlockShape q.kinds) q.singleCtorSub q.params q.tbl.toList
+    q.rd q.cls q.auxList q.cvTas block
+  Ix.Kernel.PureEval.streamRecsCheckPure ops envR p.toBlockShape q.auxList.length p.recs out
+  let env₃ := Ix.Kernel.consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out env₂
+  checkBlockTablesPureRed p.toBlockShape (p.members.zip (q.ctorsAs.zip q.sortsss)) env₃
+
+private theorem checkBlockTailPureRed_eq
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (block : List (ConstantInfo .anon)) (q : Ix.Kernel.BlockPass .anon (Env .anon)) :
+    checkBlockTailPureRed ops block q =
+      Ix.Kernel.PureEval.checkBlockTailPure ops block q := by
+  unfold checkBlockTailPureRed Ix.Kernel.PureEval.checkBlockTailPure
+  refine wit_bind_congr rfl fun _ => ?_
+  refine wit_bind_congr rfl fun ⟨out, envR, cvRis⟩ => ?_
+  refine wit_bind_congr rfl fun _ => ?_
+  exact checkBlockTablesPureRed_eq _ _ _
+
+private def checkBlockPureRed (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (block : List (ConstantInfo .anon)) (p₀ : Ix.Kernel.BlockParts .anon) :
+    Ix.Kernel.SilentM .anon (Env .anon) := do
+  unless (p₀.allCtors.map (·.1.name)).Nodup ∧ p₀.memberNames.Nodup do
+    throw (.invalid "")
+  unless !p₀.memberNames.contains boolTrueName && !p₀.memberNames.contains boolFalseName do
+    throw (.invalid "")
+  let q ← checkBlockPassPureRed ops env p₀ (Ix.Kernel.PureEval.blockRawRecPure p₀)
+  checkBlockTailPureRed ops block q
+
+private theorem checkBlockPureRed_eq
+    (ops : (Ix.Kernel.CheckerOps .anon) (Ix.Kernel.SilentM .anon))
+    (env : Env .anon) (block : List (ConstantInfo .anon)) (p₀ : Ix.Kernel.BlockParts .anon) :
+    checkBlockPureRed ops env block p₀ = Ix.Kernel.checkBlockPure ops env block p₀ := by
+  unfold checkBlockPureRed Ix.Kernel.checkBlockPure
+  refine wit_ite_congr2 Iff.rfl (fun _ => ?_) (fun _ => wit_throw_bind_congr)
+  refine wit_ite_congr2 Iff.rfl (fun _ => ?_) (fun _ => wit_throw_bind_congr)
+  refine wit_bind_congr (checkBlockPassPureRed_eq ..) fun q => ?_
+  exact checkBlockTailPureRed_eq ops block q
+
+def checkDeclFastLeq (F : Nat) (ev : Evidences .anon)
     (env : Env .anon) (dp : Declaration .anon × Bool) : Ix.Kernel.SilentM .anon (Env .anon) :=
   match dp.1 with
   | .indDecl block nP => do
@@ -3382,7 +3705,7 @@ private def checkDeclFastLeq (F : Nat) (ev : Evidences .anon)
     | none =>
       if Ix.Kernel.indParamsOk nP block then
         match Ix.Kernel.blockPartsPure? nP block with
-        | some p => Ix.Kernel.checkBlockPure (opsFastLeq F false) env block p
+        | some p => checkBlockPureRed (opsFastLeq F false) env block p
         | none => .error ()
       else .error ()
   | _ => Ix.Kernel.checkDeclSilentPre .verified F ev env dp
@@ -3419,12 +3742,12 @@ private theorem checkDeclFastLeq_refines {F : Nat} {ev : Evidences .anon}
             simp only [hbp] at h ⊢
             rw [Ix.Kernel.blockPartsPure?_eq] at hbp
             simp only [hbp]
-            rw [Ix.Kernel.checkBlockPure_eq] at h
+            rw [checkBlockPureRed_eq, Ix.Kernel.checkBlockPure_eq] at h
             exact Ix.Kernel.checkBlock_refine (opsFastLeq_opsRelAt F false) h
   | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
     exact h
 
-private def checkDeclsFastLeq (F : Nat) (ev : Evidences .anon)
+def checkDeclsFastLeq (F : Nat) (ev : Evidences .anon)
     (env₀ : Env .anon) (ds : List (Declaration .anon × Bool)) : Ix.Kernel.SilentM .anon (Env .anon) :=
   ds.foldlM (checkDeclFastLeq F ev) env₀
 

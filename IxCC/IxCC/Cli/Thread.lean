@@ -2,12 +2,16 @@ import IxCC.X86.Exe.ThreadShell
 import IxCC.Sys.Thread.Par
 
 /-!
-# Certified Multi-Core ELF64 CLI Handler (`IxCC.Cli.Thread`)
+# Multi-Core ELF64 Shell CLI Handler (`IxCC.Cli.Thread`)
 
-Self-contained CLI module for building and verifying standalone, zero-libc, seccomp-confined
-multi-core Linux x86-64 executables (`IxCC.X86.Exe.ThreadShell`) with optional C2 read-only
-shared input (`PF_R` at `sharedInputBase = 0x0200_0000_0000`, `1 TiB` window) and hardware-enforced 4 KiB unmapped
-MMU guard pages.
+Self-contained CLI module for building and structurally checking standalone, zero-libc,
+seccomp-confined multi-core Linux x86-64 shell executables (`IxCC.X86.Exe.ThreadShell`) with
+optional C2 read-only shared input (`PF_R` at `sharedInputBase = 0x0200_0000_0000`, `1 TiB`
+window) and hardware-enforced 4 KiB unmapped MMU guard pages.
+
+**Scope (shell structure only):** `thread-exe` checks only `ThreadShell` ELF64 layout, PHDR,
+W^X, and guard-gap invariants (`Shell.Valid`). It does **not** replay or verify `.ix.cert`
+certificates or certify the worker `.o` payload's semantics.
 
 Designed with zero circular imports on `IxCC.Cli` so landing into `IxCC/Cli.lean` requires
 only a 3-line hook:
@@ -28,10 +32,11 @@ ixcc thread-exe verify OUT.elf [--stats]
 ```
 
 ### Exit Statuses (aligned with `IxCC.Cli.Outcome`)
-- `0`: success (certified executable written atomically, or verified cleanly)
-- `1`: declined / certification refused (`ThreadShell.writeChecked`)
+- `0`: success (shell-valid executable written atomically, or ELF shell-structure check passed;
+  worker payload is uncertified and no `.ix.cert` is checked)
+- `1`: declined / shell build refused (`ThreadShell.writeChecked`)
 - `2`: usage error (malformed flags, path clash, or unreadable input file)
-- `3`: rejected (independent ELF verification of an existing binary failed)
+- `3`: rejected (independent ELF shell-structure check of an existing binary failed)
 -/
 
 set_option autoImplicit false
@@ -82,7 +87,9 @@ def usage : String :=
     "  --reduce sum|xor     wrapping 64-bit reduction across worker results (default: sum)",
     "  --threads 1..64      maximum runtime thread slots (alias: --max-threads, default: 24)",
     "  --shared-input FILE  map frozen read-only input ByteArray PF_R at 0x020000000000 (C2, 1 TiB window, zero-copy)",
-    "  exit status: 0 success, 1 declined, 2 usage error, 3 verification rejected"
+    "  scope:               checks ELF64 shell/PHDR/guard-gap structure only (Shell.Valid); does NOT",
+    "                       verify worker .o payload semantics or check any .ix.cert trailer (payload uncertified)",
+    "  exit status: 0 success, 1 declined, 2 usage error, 3 shell-structure check rejected"
   ]
 
 /-- Canonicalize a worker export symbol name (`"worker"` → `"cx_worker"`). -/
@@ -192,9 +199,10 @@ def parseArgs (args : List String) : Except String ThreadOptions :=
         throw s!"--arity must be in 2..5, got {opts.arity}"
       return opts
 
-/-! ## Pure Certified Builder & Independent ELF64 Verifier -/
+/-! ## Pure Shell Builder & Independent ELF64 Structural Checker -/
 
-/-- Summary metadata returned by `buildThreadExe` after `ThreadShell.writeChecked` succeeds. -/
+/-- Summary metadata returned by `buildThreadExe` after `ThreadShell.writeChecked` succeeds
+(ELF shell structure valid; worker payload itself is uncertified). -/
 structure ThreadBuildResult where
   bytes : ByteArray
   rootSym : String
@@ -222,8 +230,10 @@ structure ThreadExeSummary where
   nonExecStack : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Pure certified builder wrapping a compiled IxCC `.o` into a standalone multi-core ELF64
-executable via `ThreadShell.writeChecked`, with optional C2 frozen read-only shared input. -/
+/-- Pure shell builder wrapping a worker `.o` into a standalone multi-core ELF64 executable via
+`ThreadShell.writeChecked` (checks ELF shell/PHDR/guard-gap invariants `Shell.Valid` only; does
+not verify or certify the worker `.o` payload semantics), with optional C2 frozen read-only
+shared input. -/
 def buildThreadExe (object : ByteArray) (root : String) (arity : Nat)
     (reduce : ReduceOp := .sum) (layout : ThreadLayout := {})
     (sharedInput : Option ByteArray := none) : Except String ThreadBuildResult := do
@@ -291,13 +301,16 @@ private def verifySectionHeaders (bytes : ByteArray) (h : ELFRead.Header) : Exce
       unless (sh.flags &&& 1 == 0) || (sh.flags &&& 4 == 0) do
         throw s!"section {i} violates W^X (both SHF_WRITE and SHF_EXECINSTR)"
 
-/-- Independent structural verification of an existing multi-thread ELF64 executable using
+/-- Independent structural check of an existing multi-thread ELF64 executable using
 `parseMultiPhdr`: checks ELF64 ident/header fields, entry-point containment inside the RX file
 segment past headers, section-header bounds and W^X, non-executable `PT_GNU_STACK`, `PT_NOTE`
 bounds, strict `PT_LOAD` classification/flags/bounds/page-alignment/non-overlap (forbidding RWX
 or unexpected extra `PT_LOAD`s), exact 4 KiB (`guardGap`) unmapped gaps between RW segments,
 control-segment size sufficiency, and strictly `PF_R` (`flags = 4`) permissions on any C2
-shared-input segment at `sharedInputBase`. -/
+shared-input segment at `sharedInputBase`.
+
+**Scope:** checks ELF64 shell/PHDR structural invariants ONLY; does **not** check any `.ix.cert`
+trailer or verify the semantics of the RX payload. -/
 def verifyThreadExe (bytes : ByteArray) : Except String ThreadExeSummary := do
   let some view := parseMultiPhdr bytes
     | throw "not a valid multi-PHDR ELF64 executable"
@@ -444,10 +457,10 @@ def runThreadExe (args : List String) : IO UInt32 := do
           | .ok bytes =>
               match verifyThreadExe bytes with
               | .error why =>
-                  IO.eprintln s!"ixcc thread-exe: verification rejected: {why}"
+                  IO.eprintln s!"ixcc thread-exe: shell-structure check rejected: {why}"
                   return 3
               | .ok summary =>
-                  IO.println s!"thread-exe verified: {exePath} ({summary.fileSize} bytes, phdrs={summary.phdrCount}, rwSegments={summary.rwSegmentCount}, maxThreads={summary.maxThreadsInferred}, guardGaps4KiB={summary.guardGapsVerified}, sharedInput={summary.sharedInputSize}B)"
+                  IO.println s!"thread-exe shell-structure ok (UNVERIFIED PAYLOAD: no .ix.cert checked): {exePath} ({summary.fileSize} bytes, phdrs={summary.phdrCount}, rwSegments={summary.rwSegmentCount}, maxThreads={summary.maxThreadsInferred}, guardGaps4KiB={summary.guardGapsVerified}, sharedInput={summary.sharedInputSize}B)"
                   if opts.stats then
                     IO.println s!"  entry: 0x{String.ofList (Nat.toDigits 16 summary.entryAddr)}, rodata={summary.hasRodata}, sharedInputPF_R={summary.hasSharedInput}, nonExecStack={summary.nonExecStack}"
                   return 0
@@ -478,7 +491,7 @@ def runThreadExe (args : List String) : IO UInt32 := do
           }
           match buildThreadExe objBytes opts.rootName opts.arity opts.reduce layout sharedInput? with
           | .error why =>
-              IO.eprintln s!"ixcc thread-exe: certification refused: {why}"
+              IO.eprintln s!"ixcc thread-exe: shell build refused: {why}"
               return 1
           | .ok res =>
               match ← writeExeAtomic outPath res.bytes with
@@ -486,7 +499,7 @@ def runThreadExe (args : List String) : IO UInt32 := do
                   IO.eprintln s!"ixcc thread-exe: {e}"
                   return 2
               | .ok () =>
-                  IO.println s!"thread-exe certified: {outPath} ({res.bytes.size} bytes, root={res.rootSym}, arity={res.arity}, reduce={reduceName res.reduce}, maxThreads={res.layout.maxThreads}, phdrs={res.phdrCount}, rwSegments={res.rwSegmentCount}, sharedInput={res.sharedInputSize}B, Shell.Valid=true)"
+                  IO.println s!"thread-exe shell-valid: {outPath} ({res.bytes.size} bytes, root={res.rootSym}, arity={res.arity}, reduce={reduceName res.reduce}, maxThreads={res.layout.maxThreads}, phdrs={res.phdrCount}, rwSegments={res.rwSegmentCount}, sharedInput={res.sharedInputSize}B, Shell.Valid=true (payload uncertified))"
                   if opts.stats then
                     IO.println s!"  text={res.textSize}B, shell={res.shellSize}B, stack={res.layout.stack}B/thread, region={res.layout.region}B/thread, guardGaps=4096B"
                   return 0

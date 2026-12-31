@@ -13,6 +13,7 @@ transitive project import closures of CI `leanchecker` roots and compiler/circui
 * `Tests/Fixtures/statement-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/release-05-closure-manifest.txt` (required) → `refinement:` filter;
+* `Tests/Fixtures/release-06-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (required) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (required) → `kernel:` filter;
 * `Tests/Fixtures/ixvm-c-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
@@ -400,6 +401,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Scripts/VerifyMultiStark.lean", "host"),
   ("Scripts/VerifyMultiStark.lean", "formal"),
   ("Tests/Fixtures/release-05-closure-manifest.txt", "formal"),
+  ("Tests/Fixtures/release-06-closure-manifest.txt", "formal"),
   ("crates/stark-shrinker/tests/param_mirror.rs", "rust"),
   ("crates/stark-shrinker/tests/param_mirror.rs", "formal"),
   ("Scripts/CheckFormalKeys.lean", "formal"),
@@ -702,6 +704,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.Security.SecurityAudit",
     "Ix.Cert.Security.ParamBridge",
     "Ix.Cert.Security.ClosureManifest",
+    "Ix.Cert.Release06ClosureManifest",
     "Ix.Cert.Security.Security128PqAudit",
     "Ix.Cert.Crypto.AxiomAudit",
     "Ix.Cert.IxVMBridge.Audit",
@@ -731,6 +734,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.Security.SecurityAudit",
     "Ix.Cert.Security.ParamBridge",
     "Ix.Cert.Security.ClosureManifest",
+    "Ix.Cert.Release06ClosureManifest",
     "Ix.Cert.Security.Security128PqAudit",
     "Tests.FormalPackageMain",
     "Tests.Ix.InstanceSymbols",
@@ -844,6 +848,7 @@ def manifestChecks : Array (String × String × Bool) := #[
   ("Tests/Fixtures/statement-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/aiur-compression-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/release-05-closure-manifest.txt", "refinement", true),
+  ("Tests/Fixtures/release-06-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/compile-correct-closure-manifest.txt", "kernel", true),
   ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true),
   ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true),

@@ -9,6 +9,8 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendLinkGate
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendBindingsSound
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
@@ -52,6 +54,7 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 import Ix.Cert.Aggr.AggregationV7Sound
+import Ix.Cert.MultiStark.V7PureVerifierSound
 import Ix.HostAdmission.VerifyHostSound
 import Ix.Cert.CompileWritten
 
@@ -302,18 +305,197 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 /-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All Manifest Families -/
 
+/-- Canonical lowercase 128-hex `B2M16` digest of full raw `ShippedLinkGate.sampleV7KeyBytes`
+(`StarkKey.sampleValidV7FullVk 187 1`, `ixvm-c` raw `.vk` file hash). -/
+def sampleV7FullHex : String :=
+  IxCC.AiurBackend.ShippedLinkGate.lowerHexOfBytes
+    (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash
+
+/-- Canonical lowercase 128-hex `B2M16` header digest (`k.vkDigest64`, bytes `6..70` of
+`ShippedLinkGate.sampleV7KeyBytes`, `ixvm-c-vk64`). -/
+def sampleV7Vk64Hex : String :=
+  IxCC.AiurBackend.ShippedLinkGate.lowerHexOfBytes
+    (IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes.extract 6 70)
+
+#guard IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+  IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes
+  IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysText "ixvm-c" == true
+#guard IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+  IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes
+  IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysTextConflated "ixvm-c" == false
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 2000000 in
+/-- **Kernel-Checked Positive & Conflation-Rejecting Pure Protocol `v7` Key-Pin Inhabitation Witness:**
+constructively inhabits `FrontendLinkGate.checkV7KeyPin = true`, `FrontendLinkGate.checkV7KeyDecodedPin = true`,
+`FrontendLinkGate.checkV7KeyDecodedPin_sound`, `ShippedLinkGate.checkV7KeyPin = true`,
+`ShippedLinkGate.checkV7KeyPin_sound`, and `V7PureVerifierSound.decodeV7KeyWith_sound_guards` on the
+concrete layout-8 key `StarkKey.sampleValidV7FullVk 187 1` (`ShippedLinkGate.sampleV7KeyBytes`),
+proves strict dual-digest separation (`k.vkDigest64.toBytes ≠ (Address.b2m16Pure sampleV7KeyBytes).hash`),
+proves fail-closed conflation rejection (both `FrontendLinkGate.checkV7KeyPin` and
+`ShippedLinkGate.checkV7KeyPin` reject substituting `sampleV7Vk64Hex` for `sampleV7FullHex`),
+proves sub-floor query (`186 < 187`) and empty-key rejection, and proves
+`V7PureVerifier.verifyProtocolV7Bytes sampleV7KeyBytes ByteArray.empty ByteArray.empty = false` via
+`V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards`. -/
+theorem sampleV7KeyBytes_v7KeyPin_nonvacuous :
+    IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7FullHex sampleV7Vk64Hex = true ∧
+    IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7Vk64Hex sampleV7Vk64Hex = false ∧
+    IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+      (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysText "ixvm-c" = false ∧
+    IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+      ByteArray.empty IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysText "ixvm-c" = false ∧
+    Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes ByteArray.empty ByteArray.empty = false ∧
+    (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key
+        IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes = some k ∧
+      IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries
+        IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes = k.sys.fri.numQueries ∧
+      IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin
+        IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes k sampleV7FullHex sampleV7Vk64Hex = true ∧
+      IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams k.sys.fri = true ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.ShippedLinkGate.friToV7Params k.sys.fri) = true ∧
+      187 ≤ k.sys.fri.numQueries ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+      k.sys.maxLogDegree = 25 ∧
+      Cryptix.CertiFRI.Stark.Admissible.fixedOk k.sys = true ∧
+      k.sys.admissible = true ∧
+      k.vkDigest64.toBytes ≠
+        (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash ∧
+      IxCC.AiurBackend.ShippedLinkGate.digest64Of? (some sampleV7FullHex) =
+        some (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash ∧
+      IxCC.AiurBackend.ShippedLinkGate.digest64Of? (some sampleV7Vk64Hex) =
+        some k.vkDigest64.toBytes ∧
+      (∀ keysText,
+        IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c" = some sampleV7FullHex →
+        IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c-vk64" = some sampleV7Vk64Hex →
+        IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes keysText "ixvm-c" = true ∧
+        ∃ k', Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key
+            IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes = some k' ∧
+          187 ≤ k'.sys.fri.numQueries ∧
+          k'.sys.maxLogDegree = 25) ∧
+      (∀ keysText,
+        IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c" = some sampleV7Vk64Hex →
+        IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes keysText "ixvm-c" = false)) := by
+  have hFePos : IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7FullHex sampleV7Vk64Hex = true := by
+    decide +kernel
+  have hFeNeg : IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7Vk64Hex sampleV7Vk64Hex = false := by
+    decide +kernel
+  have hVerifyEmpty : Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes ByteArray.empty ByteArray.empty = false := by
+    cases h : Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
+        IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes ByteArray.empty ByteArray.empty
+    · rfl
+    · obtain ⟨_, _, _, _, _, hcl, _⟩ :=
+        Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards h
+      have hnone : Cryptix.CertiFRI.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+      rw [hnone] at hcl
+      exact nomatch hcl
+  have hFePos' := hFePos
+  unfold IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin at hFePos'
+  cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key
+      IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes with
+  | none => rw [hdk] at hFePos'; exact nomatch hFePos'
+  | some k =>
+    rw [hdk] at hFePos'
+    obtain ⟨hFriF, hCdhzF, _, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+      hPinV7, hAdmH, hNoMemseg, hMaxDegEq, hMaxDeg25, hFullDigF, hVk64DigF⟩ :=
+      IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin_sound hFePos'
+    have hGuards := Ix.Cert.MultiStark.V7PureVerifierSound.decodeV7KeyWith_sound_guards hdk
+    have hFriS : IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams k.sys.fri = true := by
+      unfold IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
+        IxCC.AiurBackend.ShippedLinkGate.v7LogBlowup
+        IxCC.AiurBackend.ShippedLinkGate.v7MaxLogArity
+        IxCC.AiurBackend.ShippedLinkGate.v7LogFinalPolyLen
+        IxCC.AiurBackend.ShippedLinkGate.v7NumQueries
+        IxCC.AiurBackend.ShippedLinkGate.v7QueryPowBits
+      simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+    have hNumQ : IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries
+        IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes = k.sys.fri.numQueries := by
+      simp [IxCC.AiurBackend.ShippedLinkGate.v7KeyNumQueries, hdk]
+    have hDigEq : ∀ s, IxCC.AiurBackend.ShippedLinkGate.digest64Of? s =
+        IxCC.AiurBackend.FrontendLinkGate.digest64Of? s := fun _ => rfl
+    have hFullDigS : IxCC.AiurBackend.ShippedLinkGate.digest64Of? (some sampleV7FullHex) =
+        some (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash := by
+      rw [hDigEq]; exact hFullDigF
+    have hVk64DigS : IxCC.AiurBackend.ShippedLinkGate.digest64Of? (some sampleV7Vk64Hex) =
+        some k.vkDigest64.toBytes := by
+      rw [hDigEq]; exact hVk64DigF
+    have hConflNe : IxCC.AiurBackend.ShippedLinkGate.digest64Of? (some sampleV7Vk64Hex) ≠
+        some (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash := by
+      intro hEq
+      have hFeConfl : IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7Vk64Hex sampleV7Vk64Hex = true := by
+        unfold IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+        rw [hdk]
+        unfold IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin
+        have hEqF : IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some sampleV7Vk64Hex) =
+            some (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash := by
+          rw [← hDigEq]; exact hEq
+        simp [hFriF, hPinV7, hAdmH, hNoMemseg, hMaxDegEq]
+        exact ⟨hEqF, hVk64DigF⟩
+      rw [hFeNeg] at hFeConfl
+      exact nomatch hFeConfl
+    have hDigDistinct : k.vkDigest64.toBytes ≠
+        (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash := by
+      intro hEq
+      apply hConflNe
+      rw [hVk64DigS, hEq]
+    refine ⟨hFePos, hFeNeg,
+      IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin_rejects_subfloor_queries,
+      IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin_rejects_empty,
+      hVerifyEmpty,
+      ⟨k, rfl, hNumQ, hFePos', hFriS, hCdhzF, hq187, hPinV7, hAdmH, hNoMemseg, hMaxDeg25,
+        hGuards.2.2.2.2.2.2.1, hGuards.2.2.2.2.2.2.2.2.2.2.2.1, hDigDistinct,
+        hFullDigS, hVk64DigS, ?_, ?_⟩⟩
+    · intro keysText h1 h2
+      have hPinOk : IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes keysText "ixvm-c" = true := by
+        unfold IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+        rw [hdk]
+        unfold IxCC.AiurBackend.ShippedLinkGate.checkV7KeyDecodedPin
+        have hStr : toString "ixvm-c" ++ toString "-vk64" = "ixvm-c-vk64" := rfl
+        rw [hStr, h1, h2]
+        simp [hFriS, hPinV7, hAdmH, hNoMemseg, hMaxDegEq, hFullDigS, hVk64DigS]
+      obtain ⟨k', hdk', _, _, _, hq', _, _, _, hmd', _, _⟩ :=
+        IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin_sound hPinOk
+      exact ⟨hPinOk, k', hdk.symm.trans hdk', hq', hmd'⟩
+    · intro keysText h1
+      unfold IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+      rw [hdk]
+      unfold IxCC.AiurBackend.ShippedLinkGate.checkV7KeyDecodedPin
+      simp only [h1, Bool.and_eq_false_iff, beq_eq_false_iff_ne]
+      exact Or.inl (Or.inr hConflNe)
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.sampleV7KeyBytes_v7KeyPin_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms sampleV7KeyBytes_v7KeyPin_nonvacuous
+
 set_option maxRecDepth 8192 in
 /-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`,
-`IxCC.AiurBackend.ShippedLinkGate`, `Ix.Cert.Aggr.AggregationV7Sound`, `Ix.Cert.CompileWritten`,
-`Ix.HostAdmission.VerifyHostSound`):**
+`IxCC.AiurBackend.ShippedLinkGate`, `IxCC.AiurBackend.FrontendLinkGate`,
+`Ix.Cert.MultiStark.V7PureVerifierSound`, `Ix.Cert.Aggr.AggregationV7Sound`,
+`Ix.Cert.CompileWritten`, `Ix.HostAdmission.VerifyHostSound`):**
 Inhabits the live rotated v0.6 (`B2M16`, vectorized 40-chip) concrete artifact pin
 (`inlineFuse = true`, `u32D = 16`, `vectorized = true`, `vectorizedCount = 40`, `ptrSlope = 1`,
 `ptrSlack = 54`, `romDepth = 29295387810463744`, `romDepthPerRow = 53288`, `constFold = true`,
 `inlinedFnCount = 1710`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 29`, `"vk_blake3": null`
 bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm-a` VK separation), the
-`IxVMCert` parametric `hFuel` pins, `ShippedLinkGate.shippedV7LinkGate` positive & fail-closed
-controls, `AggregationV7Sound` 21-shape QuadJoin non-vacuity, `CompileWritten` §7 framing, and
-`VerifyHostSound.replayPure_zero_sound`. -/
+`IxVMCert` parametric `hFuel` pins, genuine positive + conflation-rejecting Pure `v7` key-pin
+inhabitation on `StarkKey.sampleValidV7FullVk 187 1` (`ShippedLinkGate.checkV7KeyPin_sound`,
+`FrontendLinkGate.checkV7KeyDecodedPin_sound`, `V7PureVerifierSound.decodeV7KeyWith_sound_guards`,
+`V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards`), full 21-shape QuadJoin constructive
+inhabitation (`Ix.Cert.Aggr.acceptedAggrTreeV7_quadJoin_nonvacuous`), `CompileWritten`
+`envWireEqB_sound` positive witness on `{}` + §7 framing, and `VerifyHostSound.replayPure_zero_sound`. -/
 theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
     Nonempty
       (IxCC.AiurBackend.ConcreteArtifactWitness.checkConcreteIxvmArtifactPin
@@ -348,17 +530,49 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
         IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
           { logBlowup := 3, numQueries := 187, commitPowBits := 0,
             queryPowBits := 28, maxLogArity := 4, logFinalPolyLen := 8 } = true) ∧
-       (∀ ci fr l id
-          (vcert : Ix.Cert.ProgramBridge.CompiledVectorizedCertOf
-            l.prepared.environment.source l.entry id) ex pins,
-          IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex
-            ByteArray.empty pins = false) ∧
+       (IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7FullHex sampleV7Vk64Hex = true ∧
+        IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7Vk64Hex sampleV7Vk64Hex = false ∧
+        IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+          (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysText "ixvm-c" = false ∧
+        IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+          ByteArray.empty IxCC.AiurBackend.ShippedLinkGate.sampleV7KeysText "ixvm-c" = false ∧
+        Ix.Cert.MultiStark.V7PureVerifier.verifyProtocolV7Bytes
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes ByteArray.empty ByteArray.empty = false ∧
+        ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+          Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key
+            IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes = some k ∧
+          IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin
+            IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes k sampleV7FullHex sampleV7Vk64Hex = true ∧
+          187 ≤ k.sys.fri.numQueries ∧
+          k.sys.maxLogDegree = 25 ∧
+          k.vkDigest64.toBytes ≠
+            (_root_.Address.b2m16Pure IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes).hash ∧
+          (∀ keysText,
+            IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c" = some sampleV7FullHex →
+            IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c-vk64" = some sampleV7Vk64Hex →
+            IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+              IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes keysText "ixvm-c" = true) ∧
+          (∀ keysText,
+            IxCC.AiurBackend.ShippedLinkGate.keysVkB2m16 keysText "ixvm-c" = some sampleV7Vk64Hex →
+            IxCC.AiurBackend.ShippedLinkGate.checkV7KeyPin
+              IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes keysText "ixvm-c" = false)) ∧
        (Ix.Cert.Aggr.AggrShapeV7.all.length = 21 ∧
         Ix.Cert.Aggr.AggrShapeV7.all.map Ix.Cert.Aggr.AggrShapeV7.code = List.range 21 ∧
         Ix.Cert.Aggr.AggrShapeV7.quadFlat.code = 19 ∧
         Ix.Cert.Aggr.AggrShapeV7.quadStructural.code = 20 ∧
-        (∀ n : Nat, 21 ≤ n → Ix.Cert.Aggr.AggrShapeV7.ofCode? n = none)) ∧
-       ((∀ env : Ixon.Env, Ixon.serEnvWithCircuitMeta env none = Ixon.serEnv env) ∧
+        (∀ n : Nat, 21 ≤ n → Ix.Cert.Aggr.AggrShapeV7.ofCode? n = none) ∧
+        ∃ (S : _root_.Address → Prop)
+          (leaves19 leaves20 : List (Ix.Cert.Aggr.HashAcyclicity.OrderedLeaf _root_.Address)),
+          leaves19.length = 4 ∧
+          Ix.Cert.Aggr.HashAcyclicity.TreeOrderDischarged leaves19 S (fun _ => False) ∧
+          leaves20.length = 4 ∧
+          Ix.Cert.Aggr.HashAcyclicity.TreeOrderDischarged leaves20 S (fun _ => False)) ∧
+       (Ix.CompileM.LiveChecks.envWireEqB ({} : Ixon.Env) ({} : Ixon.Env) = true ∧
+        Ix.Cert.EnvWireEq ({} : Ixon.Env) ({} : Ixon.Env) ∧
+        (∀ env : Ixon.Env, Ixon.serEnvWithCircuitMeta env none = Ixon.serEnv env) ∧
         ∀ lc, Ix.CompileM.lazyConstantPreserved lc lc = true) ∧
        (∀ (V : Type) [Ix.Kernel.SetTheory V] address bytes raw settings allowCustom checker?,
           (Ix.Cli.VerifyHostCmd.replayPure address bytes raw settings allowCustom checker?).exitCode = 0 →
@@ -368,23 +582,29 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
   have hDrvFused := IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_fused_ok
   have hIxvmPin := IxCC.AiurBackend.IxVMCert.ixvm_parametric_hfuel_nonvacuous
   have hAggrDisp := Ix.Cert.Aggr.aggregationV7_ast_shape_dispatch_ok
-  have hEmptyV7 : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key ByteArray.empty = none := by decide
-  refine ⟨⟨s6ConcretePin_blake3Slope63_ok, s6ConcretePin_blake3Slope63_strictFuelCap_ok,
+  have hAggrQuad := Ix.Cert.Aggr.acceptedAggrTreeV7_quadJoin_nonvacuous
+  have hV7 := sampleV7KeyBytes_v7KeyPin_nonvacuous
+  have hEnvWire : Ix.CompileM.LiveChecks.envWireEqB ({} : Ixon.Env) ({} : Ixon.Env) = true := by
+    simp [Ix.CompileM.LiveChecks.envWireEqB]
+  obtain ⟨hFePos, hFeNeg, hSub, hEmp, hVerEmp,
+    k, hdk, _, hDecPin, _, _, hq187, _, _, _, hmd25, _, _, hDist, _, _, hShipPos, hShipNeg⟩ := hV7
+  exact ⟨⟨s6ConcretePin_blake3Slope63_ok, s6ConcretePin_blake3Slope63_strictFuelCap_ok,
     s6ConcretePin_blake3Linear_ok, s6ConcretePin_fusedPreset_ok,
     by decide, by decide, by decide, by decide, by decide,
     hIxvmPin.2.2.1, hIxvmPin.2.2.2.1,
     hDrvFused.1, hDrvFused.2.1, hDrvFused.2.2.1, hDrvFused.2.2.2.1,
     hDrvFused.2.2.2.2.1, hDrvFused.2.2.2.2.2,
-    ⟨by decide, by decide, by decide⟩, ?_,
+    ⟨by decide, by decide, by decide⟩,
+    ⟨hFePos, hFeNeg, hSub, hEmp, hVerEmp,
+      ⟨k, hdk, hDecPin, hq187, hmd25, hDist, fun kt h1 h2 => (hShipPos kt h1 h2).1, hShipNeg⟩⟩,
     ⟨Ix.Cert.Aggr.AggrShapeV7.all_length, Ix.Cert.Aggr.AggrShapeV7.all_codes,
-      rfl, rfl, fun n hn => (hAggrDisp.2.2.2.1 n hn).2⟩,
-    ⟨Ix.Cert.serEnvWithCircuitMeta_none, Ix.Cert.lazyConstantPreserved_refl⟩,
+      rfl, rfl, fun n hn => (hAggrDisp.2.2.2.1 n hn).2,
+      _, _, _, hAggrQuad.1.2.2.2.2.1, hAggrQuad.1.2.2.2.2.2.1,
+      hAggrQuad.2.1.2.2.2.2.1, hAggrQuad.2.1.2.2.2.2.2.1⟩,
+    ⟨hEnvWire, Ix.Cert.envWireEqB_sound hEnvWire,
+      Ix.Cert.serEnvWithCircuitMeta_none, Ix.Cert.lazyConstantPreserved_refl⟩,
     fun V _ a b r s ac ck h =>
       (Ix.HostAdmission.VerifyHostSound.replayPure_zero_sound V a b r s ac ck h).1⟩⟩
-  intro ci fr l id vcert ex pins
-  simp [IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate,
-    IxCC.AiurBackend.ShippedLinkGate.allHold,
-    IxCC.AiurBackend.ShippedLinkGate.v7Checks, hEmptyV7]
 
 /-- **Witness 2 (`Refine.EndToEnd.CompiledIxVM128`, `IxCC.AiurBackend.StreamBindings.checkLinkedB2M16_29`):**
 Inhabits the core 22-entry (`shipped22CertifiedBindings`), Stage B 31-entry
@@ -564,17 +784,36 @@ theorem nonempty_compiledIxVMOuterE2E_and_outerRefinements :
     have hnone : Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame ByteArray.empty = none := rfl
     cases hnone.symm.trans hdec
 
-/-- **Witness 5 (`IxCCAiur.Frontend.CompiledEndToEnd`, `Refine.EndToEnd.FrontendOuterE2E`,
+/-- **Witness 5 (`IxCCAiur.Frontend.CompiledEndToEnd`, `IxCC.AiurBackend.FrontendLinkGate`,
+`IxCC.AiurBackend.FrontendBindings`, `Refine.EndToEnd.FrontendOuterE2E`,
 `Refine.EndToEnd.FrontendTiling2E2E`, `Refine.EndToEnd.FrontendMultiHopE2E`):**
-Inhabits the live rotated driver bounds, concrete 2-hop pinned-to-unpinned VK chain,
-`VerifiedFrontendProgram.toBounded`, concrete 3-term query-budget composition
-`FrontendOuterE2E.front124_outer124_aggr123_le`, `FrontendTiling2E2E.outerVerify_tiling2Single_narrow_lenient_bits_124`,
-and the concrete `k = 0` `FrontendMultiHopE2E.frontendMultiHopFrontAdv_queryBound` instantiation. -/
+Inhabits the live rotated driver bounds, positive & conflation-rejecting `FrontendLinkGate.checkV7KeyPin`
+/ `checkV7KeyDecodedPin_sound` on `StarkKey.sampleValidV7FullVk 187 1`, positive & retired-`blake3.*`-rejecting
+`FrontendBindings.checkFrontendBindingsB2M16_sound` / `checkFrontendLinkedB2M16`, concrete 2-hop
+pinned-to-unpinned VK chain, `VerifiedFrontendProgram.toBounded`, concrete 3-term query-budget
+composition `FrontendOuterE2E.front124_outer124_aggr123_le`,
+`FrontendTiling2E2E.outerVerify_tiling2Single_narrow_lenient_bits_124`, and the concrete `k = 0`
+`FrontendMultiHopE2E.frontendMultiHopFrontAdv_queryBound` instantiation. -/
 theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
          true (2 ^ 39) (2 ^ 62 - 1) 1710 5 63 256 1 54 29295387810463744 16 true = true ∧
+       (IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7FullHex sampleV7Vk64Hex = true ∧
+        IxCC.AiurBackend.FrontendLinkGate.checkV7KeyPin
+          IxCC.AiurBackend.ShippedLinkGate.sampleV7KeyBytes sampleV7Vk64Hex sampleV7Vk64Hex = false) ∧
+       (∀ (P : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert)
+          (plan : BigNatLower.BigNatPlan)
+          (s : Aiur.Generic.Source Ix.Cert.MultiStark.Fp)
+          (slope slack maxDepth : Nat),
+          1 ≤ slack →
+          IxCC.AiurBackend.FrontendBindings.checkFrontendBindingsB2M16 P cert plan s [] [] = true ∧
+          CodecBytesBoundSound.BigBoundHookBelow P cert plan s.world []
+            (some (slope, slack)) maxDepth) ∧
+       (∀ (l : Driver.TypedLinked) (nm : String) (flag : Bool),
+          (nm, "blake3.hash_words", flag) ∈ l.linkedBindings →
+          IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16 l = false) ∧
        (∃ (P0 : Cryptix.CertiFRI.Stark.Profile) (pre0 : Cryptix.CertiFRI.Stark.Preset)
           (kb0 kb1 : ByteArray) (k0 k1 : Key)
           (T0 : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks)
@@ -632,8 +871,32 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
       (setupAV := pure ()) (NSAV := 0) trivial
       (fun i => Fin.elim0 i) (adv := fun _ => pure ()) (Q := 0)
       (fun _ => trivial) ByteArray.empty
+  have hFePosB2M : ∀ (P : IxCC.Fir.Program) (cert : IxCC.Fir.Shape.ShapeCert)
+      (plan : BigNatLower.BigNatPlan) (s : Aiur.Generic.Source Ix.Cert.MultiStark.Fp)
+      (slope slack maxDepth : Nat), 1 ≤ slack →
+      IxCC.AiurBackend.FrontendBindings.checkFrontendBindingsB2M16 P cert plan s [] [] = true ∧
+      CodecBytesBoundSound.BigBoundHookBelow P cert plan s.world [] (some (slope, slack)) maxDepth := by
+    intro P cert plan s slope slack maxDepth hSlack
+    have hchk : IxCC.AiurBackend.FrontendBindings.checkFrontendBindingsB2M16 P cert plan s [] [] = true := by
+      simp [IxCC.AiurBackend.FrontendBindings.checkFrontendBindingsB2M16]
+    exact ⟨hchk, IxCC.AiurBackend.FrontendBindings.checkFrontendBindingsB2M16_sound
+      TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible hchk hSlack (fun _ hc => nomatch hc)⟩
+  have hFeNegB3 : ∀ (l : Driver.TypedLinked) (nm : String) (flag : Bool),
+      (nm, "blake3.hash_words", flag) ∈ l.linkedBindings →
+      IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16 l = false := by
+    intro l nm flag hmem
+    unfold IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16
+      IxCC.AiurBackend.FrontendBindings.noRetiredBlake3Bindings
+    have hall : (l.linkedBindings.all fun b => !b.2.1.startsWith "blake3.") = false := by
+      cases h : (l.linkedBindings.all fun b => !b.2.1.startsWith "blake3.")
+      · rfl
+      · have h1 := List.all_eq_true.mp h _ hmem
+        simp at h1
+    simp [hall]
   exact ⟨⟨IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok.1,
     IxCCAiur.IxVM.CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok.2.2.2.2,
+    ⟨sampleV7KeyBytes_v7KeyPin_nonvacuous.1, sampleV7KeyBytes_v7KeyPin_nonvacuous.2.1⟩,
+    hFePosB2M, hFeNegB3,
     ⟨P0, pre0, kb0, kb1, k0, k1, T0, pins, vkDig,
       hdec0, hdec1, hchk0, hdig, hpin⟩,
     fun cert h => IxCCAiur.Frontend.CompiledEndToEnd.VerifiedFrontendProgram.toBounded cert h,
@@ -954,10 +1217,13 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
       WireBridge.keyRowWeightsMirrorOk_empty_rfl⟩⟩
 
 set_option maxRecDepth 4096 in
-/-- Local controls for stream-binding soundness (`Implementations`, `Linked`, `ScalarEncoder`,
-`GuardedImplementations`, `GuardedLinked`), claim uniqueness, missing-child rejection,
-`OuterAggrExtract.Result.known_target`, `ChildKnowledge` / `UniformChain`, and the eight-hop
-QROM query budget. -/
+/-- Concrete driver-bound & negative controls (`usesBytesPrimLibrary = false → ¬ GuardedLinked`,
+claim uniqueness, duplicate-key / missing-child / empty-claims rejection,
+`eight_hop_sub_one`) paired with explicitly labeled conditional theorem-applicability checks for
+the legacy `StreamBindings.{Implementations, GuardedImplementations, GuardedLinked, Linked,
+ScalarEncoder}`, `OuterAggrExtract.Result`, and `ChildKnowledge` / `UniformChain` manifest
+families (whose full linked-program premises are discharged by the live `IxVM-C` build, not
+reconstructed as toy instances here). -/
 theorem nonempty_stream_and_extraction_controls :
     Nonempty
       (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
@@ -1578,7 +1844,8 @@ theorem nonempty_fixed_range_controls :
 #print axioms nonempty_fixed_range_controls
 
 /-- Controls for the 19-shape unrooted & rooted fixed traversal, child bridge, dynamic link
-isolation, adaptive bounds, `checkLinked`-driven E2E routes (both unrooted and rooted), and QROM
+isolation, adaptive bounds, concrete premise-free live Pure `v7` / 29-binding `B2M16` / 40-chip
+pinned parameter non-vacuity (`StreamDriverFixedE2E.pinned_ixvm_c_v7_params_nonvacuous`), and QROM
 single-outer barriers. -/
 theorem nonempty_wave4_fixed_traversal_and_stream_controls :
     Nonempty (
@@ -1698,113 +1965,16 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
                ∃ dd : Ix.Cert.IxVMBridge.Digest8,
                  lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
                  Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ dd))) ∧
-      (∀ {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
-         {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
-         {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
-         {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
-         {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-         {deadFieldErase constFold partialEvalTargeted : Bool}
-         {profileRows : Std.HashMap String Nat} {l : Driver.TypedLinked}
-         {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
-         {idV : String → Except String Nat},
-        Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr →
-        Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
-          true false false compression fuelErase fuelEraseMin deadFieldErase
-          constFold partialEvalTargeted true true true profileRows = .ok l →
-        (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
-          none CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
-        Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
-          ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [Translate.encVerifyParams transCIds p,
-             .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
-        IxCC.AiurBackend.StreamBindings.checkLinked l = true →
-        ∀ (pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry idV),
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
-        pcV.cert.compiled.inlined.maxExpandDepth = 5 →
-        fuelEraseMin = 4611686018427387903 →
-        constFold = true →
-        CertifiedBuild.activePtrEqSlope (StructuredEntry.functionsOnly l.firWork)
-          l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
-        CertifiedBuild.activePtrEqSlack (StructuredEntry.functionsOnly l.firWork)
-          l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
-        IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
-        Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
-        IxCCAiur.IxVM.CompiledChain.VerifiedIxVMProgramFields8BoundedWithCap
-          (2 ^ 39) l.prepared.environment.source l.entry pcV.cert) ∧
-      (∀ {s : Source _root_.MultiStark.F} {kb vkA : ByteArray}
-         {tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables}
-         {kA kV : Key}
-         {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
-         {rootA rootV : Cryptix.CertiFRI.P3.Digest} {idxA idxV : Nat} {blob : List UInt8}
-         {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
-         {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
-         {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
-         {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
-         {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
-         {deadFieldErase constFold partialEvalTargeted : Bool}
-         {profileRows : Std.HashMap String Nat} {l : Driver.TypedLinked}
-         {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
-         {groupsV : List (String × List String)} {pCfg : Ix.Cert.ProgramBridge.PerChipConfig}
-         {idV : String → Except String Nat}
-         {pcV : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
-         {exV : Aiur.Execution.Export Ix.Cert.MultiStark.Fp}
-         {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
-         {read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA}
-         {d : Nat} {n : Ix.Cert.Aggr.Recursion.ByteNode} {od : StarkWire.Digest32Words}
-         (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}),
-        Refine.Aggr.FixedTraversal.StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob →
-        Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr →
-        Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
-          true false false compression fuelErase fuelEraseMin deadFieldErase
-          constFold partialEvalTargeted true true true profileRows = .ok l →
-        (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
-          none CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true →
-        Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true →
-        (∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
-          ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
-            [Translate.encVerifyParams transCIds p,
-             .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
-            .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) →
-        IxCC.AiurBackend.StreamBindings.checkLinked l = true →
-        Ix.Cert.ProgramBridge.buildExportedOfPerChip l.prepared.environment.source l.entry groupsV pCfg =
-          .ok ⟨idV, pcV⟩ →
-        l.prepared.environment.source.exportExecution [l.entry] = .ok exV →
-        Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pcV exV idxV = .ok kV →
-        kV.toPinnedSystem = some sysV →
-        Pinned.noFixedOk kV = false →
-        IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pcV.cert
-          (Ix.Cert.IxVMBridge.callableIndexFast (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)) idxV = true →
-        Ix.Cert.ProgramBridge.checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV kb srcBytesV pinnedPkgV pinnedVkV = true →
-        pcV.cert.compiled.inlined.program.functions.length = 1710 →
-        pcV.cert.compiled.inlined.maxExpandDepth = 5 →
-        fuelEraseMin = 4611686018427387903 →
-        constFold = true →
-        CertifiedBuild.activePtrEqSlope (StructuredEntry.functionsOnly l.firWork)
-          l.lowered.cert l.resolvedSched l.bigNatPlan = 1 →
-        CertifiedBuild.activePtrEqSlack (StructuredEntry.functionsOnly l.firWork)
-          l.lowered.cert l.resolvedSched l.bigNatPlan = 54 →
-        IxCCAiur.IxVM.CompiledVerifyBridge.effectiveRomDepthBound pcV.cert.compiled.system
-          pcV.cert.specialized.program.enums 1 (2 ^ 39) = 29295387810463744 →
-        Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob d n od →
-        Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
-        ∃ sum : Refine.Aggr.FixedTraversal.TreeSummary s,
-          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (∃ step, read n = some step ∧ step.cs ∈ sum.traces) ∧
-          (Refine.Range.Collision64 sum.hashed ∨
-            (Refine.Aggr.FixedTraversal.TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
-             Refine.Aggr.FixedTraversalRooted.TreeCovered (kb := kb) read vkA blob sum d n od ∧
-             ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
-               Refine.EndToEnd.CompiledIxVMAggrE2E.VmChildStatementWithCap (2 ^ 39) kA kV sysV
-                 (Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
-                   (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
-                     (Ix.Cert.ProgramBridge.certBytecodeOf pcV.cert exV)).fixedTables)
-                 idxV lf.2 →
-               ∃ dd : Ix.Cert.IxVMBridge.Digest8,
-                 lf.1 = IxCC.AiurBackend.CompiledSourceLink.digest32OfDigest8 dd ∧
-                 Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullFidelityLeafConclusion hΩ dd))) ∧
+      (IxCC.AiurBackend.ShippedLinkGate.v7InlinedFnCount = 1710 ∧
+       IxCC.AiurBackend.ShippedLinkGate.v7MaxExpandDepth = 5 ∧
+       IxCC.AiurBackend.ShippedLinkGate.v7VectorizedCount = 40 ∧
+       IxCC.AiurBackend.ShippedLinkGate.v7AllowlistCount = 29 ∧
+       IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 1710 5 true 16 = true ∧
+       IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
+         1710 5 63 256 1 54 29295387810463744 16 true = true ∧
+       IxCC.AiurBackend.ShippedLinkGate.checkV7FriParams
+         { logBlowup := 3, numQueries := 187, commitPowBits := 0,
+           queryPowBits := 28, maxLogArity := 4, logFinalPolyLen := 8 } = true) ∧
       (∀ (vk₀ : Key) (rows₀ : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Rows),
         Refine.Outer.RecursionEntryMirrorLenient
           (Refine.EndToEnd.CompiledIxVMRecursiveQrom.keyDigest vk₀)
@@ -1819,6 +1989,7 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
           Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor parent child = 1 / 2)) := by
   obtain ⟨l, r, o, hagree, hax, _, _⟩ :=
     Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body
+  have hPinV7 := Refine.EndToEnd.StreamDriverFixedE2E.pinned_ixvm_c_v7_params_nonvacuous
   exact ⟨⟨fun _ _ _ _ _ read blob n od => Refine.Aggr.FixedTraversal.not_treeClosed_zero read _ blob n od,
     fun _ _ _ _ _ _ _ d n od =>
       Refine.Aggr.FixedTraversalRooted.not_treeCovered_of_traces_nil rfl d n od,
@@ -1832,14 +2003,8 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
     Refine.EndToEnd.CompiledIxVMFixedAggrE2E.hashCoveredPlain_nonvacuous_nil,
     fun hcov hcol => Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision hcov hcol,
     fun hΩ h => Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_conclusion_of_rooted hΩ h,
-    fun hFront hLink hStrict hBind hRun hLinked pcV hC hE hF hFold hS hSl hRom =>
-      Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
-        hFront hLink hStrict hBind hRun hLinked pcV hC hE hF hFold hS hSl hRom,
-    fun hΩ P hFront hLink hStrict hBind hRun hLinked hbV hexV hkV hsV hfixedV hrootV hpinV
-        hC hE hF hFold hS hSl hRom hclosed =>
-      Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_full_fidelity_of_treeClosed_pinned_of_checkLinked_rooted
-        hΩ P hFront hLink hStrict hBind hRun hLinked hbV hexV hkV hsV hfixedV hrootV hpinV
-        hC hE hF hFold hS hSl hRom hclosed,
+    ⟨hPinV7.1, hPinV7.2.1, hPinV7.2.2.1, hPinV7.2.2.2.1,
+      hPinV7.2.2.2.2.2.2.1, hPinV7.2.2.2.2.2.2.2.1, hPinV7.2.2.2.2.2.2.2.2⟩,
     fun vk₀ rows₀ hMir =>
       let ⟨parent, child, A₀, h0, h1, h2, h3, _⟩ :=
         Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier vk₀ rows₀ hMir

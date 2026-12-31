@@ -2545,8 +2545,8 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "de8c9d5189233b2ca848e44bef28232904c97680604ee75f9e40dc209bd8c1b2",
- "correct_axiom_count": 355,
+ "5c9618513e826d5e747d327b382908324b33190e609bdcd97571bb0a2740f65a",
+ "correct_axiom_count": 360,
  "baseline":
  "jcb/ix-1.0 consolidate (ixcc-build-perf + ixos-0.6 IxCC + O(F) Lir.Opt + GAP-12 LDMXCSR + 32GiB ConIxShell)",
  "axiom_sha256":

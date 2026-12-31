@@ -1674,7 +1674,7 @@ theorem runFuelBound_rw_confined {text : ByteArray} {R : SipRegion}
           | ok next =>
             dsimp only
             have hstep : X86.ByteEval.step text R.driver.base state = .ok next := by
-              unfold X86.ByteEval.step; rw [hdec]; exact hexec
+              unfold X86.ByteEval.step; dsimp only; rw [hdec]; exact hexec
             have hbase64 : R.driver.base.toNat + text.size ≤ 2 ^ 64 := by
               rw [htext]; exact hR.textNoWrap
             have hripText : R.inText state.rip = true := by
@@ -1811,25 +1811,38 @@ theorem runFuelBound_read_noninterference {text : ByteArray} {R : SipRegion}
                 refine ⟨ho, hf, hs, hm, hfr, hfin, ?_⟩
                 simp only [List.map_cons, hobs, htr]
 
-/-- Multi-step reachability under `X86.ByteEval.step`. -/
+/-- Single standard-decoder byte step (`X86.Decode.decodeAt` + `X86.ByteEval.execute`),
+matching the exact transition executed by `runFuelBound` (Ring-0 SIPs intentionally
+exclude AVX-512/ZMM instructions). -/
+def standardStep (text : ByteArray) (base : Word) (state : X86.ByteEval.State) :
+    Except X86.ByteEval.Fault X86.ByteEval.State :=
+  match X86.Decode.decodeAt text (state.rip - base).toNat with
+  | none => .error (.decode state.rip)
+  | some decoded => X86.ByteEval.execute decoded state
+
+/-- Multi-step reachability under `standardStep` (`X86.Decode.decodeAt` +
+`X86.ByteEval.execute`, matching `runFuelBound`; Ring-0 SIPs intentionally exclude
+AVX-512/ZMM instructions). -/
 inductive StepReachable (text : ByteArray) (base : Word) :
     X86.ByteEval.State → X86.ByteEval.State → Prop where
   | refl (s : X86.ByteEval.State) : StepReachable text base s s
   | step {s₁ s₂ s₃ : X86.ByteEval.State} :
-      X86.ByteEval.step text base s₁ = .ok s₂ →
+      standardStep text base s₁ = .ok s₂ →
       StepReachable text base s₂ s₃ →
       StepReachable text base s₁ s₃
 
-/-- A non-halting / infinite-loop SIP starting at `state₀`: every state reachable
-via `X86.ByteEval.step` never reaches `stop` and always takes a valid step. -/
+/-- A non-halting / infinite-loop Ring-0 SIP starting at `state₀`: every state
+reachable via `standardStep` (`X86.Decode.decodeAt` + `X86.ByteEval.execute`,
+matching `runFuelBound`; Ring-0 SIPs intentionally exclude AVX-512/ZMM instructions)
+never reaches `stop` and always takes a valid standard-decoder step. -/
 def NonHalting (text : ByteArray) (base stop : Word) (state₀ : X86.ByteEval.State) : Prop :=
   ∀ s, StepReachable text base state₀ s →
-    s.rip ≠ stop ∧ ∃ s', X86.ByteEval.step text base s = .ok s'
+    s.rip ≠ stop ∧ ∃ s', standardStep text base s = .ok s'
 
 private theorem nonHalting_step {text : ByteArray} {base stop : Word}
     {s₁ s₂ : X86.ByteEval.State}
     (hnh : NonHalting text base stop s₁)
-    (hstep : X86.ByteEval.step text base s₁ = .ok s₂) :
+    (hstep : standardStep text base s₁ = .ok s₂) :
     NonHalting text base stop s₂ :=
   fun s hreach => hnh s (StepReachable.step hstep hreach)
 
@@ -1850,7 +1863,7 @@ private theorem runFuelBound_nonHalting {text : ByteArray} {R : SipRegion}
     have hstopFalse : (state.rip == stop) = false := beq_false_of_ne hneStop
     dsimp only [runFuelBound]
     simp only [hstopFalse, Bool.false_eq_true, ↓reduceIte]
-    unfold X86.ByteEval.step at hstep'
+    unfold standardStep at hstep'
     cases hdec : X86.Decode.decodeAt text (state.rip - R.driver.base).toNat with
     | none => rw [hdec] at hstep'; cases hstep'
     | some decoded =>
@@ -1858,8 +1871,8 @@ private theorem runFuelBound_nonHalting {text : ByteArray} {R : SipRegion}
       rw [hdec] at hstep'; dsimp only at hstep'
       rw [hstep']
       dsimp only
-      have hstep : X86.ByteEval.step text R.driver.base state = .ok next' := by
-        unfold X86.ByteEval.step; rw [hdec]; exact hstep'
+      have hstep : standardStep text R.driver.base state = .ok next' := by
+        unfold standardStep; rw [hdec]; exact hstep'
       have hnhNext : NonHalting text R.driver.base stop next' := nonHalting_step hnh hstep
       have hnextNeStop : next'.rip ≠ stop := (hnhNext next' (StepReachable.refl next')).1
       have hnextStopFalse : (next'.rip == stop) = false := beq_false_of_ne hnextNeStop
@@ -1902,8 +1915,10 @@ private theorem runFuelBound_nonHalting {text : ByteArray} {R : SipRegion}
         exact ⟨ho, hf, hfr, hme, by omega⟩
 
 /-- **Deterministic Fuel-Metered Termination Theorem (`fuelMetered_terminates`)**:
-Any non-halting / infinite-loop SIP running under `UpperCanonicalOk R` with
-permissions `(R.allowedRead, R.mapped)` terminates deterministically with
+Any non-halting / infinite-loop Ring-0 SIP (under `NonHalting`, quantified over the
+standard-decoder step `standardStep` matching `runFuelBound`, as Ring-0 SIPs
+intentionally exclude AVX-512/ZMM instructions) running under `UpperCanonicalOk R`
+with permissions `(R.allowedRead, R.mapped)` terminates deterministically with
 `outcome = .fuel` after spending the exact prologue/back-edge `fuelBudget`
 (in at most `fuelBudget * (text.size + 1) + text.size` steps), while preserving
 strict `RwConfined R`, `FramePreserved`, and zero out-of-region writes. -/

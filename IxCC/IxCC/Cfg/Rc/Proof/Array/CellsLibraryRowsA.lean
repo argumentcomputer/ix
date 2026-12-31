@@ -908,7 +908,13 @@ theorem lib_alloc_wrapper_result {F : Fir.Program} {bodies : Src.NatMap Own.Plai
   rcases cells_alloc_call_step (R := libTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (x := x) (as := args) (rest' := rest') (cert := (cellsArrL F).cert)
       (certL := (cellsL F P).cert) (sourceEnv := sourceEnv) (H := H)
-      lookup cursor (isElidedRcCall_libraryTables _ _ _ _) hdefs himmT hb hi habi.1 habi.2
+      lookup cursor (isElidedRcCall_libraryTables _ _ _ _)
+      (fun h => by
+        simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+          ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Layout.allocWrapper, Layout.init,
+          Layout.incProc, Option.some.injEq] at h
+        omega)
+      hdefs himmT hb hi habi.1 habi.2
       hxTagged positive hsmall htag hneArr hnobj
       hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
       hwordFree hden hbodyOk inv before.frame.bounded supply real before.frame.env hwl
@@ -2222,7 +2228,83 @@ theorem lib_arrPrim_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
         lookup cursor (isElidedRcCall_libraryTables _ _ _ _) before.frame.env supply hdefs himmT
         real hframeArgs hds hlenVs habi.1
-        hsatP habi.2 hfitN helemN hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes hget Post
+        hsatP habi.2 hfitN helemN hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes
+        (fun {addresses' resW} hslot hsize => by
+          have hcal : callee = ArrayNative.arrOpWrapperId (layoutOf P) 2 :=
+            (Option.some.inj hsize).symm
+          have hopSize : op = .size := by
+            have hcid' : (if op == .set &&
+                (arrUniqSetsOf F bodies borrows uniqs true).isUniqSet source.fn x then
+                some (ArrayUniq.setUniqId (layoutOf P)
+                  (ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true))
+              else if op == .push && ArrayNative.staticPush (cellsArrL F)
+                  (arrUniqSetsOf F bodies borrows uniqs true) source.fn x args then
+                ArrayNative.pushUniqId (layoutOf P)
+                  (ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true)
+              else ArrayNative.arrStaticOpId (layoutOf P)
+                  (ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true) op true) =
+                some (ArrayNative.arrOpWrapperId (layoutOf P) 2) := hcal ▸ hcid
+            generalize hk : ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true = k at hcid'
+            by_cases hu : (op == .set &&
+                (arrUniqSetsOf F bodies borrows uniqs true).isUniqSet source.fn x) = true
+            · simp only [hu, ↓reduceIte, Option.some.injEq] at hcid'
+              cases k with
+              | boxed =>
+                simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayUniq.elemKindIndex,
+                  ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Lir.FunId] at hcid'; omega
+              | packed pw =>
+                cases pw <;> simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase,
+                  ArrayUniq.elemKindIndex, ArrayNative.arrOpWrapperId,
+                  ArrayNative.arrBase, Lir.FunId] at hcid' <;> omega
+            simp only [hu, Bool.false_eq_true, ↓reduceIte] at hcid'
+            by_cases hp : (op == .push && ArrayNative.staticPush (cellsArrL F)
+                (arrUniqSetsOf F bodies borrows uniqs true) source.fn x args) = true
+            · simp only [hp, ↓reduceIte] at hcid'
+              cases k with
+              | boxed => simp [ArrayNative.pushUniqId] at hcid'
+              | packed pw =>
+                cases pw <;> simp [ArrayNative.pushUniqId, ArrayNative.pushUniqWrapId,
+                  ArrayNative.packedKindIndex, ArrayNative.arrOpWrapperId,
+                  ArrayNative.arrBase] at hcid' <;> omega
+            simp only [hp, Bool.false_eq_true, ↓reduceIte] at hcid'
+            cases k with
+            | boxed =>
+              cases op <;> simp [ArrayNative.arrStaticOpId, arrOpIndex,
+                ArrayNative.arrOpWrapperId, ArrayNative.arrBase] at hcid' <;> first | rfl | omega
+            | packed pw =>
+              cases op <;> first
+              | rfl
+              | (cases pw <;> simp [ArrayNative.arrStaticOpId, packedOpIndex,
+                  ArrayNative.arrPackedWrapperId, ArrayNative.arrPackedWrapperBase,
+                  ArrayNative.packedKindIndex, ArrayNative.arrOpWrapperId,
+                  ArrayNative.toLimbsId, ArrayNative.ofLimbsId,
+                  ArrayNative.arrBase] at hcid' <;> omega)
+          subst hopSize
+          have hretN : (libTablesOf F P pairs slow).retWidth callee = none := by
+            change (cellsTablesOf F P pairs slow).retWidth callee = none
+            rw [habi.2]
+            cases ArrayNative.arrOpKind (cellsArrL F) source.fn x .size args true <;> rfl
+          rw [hretN] at hslot
+          have hresLit : ∃ n, res = .lit (.nat n) := by
+            unfold Own.Plain.evalArr at hevalOk
+            cases hvsE : vs with
+            | nil => simp [hvsE, Src.ArrOp.eval] at hevalOk
+            | cons a rest =>
+              cases rest with
+              | cons _ _ => simp [hvsE, Src.ArrOp.eval] at hevalOk
+              | nil =>
+                simp only [hvsE, List.map_cons, List.map_nil, Src.ArrOp.eval, Own.pmodel,
+                  Own.PVal.asArr] at hevalOk
+                cases hasA : a.asArr H with
+                | none => simp [hasA] at hevalOk
+                | some es =>
+                  simp only [hasA, Own.Plain.arrSig, Own.Plain.consumedVals, Own.Rc.dropAll,
+                    Option.map_some, Own.Plain.placeVal, Sem.Result.ofOption,
+                    Sem.Result.ok.injEq, Prod.mk.injEq] at hevalOk
+                  exact ⟨_, hevalOk.1.symm⟩
+          obtain ⟨n, rfl⟩ := hresLit
+          exact .inl ⟨n, natWord_lt hslot, rfl⟩)
+        hget Post
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
           have hkInL₁ : op = .ofLimbs → ∀ l, Own.RVal.loc l ∈ vs →
@@ -2341,6 +2423,16 @@ private theorem libraryTables_varWidth (R : Rt.NatCells.CellTables) (f x : Nat) 
 
 private theorem libraryTables_retWidth (R : Rt.NatCells.CellTables) (f : Nat) :
     R.retWidth f = (libraryTables R).retWidth f := rfl
+
+private theorem libTablesOf_wrapSizeId_ne_lt {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f : Nat}
+    (hf : f < P.base.size) :
+    (libTablesOf F P pairs slow).wrapSizeId ≠ some f := by
+  intro h
+  simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
+    ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Layout.init, Layout.incProc,
+    layoutOf, Option.some.injEq] at h
+  omega
 
 private theorem lib_call_cont_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp' lp : Lir.Program} {function : Cfg.Fun}
@@ -2607,11 +2699,10 @@ theorem lib_call_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {
             hslotW.symm.trans ((libraryTables_retWidth (cellsTablesOf F P pairs slow) f).symm.trans
               (facts.retWidth f range))
           obtain ⟨finalTarget, hfinalRun, tracePost, nextCursor, nextEnv⟩ :=
-            lib_call_cont_step returned hslotEq
-              (fun h1 h2 h3 h4 => hcont (callers' := callers) h1 h2 h3 h4 (fun h => by
-                simp only [libTablesOf, libraryTables, cellsTablesOf_eq, NatCells.cellTables,
-                  ArrayNative.arrOpWrapperId, ArrayNative.arrBase, Layout.init, Layout.incProc,
-                  layoutOf, Option.some.injEq] at h; omega))
+            lib_call_cont_step (source₀ := { source with rest := .bind x (.fir (.call f args)) :: rest' })
+              returned hslotEq
+              (fun h1 h2 h3 h4 => hcont (callers' := callers) h1 h2 h3 h4
+                (fun h => absurd h (libTablesOf_wrapSizeId_ne_lt range)))
               hfit hrel hwordRet
           rw [← arr_state_eq hfinalRun] at tracePost
           have allTrace : Sem.Star (Lir.semStep lp)

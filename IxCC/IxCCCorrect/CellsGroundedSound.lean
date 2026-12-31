@@ -1750,7 +1750,15 @@ theorem cellsGroundedV4WithExterns_shipped_sound_unconditional (V : Type u) [Ix.
   cellsGroundedV4_shipped_sound_unconditional V
     (verifyCellsExeBytesGroundedV4WithExterns_refines h)
 
-/-! ## Section 4: Formal Non-Vacuity Witnesses (Mode `0x03` & Mode `0x04`) -/
+/-! ## Section 4: Formal Sub-Predicate Inhabitation Witnesses (Mode `0x03` & Mode `0x04`)
+
+These kernel-checked witnesses inhabit the payload/claim codecs, Mode `0x04` ISA/feature gates,
+external closure pinning, Mode `0x03`/`0x04` wire disjointness, built-in `ExternTable` refinement
+equivalence, and fail-closed rejection paths of `verifyCellsExeBytesGrounded{,V4}{,WithExterns}`.
+They do **not** construct an in-kernel positive `verifyCellsExeBytesGrounded{,V4} exe ... = .ok vg`
+acceptance witness on a complete compiled ELF binary; full positive end-to-end acceptance of
+compiled Mode `0x03` and Mode `0x04` ELF executables is exercised at runtime in
+`IxCCTests/Pipeline/Compiler.lean` (`failClosedMode03`). -/
 
 section NonVacuity
 
@@ -1919,12 +1927,15 @@ private theorem nvDisjoint_v4_v3 :
   rw [hstrip]
   rfl
 
-/-- **Formal Mode `0x03` verifier non-vacuity witness**: concretely inhabits the Mode `0x03`
-plain-argv payload codec (`decode`/`encode`), `CompileClaim` round-trip / well-formedness /
-`plainRc` / `roleTable.isSome`, `resolveCellsEnvBytes` pinning (and mismatch rejection), Mode
-`0x03`/`0x04` wire disjointness, built-in `ExternTable` refinement equivalence on
-`verifyCellsExeBytesGroundedWithExterns`, and fail-closed rejection of empty ELF bytes and
-unverified external `.ixffi` tables. -/
+/-- **Formal Mode `0x03` verifier sub-predicate inhabitation witness** (component/codec/gate
+non-vacuity): concretely inhabits the Mode `0x03` plain-argv payload codec (`decode`/`encode`),
+`CompileClaim` round-trip / well-formedness / `plainRc` / `roleTable.isSome`,
+`resolveCellsEnvBytes` pinning (and mismatch rejection), Mode `0x03`/`0x04` wire disjointness,
+built-in `ExternTable` refinement equivalence on `verifyCellsExeBytesGroundedWithExterns`, and
+fail-closed rejection of empty ELF bytes and unverified external `.ixffi` tables.
+Does not exhibit an in-kernel `∃ exe vg, verifyCellsExeBytesGrounded exe ... = .ok vg` full ELF
+acceptance witness (full positive Mode `0x03` ELF acceptance is tested at runtime by
+`IxCCTests.Pipeline.Compiler.failClosedMode03`). -/
 theorem cellsGroundedV3_nonvacuity_witness :
     CellsGroundedPayload.decode nvPayloadV3.encode = .ok nvPayloadV3 ∧
     nvPayloadV3.isStdin = false ∧
@@ -1960,14 +1971,17 @@ theorem cellsGroundedV3_nonvacuity_witness :
       IxCC.Exe.Cert.verifyCellsExeBytesGroundedWithExterns_err_of_unverified
         rfl nvUnverified_notCertified f exe extEnv? extEq? limits ll⟩
 
-/-- **Formal Mode `0x04` verifier non-vacuity witness**: concretely inhabits the Mode `0x04`
-plain-argv payload codec (`decode`/`encode`), non-trivial AVX-512 feature bitmask and all three
-ISA gates (`isaTarget.allowsFeatures`, exact `programFeatures`, `requiredIsaOf.within`) alongside
-negative ISA-escalation controls (`.modern` rejects the AVX-512 feature mask and program),
-`CompileClaim` + `roleTable` + `resolveCellsEnvBytes` pinning via `toV3View`, Mode `0x04`/`0x03`
-wire disjointness, built-in `ExternTable` refinement equivalence on
-`verifyCellsExeBytesGroundedV4WithExterns`, and fail-closed rejection of empty ELF bytes and
-unverified external `.ixffi` tables. -/
+/-- **Formal Mode `0x04` verifier sub-predicate inhabitation witness** (component/codec/gate
+non-vacuity): concretely inhabits the Mode `0x04` plain-argv payload codec (`decode`/`encode`),
+non-trivial AVX-512 feature bitmask and all three ISA gates (`isaTarget.allowsFeatures`, exact
+`programFeatures`, `requiredIsaOf.within`) alongside negative ISA-escalation controls (`.modern`
+rejects the AVX-512 feature mask and program), `CompileClaim` + `roleTable` +
+`resolveCellsEnvBytes` pinning via `toV3View`, Mode `0x04`/`0x03` wire disjointness, built-in
+`ExternTable` refinement equivalence on `verifyCellsExeBytesGroundedV4WithExterns`, and
+fail-closed rejection of empty ELF bytes and unverified external `.ixffi` tables.
+Does not exhibit an in-kernel `∃ exe vg, verifyCellsExeBytesGroundedV4 exe ... = .ok vg` full ELF
+acceptance witness (full positive Mode `0x04` ELF acceptance is tested at runtime by
+`IxCCTests.Pipeline.Compiler.failClosedMode03`). -/
 theorem cellsGroundedV4_nonvacuity_witness :
     CellsGroundedPayloadV4.decode nvPayloadV4.encode = .ok nvPayloadV4 ∧
     nvPayloadV4.isStdin = false ∧

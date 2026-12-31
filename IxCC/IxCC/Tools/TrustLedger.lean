@@ -1098,7 +1098,21 @@ def allowedProjectCSimps : List (String × String × String × String) :=
    ("IxCC/Xv/Alloc/Apply.lean", "takeAt_eq_takeAtTR", "takeAt", "takeAtTR"),
    ("IxCC/Xv/Validate/State.lean", "insert_eq_insertTR", "insert", "insertTR"),
    ("IxCC/Xv/Validate/State.lean", "ofList_eq_ofListTR", "ofList", "ofListTR"),
-   ("IxCC/Xv/Validate/State.lean", "subset_eq_subsetTR", "subset", "subsetTR")]
+   ("IxCC/Xv/Validate/State.lean", "subset_eq_subsetTR", "subset", "subsetTR"),
+   ("IxCC/Anf/Budget.lean", "backWork_eq_fast", "backWork", "backWorkFast"),
+   ("IxCC/Anf/Budget.lean", "mapMWithin_eq_fast", "mapMWithin", "mapMWithinFast"),
+   ("IxCC/Crypto/B2M16.lean", "compress_eq_unboxed", "compress", "compressUnboxed"),
+   ("IxCC/Crypto/B2M16.lean", "root_eq_fast", "root", "rootFast"),
+   ("IxCC/Crypto/B2M16.lean", "Digest64.toBytes_eq_fast", "Digest64.toBytes", "digestToBytesFast"),
+   ("IxCC/Crypto/B2M16.lean", "AddressV1.b2m16Pure_eq_fast", "AddressV1.b2m16Pure", "b2m16PureFast"),
+   ("IxCC/Fir/Shape.lean", "check_eq_fast", "check", "checkFast"),
+   ("IxCC/Fir/ShapeInfer.lean", "flowsOkArr_eq_fast", "flowsOkArr", "flowsOkArrFast"),
+   ("IxCC/Lam/Erase/Input.lean", "hasArray_eq_fast", "hasArray", "hasArrayFast"),
+   ("IxCC/Lam/Erase/Input.lean", "isArrayInd_eq_fast", "isArrayInd", "isArrayIndFast"),
+   ("IxCC/Recheck/NatLib.lean", "check_eq_fast", "check", "checkFast"),
+   ("IxCC/Src/Table/Check.lean", "sharedConsts_eq_fast", "Shared.consts", "sharedConstsFast"),
+   ("IxCC/Src/Table/Check.lean", "termConstsBudget_eq_fast", "Term.constsBudget", "termConstsBudgetFast"),
+   ("IxCC/Src/Table/Check.lean", "declRefs_eq_fast", "declRefs", "declRefsFast")]
 
 /-- Verify that every `@[csimp]` theorem across the project's audited sources
 matches `allowedProjectCSimps` (and no unparsed `csimp` attribute appears). -/

@@ -580,8 +580,10 @@ theorem fixedChildSlots_of_parent_observedG
       ds ⊆ calls → lg <:+: slog →
       ∃ d, out = wordsV d ∧ WordsCanon d ∧ ChildG G kb ap (b2m16KeyDigest blob) rec d log := by
     intro rec key out u v ds lg hExt hcall hds hlg
-    obtain ⟨d, hd, hcd, hcg⟩ := fixed_parent_observedGF_closed hChecks hPolFree hChFree hShardFree
-      hValid hTable hKlen (hvRep.mono hExt) (haRep.mono hExt) hvi hai hAuth (Nat.le_refl 64)
+    obtain ⟨d, hd, hcd, hcg⟩ := fixed_parent_observedGF_closed (ap := ap)
+      hChecks hPolFree hChFree hShardFree
+      hValid hTable hKlen (RepAddr64.mono hExt hvRep) (RepAddr64.mono hExt haRep)
+      hvi hai hAuth (Nat.le_refl 64)
       rec hcall (hArgs.mono hds) (hSamp'.mono fun c hc => hds hc)
     refine ⟨d, hd, hcd, ?_⟩
     have hlgAll : lg <:+: log := hlg.trans hinf
@@ -804,8 +806,8 @@ theorem fixedChildExec_of_parent_observedG
     | cons sl rest ih =>
       intro hall
       have h1 := hall sl List.mem_cons_self
-      obtain ⟨c, tr, hcx, htr⟩ := recover_fixedChildExec_of_childG hpinA hkbV hvm
-        hValid hcon h1
+      obtain ⟨c, tr, hcx, htr⟩ := recover_fixedChildExec_of_childG (ap := params blob)
+        hpinA hkbV hvm hValid hcon h1
         (fun _ ck cb pb hdk hbc => hRecSide ck cb pb sl.2 (hdk.trans hpinA) (hidx ▸ hbc))
         (fun _ => hLeafSize)
       obtain ⟨csRest, hlenR, hrest⟩ := ih (fun x hx => hall x (List.mem_cons_of_mem _ hx))

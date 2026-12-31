@@ -160,7 +160,7 @@ def verifyStandaloneElabStage
     -- Defense 3 (P0-2.4): bind EVERY elaborated external TC/coercion lookup to a verified witness!
     if let some bundle := importBundle? then
       let modIdx ← buildModuleIndex modStx
-      let queries := extractElaboratedTcQueries elabEnv modIdx importedTcNames
+      let queries ← extractElaboratedTcQueries elabEnv modIdx importedTcNames
       verifyElaboratedTcQueriesBound queries bundle.manifest bundle.tcWitnesses
     -- Defense 5: no sorryAx / inert / unsafe / partial.
     checkDefense5NoSorryUnsafePartial elabEnv
@@ -288,8 +288,10 @@ def verifyStandaloneElabV1
     - `assumptions = none` (forbids self-assuming `A ⊢ A` and conditional claims),
     - `ctx.bindingAssumed = false`, `ctx.literalClass = false`,
     - `ctx.axioms = none` (standard three axioms only, or explicitly approved `allowedAxiomSets`),
-    - `ctx.spec` non-zero (and equal to `expectedSpec?` when pinned), and
-    - exact `ctx.binding` match against `elabRes.roleTableDigest?` (and `expectedBinding?` when pinned). -/
+    - `ctx.spec` non-zero AND strictly equal to pinned `expectedSpec?` (always required, even when
+      `importsAddr = some _`), and
+    - `ctx.binding` non-zero AND strictly equal to pinned `expectedBinding?` (always required)
+      AND equal to `elabRes.roleTableDigest?` when `importsAddr = some _`. -/
 def validatePairedContextV1 (ctx : ClaimContextV1) (assumptions : Option AddressV1)
     (elabRes : VerifiedElabV1)
     (expectedBinding? : Option AddressV1 := none)
@@ -306,19 +308,19 @@ def validatePairedContextV1 (ctx : ClaimContextV1) (assumptions : Option Address
       throw s!"VerifyElabV1 (R26 / P0-2.5): target claim depends on unapproved non-standard axioms {ax}"
   if ctx.spec == AddressV1.zero then
     throw "VerifyElabV1 (R26 / P0-2.5): target claim has zero specification digest"
-  if let some expSpec := expectedSpec? then
-    unless ctx.spec == expSpec do
-      throw s!"VerifyElabV1 (R26 / P0-2.5): target claim spec {ctx.spec} != expected {expSpec}"
+  let some expSpec := expectedSpec?
+    | throw "VerifyElabV1 (R26 / P0-2.5): expectedSpec? must be pinned (unpinned ctx.spec is forbidden)"
+  unless ctx.spec == expSpec do
+    throw s!"VerifyElabV1 (R26 / P0-2.5): target claim spec {ctx.spec} != expected {expSpec}"
   if ctx.binding == AddressV1.zero then
     throw "VerifyElabV1 (R26 / P0-2.5): target claim has zero role-table binding digest"
-  if elabRes.roleTableDigest?.isNone && (expectedBinding?.isNone || expectedSpec?.isNone) then
-    throw "VerifyElabV1 (R26 / P0-2.5): importsAddr = none requires pinned expectedSpec? and expectedBinding?"
+  let some expBind := expectedBinding?
+    | throw "VerifyElabV1 (R26 / P0-2.5): expectedBinding? must be pinned (unpinned RoleTableV6 binding is forbidden)"
   if let some rtDig := elabRes.roleTableDigest? then
     unless ctx.binding == rtDig do
       throw s!"VerifyElabV1 (R26 / P0-2.5): target claim role-table binding {ctx.binding} != authenticated RoleTableV6 digest {rtDig}"
-  if let some expBind := expectedBinding? then
-    unless ctx.binding == expBind do
-      throw s!"VerifyElabV1 (R26 / P0-2.5): target claim role-table binding {ctx.binding} != expected {expBind}"
+  unless ctx.binding == expBind do
+    throw s!"VerifyElabV1 (R26 / P0-2.5): target claim role-table binding {ctx.binding} != expected {expBind}"
   pure ()
 
 /-- Pure `R26` (`--elab-proof`) paired verification entrypoint: certifies source-to-claim

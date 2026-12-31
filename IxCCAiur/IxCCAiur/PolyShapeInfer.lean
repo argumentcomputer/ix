@@ -376,7 +376,7 @@ private def joinRetFast (widen : Bool) (f : FunId) (w : PolyW) (r : Option Shape
 
 private def jmpArgsFast (widen : Bool) : List Var → List Arg → PolyW → PolyW
   | p :: ps, a :: as, w =>
-    let (vm, ch) := setVarT {} [] widen w.vm p (argShape? w.vm a)
+    let (vm, ch) := setVarT {} #[] .leaf widen w.vm p (argShape? w.vm a)
     jmpArgsFast widen ps as { vm, st := w.st.touch ch }
   | _, _, w => w
 
@@ -439,7 +439,7 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
       | .var v =>
         match acc.vm.get? v with
         | some (.data _) | some (.enum _) | some .irr =>
-          let (vm', ch1) := setVarT {} [] cx.widen acc.vm v (some .any)
+          let (vm', ch1) := setVarT {} #[] .leaf cx.widen acc.vm v (some .any)
           let st1 := acc.st.touch ch1
           let st2 := match cx.paramList.findIdx? (· == v) with
             | some idx =>
@@ -467,7 +467,7 @@ mutual
 private def polyGoCodeFast (cx : PolyCx) : Code → PolyW → PolyW
   | .bind x r k, w =>
     let (s, w1) := polyRhsShapeFast cx w x r
-    let (vm, ch) := setVarT {} [] cx.widen w1.vm x s
+    let (vm, ch) := setVarT {} #[] .leaf cx.widen w1.vm x s
     polyGoCodeFast cx k { vm, st := w1.st.touch ch }
   | .jp _ _ _ body k, w => polyGoCodeFast cx k (polyGoCodeFast cx body w)
   | .jmp j as, w => jmpArgsFast cx.widen (cx.jps.getD j []) as w
@@ -493,9 +493,9 @@ private def polyFunPassFast (cxBase : PolyCxBase) (widen : Bool) (st : PolySt) (
   let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps, paramList }
   let curVm := st.vars.getD fi.f .leaf
   let curPs := st.params.getD fi.f []
-  -- `paramVars {} []` is `ShapeInfer.setVarT {} []`'s join (no array-specialization tables), the
-  -- join this pass uses everywhere else.
-  let (vm, ch) := paramVars {} [] widen paramList curPs (curVm, false)
+  -- `paramVars {} #[] .leaf` is `ShapeInfer.setVarT {} #[] .leaf`'s join (no array-specialization
+  -- tables), the join this pass uses everywhere else.
+  let (vm, ch) := paramVars {} #[] .leaf widen paramList curPs (curVm, false)
   let w := polyGoCodeFast cx fi.fd.body { vm, st := st.touch ch }
   if hf : fi.f < w.st.vars.size then
     { w.st with vars := w.st.vars.set fi.f w.vm }

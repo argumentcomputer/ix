@@ -39,16 +39,19 @@ ZERO `admit`, ZERO `native_decide`, ZERO `bv_decide`, and strictly standard Lean
 5. **Section 5 — Axiom Hygiene Fences**:
    Pins every flagship theorem strictly to `[propext, Classical.choice, Quot.sound]`.
 
-Note on `Aiur.Modules.Ref` `BEq`: `Aiur/Aiur/Modules/AST.lean:10` derives `BEq` on the nested
-inductive `Modules.Ref`, which Lean compiles as `opaque Aiur.Modules.instBEqRef.beq`. Exactly
-as in `OptimizedForwardBridge.sq6_forward_modules_nonvacuous`, the source/artifact/physical/depth-plan
-witnesses and backward/forward theorems (`fibSource`, `fibGenericArtifact`, `fibPhysicalMod`,
-`fibPlanMod`, `fib_concrete_source_backward_eq_K1_fib`, `fib_source_forward_exact_of_K1_fib`,
-`fib_source_forward_checkMemo_of_K1_fib`, `fib_5_source_checkMemo`) are **100% unconditional**,
-while the `Modules.Prepared` / `CompiledCert.TypedCert` wrappers parameterize by the
-1-line BEq-reflexivity predicate `hRefRefl : ∀ r : Modules.Ref, (r == r) = true` (and `fibTypedCert`
-additionally takes canonical `.ixa` package bytes `(bytes : ByteArray)` with
-`hBytes : CompiledCert.encodeCheckedPlan ... = .ok bytes` for `artifactBytesValid`). -/
+Note on `Aiur.Modules.Ref` `BEq`: `Aiur/Aiur/Modules/AST.lean` provides a transparent `BEq`
+implementation on `Modules.Ref` together with `Aiur.Modules.Ref.beq_refl` and
+`LawfulBEq Aiur.Modules.Ref` (closing IX-62). Consequently, BOTH the source/artifact/physical/
+depth-plan witnesses (`fibSource`, `fibGenericArtifact`, `fibPhysicalMod`, `fibPlanMod`,
+`fib_concrete_source_backward_eq_K1_fib`, `fib_source_forward_exact_of_K1_fib`,
+`fib_source_forward_checkMemo_of_K1_fib`, `fib_5_source_checkMemo`) AND the `Modules.Prepared` /
+`CompiledCert.TypedCert` wrappers (`fibPrepared`, `fibCompiled`, `fibPhysical`, `fibPlan`,
+`fibMainEntry`, `fibTypedWorld_ok`, `fibDepthPlan_ok`, `fib_concrete_typedCert_backward_eq_K1_fib`,
+`fib_typed_forward_exact_of_K1_fib`, `fib_typed_forward_of_K1_fib`,
+`fib_typed_forward_checkMemo_of_K1_fib`, `fib_5_exactEvalFn`, `fib_5_checkMemo`) are **100%
+unconditional** with zero `hRefRefl` hypothesis (`fibTypedCert` takes only the canonical `.ixa`
+package bytes `(bytes : ByteArray)` with `hBytes : CompiledCert.encodeCheckedPlan ... = .ok bytes`
+for `artifactBytesValid`). -/
 
 set_option autoImplicit false
 
@@ -1371,18 +1374,18 @@ private theorem fib_prog_relocated :
     simp only [Except.ok.injEq, fibProgOnlyQual, fibQualProg] at hf' he' ⊢
     simp only [hf', he', hs, ht, hm, ha, hc]
 
-private theorem ref_contains_of_refl {r : Modules.Ref} {xs : List Modules.Ref}
-    (hmem : r ∈ xs) (hrefl : ∀ x : Modules.Ref, (x == x) = true) : xs.contains r = true := by
+private theorem ref_contains_of_mem {r : Modules.Ref} {xs : List Modules.Ref}
+    (hmem : r ∈ xs) : xs.contains r = true := by
   induction xs with
   | nil => cases hmem
   | cons a rest ih =>
     simp only [List.contains_cons, Bool.or_eq_true]
     rcases List.mem_cons.mp hmem with rfl | htl
-    · exact Or.inl (hrefl r)
+    · exact Or.inl (Modules.Ref.beq_refl r)
     · exact Or.inr (ih htl)
 
-/-- Concrete `Modules.Assembly` for `fibSpecMod` (given BEq reflexivity for `Modules.Ref`). -/
-def fibAssembly (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.Assembly fibSpecMod where
+/-- Concrete unconditional `Modules.Assembly` for `fibSpecMod` (using `Modules.Ref.beq_refl`). -/
+def fibAssembly : Modules.Assembly fibSpecMod where
   instances := [.mk "U8Byte" [], .mk "Prog" []]
   fragments := {
     values := [
@@ -1397,7 +1400,7 @@ def fibAssembly (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.Asse
           valid := fun _ path name hok => by
             have hsymU : (Modules.Ref.mk "U8Byte" []).symbol = "U8Byte" := by simp [Modules.Ref.symbol]
             have hclU : ([Modules.Ref.mk "U8Byte" [], Modules.Ref.mk "Prog" []]).contains (.mk "U8Byte" []) = true :=
-              ref_contains_of_refl (by simp) hRefRefl
+              ref_contains_of_mem (by simp)
             unfold fibU8Lookup at hok
             cases hbi : (path == "byte_inputs") with
             | true =>
@@ -1433,9 +1436,9 @@ def fibAssembly (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.Asse
             have hsymP : (Modules.Ref.mk "Prog" []).symbol = "Prog" := by simp [Modules.Ref.symbol]
             have hsymU : (Modules.Ref.mk "U8Byte" []).symbol = "U8Byte" := by simp [Modules.Ref.symbol]
             have hclP : ([Modules.Ref.mk "U8Byte" [], Modules.Ref.mk "Prog" []]).contains (.mk "Prog" []) = true :=
-              ref_contains_of_refl (by simp) hRefRefl
+              ref_contains_of_mem (by simp)
             have hclU : ([Modules.Ref.mk "U8Byte" [], Modules.Ref.mk "Prog" []]).contains (.mk "U8Byte" []) = true :=
-              ref_contains_of_refl (by simp) hRefRefl
+              ref_contains_of_mem (by simp)
             unfold fibProgLookup at hok
             cases hf0 : (path == "f0") with
             | true =>
@@ -1500,8 +1503,8 @@ def fibAssembly (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.Asse
     exact hcomb fibQualProg
 
 /-- Concrete `Modules.Selection` resolving `"Prog::main0"` to `"Prog::main0"`. -/
-def fibMainSelection (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Modules.Selection fibSpecMod (fibAssembly hRefRefl).instances where
+def fibMainSelection :
+    Modules.Selection fibSpecMod fibAssembly.instances where
   external := "Prog::main0"
   resolved := {
     target := .mk "Prog" []
@@ -1519,12 +1522,12 @@ def fibMainSelection (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
             (definitions := { program := fibSpecProgram.map Nat.cast })
             rfl rfl .nil rfl)
       rwa [hren] at hq
-    closed := ref_contains_of_refl (by simp [fibAssembly]) hRefRefl
+    closed := ref_contains_of_mem (by simp [fibAssembly])
   }
 
 /-- Concrete `Modules.Prepared` for `fibSpecMod`. -/
-def fibPreparedMod (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) : Modules.Prepared fibSpecMod :=
-  ⟨⟨fibAssembly hRefRefl, fibSource, fibGenericPrepare_ok⟩, [fibMainSelection hRefRefl]⟩
+def fibPreparedMod : Modules.Prepared fibSpecMod :=
+  ⟨⟨fibAssembly, fibSource, fibGenericPrepare_ok⟩, [fibMainSelection]⟩
 
 private theorem u8Byte_lookupMap_ok {b : Nat} (hb : b < 256) :
     Aiur.lookupMap (Address := Nat) fibSource.tables "U8Byte::check" [.field (b : G)] =
@@ -2608,8 +2611,7 @@ def fibGenericArtifact : GenericArtifact fibSpecialized where
               List.Forall₂.nil)))
 
 /-- Concrete `ModulesArtifact` for `fibPreparedMod`. -/
-def fibCompiledMod (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    ModulesArtifact (fibPreparedMod hRefRefl) :=
+def fibCompiledMod : ModulesArtifact fibPreparedMod :=
   ⟨fibSpecialized, fibGenericArtifact⟩
 
 private theorem fibPhys_checkChips :
@@ -2707,7 +2709,7 @@ private theorem qualified_entry0 : Lower.qualified (Lower.entryName 0) = "Prog::
 /-- **100% UNCONDITIONAL ZERO-HYPOTHESIS Backward Soundness for `K1.fib` (`S8-05` part 3)**:
 given ANY valid `checkMemo` trace accepted by the concrete depth-grouped plan `fibPlanMod`
 asserting `Prog::main0(x) = y`, **`y.val = K1.fib x.val`** — with ZERO compiler, `prepared`,
-`hw`, `tcert`, `hRefRefl`, or source-progress hypotheses! -/
+`hw`, `tcert`, or source-progress hypotheses! -/
 theorem fib_concrete_source_backward_eq_K1_fib
     {x y : G}
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
@@ -3033,7 +3035,7 @@ theorem fib_source_forward_exact_of_K1_fib (x : Nat) (hbound : K1.fib x < 2 ^ 56
     (fib_f0_exact hbound)
 
 /-- **100% Unconditional Forward Simulation into `fibPlanMod.checkMemo` (`S8-01` → Square 7)**:
-for EVERY `x : Nat` with `K1.fib x < 2 ^ 56` (zero resource or `hRefRefl` hypotheses!),
+for EVERY `x : Nat` with `K1.fib x < 2 ^ 56` (zero resource hypotheses!),
 produces a valid `WidthROM`, wires, output, lifted root, and trace rows accepted by
 `fibPlanMod.checkMemo` for `Prog::main0(x) = K1.fib x`. -/
 theorem fib_source_forward_checkMemo_of_K1_fib (x : Nat) (hbound : K1.fib x < 2 ^ 56) :
@@ -3113,96 +3115,91 @@ private structure FibBackendBundle (m : Aiur.Modules.Program G) where
     ∃ t : Circuit.Derivation physical.system rom msg,
       Depth.maxSccHeight fibDcfg t ≤ 2 ^ fibDcfg.bits
 
-private def fibBackendSpec (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    FibBackendBundle fibSpecMod where
-  prepared := fibPreparedMod hRefRefl
-  compiled := fibCompiledMod hRefRefl
+private def fibBackendSpec : FibBackendBundle fibSpecMod where
+  prepared := fibPreparedMod
+  compiled := fibCompiledMod
   physical := fibPhysicalMod
   plan := fibPlanMod
   depthPlanOk := fibDepthPlanMod_ok
-  entry := fibMainSelection hRefRefl
+  entry := fibMainSelection
   selected := rfl
   entryNameEq := qualified_entry0.symm
   worldOk := fibTypedWorld_source_ok
   planNamesNodup := fibPlanMod_names_nodup
   evalMain := fun x hbound =>
-    ⟨fibMainSelection hRefRefl, by rw [qualified_entry0]; rfl, fib_source_forward_exact_of_K1_fib x hbound⟩
+    ⟨fibMainSelection, by rw [qualified_entry0]; rfl, fib_source_forward_exact_of_K1_fib x hbound⟩
   excl := fibDcfg_exactExclusive
   depthCap := fibDcfg_depthCap
 
-private theorem fibBackend_nonempty (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Nonempty (FibBackendBundle Fib.fibTypedModule) :=
-  ⟨fibTypedModule_eq.symm ▸ fibBackendSpec hRefRefl⟩
+private theorem fibBackend_nonempty : Nonempty (FibBackendBundle Fib.fibTypedModule) :=
+  ⟨fibTypedModule_eq.symm ▸ fibBackendSpec⟩
 
 @[irreducible]
-private noncomputable def fibBackend (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    FibBackendBundle Fib.fibTypedModule :=
-  Classical.choice (fibBackend_nonempty hRefRefl)
+private noncomputable def fibBackend : FibBackendBundle Fib.fibTypedModule :=
+  Classical.choice fibBackend_nonempty
 
 /-- **Concrete, kernel-verified `Aiur.Modules.Prepared` witness for `Fib.fibTypedModule`.** -/
-noncomputable def fibPrepared (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Aiur.Modules.Prepared Fib.fibTypedModule :=
-  (fibBackend hRefRefl).prepared
+noncomputable def fibPrepared : Aiur.Modules.Prepared Fib.fibTypedModule :=
+  fibBackend.prepared
 
 /-- **Concrete kernel-verified `TypedWorld.checkTypedWorld` witness for `Fib.fibTypedModule`.** -/
-theorem fibTypedWorld_ok (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    TypedWorld.checkTypedWorld (fibPrepared hRefRefl).environment.source Fib.fibTypedLowered.lowered = true :=
-  (fibBackend hRefRefl).worldOk
+theorem fibTypedWorld_ok :
+    TypedWorld.checkTypedWorld fibPrepared.environment.source Fib.fibTypedLowered.lowered = true :=
+  fibBackend.worldOk
 
 /-- **Concrete compiled `Aiur.Optimized.ModulesArtifact` for `fibPrepared`.** -/
-noncomputable def fibCompiled (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Aiur.Optimized.ModulesArtifact (fibPrepared hRefRefl) :=
-  (fibBackend hRefRefl).compiled
+noncomputable def fibCompiled : Aiur.Optimized.ModulesArtifact fibPrepared :=
+  fibBackend.compiled
 
 /-- **Concrete `Aiur.Optimized.Physical.Prepared` witness for `fibCompiled.circuit.artifact`.** -/
-noncomputable def fibPhysical (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Aiur.Optimized.Physical.Prepared (fibCompiled hRefRefl).circuit.artifact :=
-  (fibBackend hRefRefl).physical
+noncomputable def fibPhysical :
+    Aiur.Optimized.Physical.Prepared fibCompiled.circuit.artifact :=
+  fibBackend.physical
 
 /-- **Concrete depth-grouped `Aiur.Optimized.Grouping.Plan` for `fibPhysical`.** -/
-noncomputable def fibPlan (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system fibDcfg (fibPhysical hRefRefl).system) fibId :=
-  (fibBackend hRefRefl).plan
+noncomputable def fibPlan :
+    Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system fibDcfg fibPhysical.system) fibId :=
+  fibBackend.plan
 
 /-- **Concrete kernel-verified `Physical.Prepared.checkDepthPlan` witness for `fibPlan`.** -/
-theorem fibDepthPlan_ok (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    (fibPhysical hRefRefl).checkDepthPlan (fibCompiled hRefRefl).circuit.inlined.program
-      fibDcfg fibMeasures (fibPlan hRefRefl) = true :=
-  (fibBackend hRefRefl).depthPlanOk
+theorem fibDepthPlan_ok :
+    fibPhysical.checkDepthPlan fibCompiled.circuit.inlined.program
+      fibDcfg fibMeasures fibPlan = true :=
+  fibBackend.depthPlanOk
 
 /-- **Concrete `Aiur.Modules.Selection` entry for `Prog::main0` on `Fib.fibTypedModule`.** -/
-noncomputable def fibMainEntry (hRefRefl : ∀ r : Modules.Ref, (r == r) = true) :
-    Aiur.Modules.Selection Fib.fibTypedModule (fibPrepared hRefRefl).environment.assembly.instances :=
-  (fibBackend hRefRefl).entry
+noncomputable def fibMainEntry :
+    Aiur.Modules.Selection Fib.fibTypedModule fibPrepared.environment.assembly.instances :=
+  fibBackend.entry
 
 /-- **Concrete `CompiledCert.TypedCert` for `Fib.fibTypedLowered` (`K1.fib`)**:
 discharges EVERY compiler, world-check, optimization, physical deduplication, depth-plan,
 and entry-selection obligation strictly inside Lean's kernel, parameterized by the
 canonical `.ixa` program package bytes `bytes` and `encodeCheckedPlan` proof `hBytes`. -/
-noncomputable def fibTypedCert (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
+noncomputable def fibTypedCert
     (bytes : ByteArray)
-    (hBytes : CompiledCert.encodeCheckedPlan (fibCompiled hRefRefl) (fibPhysical hRefRefl)
-      fibDcfg fibMeasures (fibPlan hRefRefl) = .ok bytes) :
+    (hBytes : CompiledCert.encodeCheckedPlan fibCompiled fibPhysical
+      fibDcfg fibMeasures fibPlan = .ok bytes) :
     CompiledCert.TypedCert
       (P := Fib.fibTypedLowered.front.fir)
       (shapeCert := Fib.fibTypedLowered.shapeCert)
       (sched := {})
       (lp := Fib.fibTypedLowered.lowered)
-      (fibPrepared hRefRefl) 0 where
+      fibPrepared 0 where
   lowered := Fib.fibTypedLowered.loweredEq
   natCoreOk := Fib.fibTypedLowered.natCoreOk
-  worldOk := fibTypedWorld_ok hRefRefl
+  worldOk := fibTypedWorld_ok
   id := fibId
-  compiled := fibCompiled hRefRefl
-  physical := fibPhysical hRefRefl
+  compiled := fibCompiled
+  physical := fibPhysical
   dcfg := fibDcfg
   measures := fibMeasures
-  plan := fibPlan hRefRefl
-  depthPlanOk := fibDepthPlan_ok hRefRefl
+  plan := fibPlan
+  depthPlanOk := fibDepthPlan_ok
   external := "Prog::main0"
-  entry := fibMainEntry hRefRefl
-  selected := (fibBackend hRefRefl).selected
-  entryNameEq := (fibBackend hRefRefl).entryNameEq
+  entry := fibMainEntry
+  selected := fibBackend.selected
+  entryNameEq := fibBackend.entryNameEq
   artifactKind := .program
   artifactBytes := bytes
   artifactBytesValid := hBytes
@@ -3211,34 +3208,32 @@ noncomputable def fibTypedCert (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
 
 section FibModuleTheorems
 
-variable (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
-
 /-- **ZERO-COMPILER-HYPOTHESIS Backward Soundness on `(fibCompiled, fibPlan)` (`S8-05` part 3)**:
-given ANY valid `checkMemo` trace accepted by `fibPlan hRefRefl` asserting `Prog::main0(x) = y`,
-**`y.val = K1.fib x.val`** (definitionally matching `(fibTypedCert hRefRefl bytes hBytes)`). -/
+given ANY valid `checkMemo` trace accepted by `fibPlan` asserting `Prog::main0(x) = y`,
+**`y.val = K1.fib x.val`** (definitionally matching `(fibTypedCert bytes hBytes)`). -/
 theorem fib_concrete_typedCert_backward_eq_K1_fib
     {x y : G}
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
-    (signed : Aiur.Circuit.Erasure.Signed (fibCompiled hRefRefl).circuit.system
-      ⟨(fibMainEntry hRefRefl).resolved.name, wires, output⟩)
+    (signed : Aiur.Circuit.Erasure.Signed fibCompiled.circuit.system
+      ⟨fibMainEntry.resolved.name, wires, output⟩)
     {root : Aiur.Circuit.Message G}
     (rooted : Aiur.Optimized.Depth.erase fibDcfg root =
-      Aiur.Circuit.Erasure.message (fibCompiled hRefRefl).circuit.system
-        ⟨(fibMainEntry hRefRefl).resolved.name, wires, output⟩)
+      Aiur.Circuit.Erasure.message fibCompiled.circuit.system
+        ⟨fibMainEntry.resolved.name, wires, output⟩)
     (outside : root.channel ∉ fibDcfg.names)
     {rows : List (Aiur.Circuit.WeightedRow G)} (bound : rows.length ≤ 2 ^ 39)
-    (checked : (fibPlan hRefRefl).checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
-    (arguments : Aiur.DecodesValues (fibCompiled hRefRefl).specialized.program.enums wires
+    (checked : fibPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues fibCompiled.specialized.program.enums wires
       (Aiur.entryValues [.field x]))
-    (decoded : output.decode (fibCompiled hRefRefl).specialized.program.enums = some (.field y)) :
+    (decoded : output.decode fibCompiled.specialized.program.enums = some (.field y)) :
     y.val = K1.fib x.val := by
   obtain ⟨certified, bits, activated⟩ :=
-    Aiur.Optimized.Physical.Prepared.checkDepthPlan_sound (fibDepthPlan_ok hRefRefl)
-  exact Fib.fib_typed_accepted_eq_K1_fib (fibPrepared hRefRefl) (fibTypedWorld_ok hRefRefl)
-    ⟨fibId, fibCompiled hRefRefl, fibPhysical hRefRefl, fibDcfg, fibPlan hRefRefl,
-      "Prog::main0", fibMainEntry hRefRefl, rom, wires, output, root, rows, certified, bits,
-      activated, (fibBackend hRefRefl).selected, (fibBackend hRefRefl).entryNameEq, valid, signed,
+    Aiur.Optimized.Physical.Prepared.checkDepthPlan_sound fibDepthPlan_ok
+  exact Fib.fib_typed_accepted_eq_K1_fib fibPrepared fibTypedWorld_ok
+    ⟨fibId, fibCompiled, fibPhysical, fibDcfg, fibPlan,
+      "Prog::main0", fibMainEntry, rom, wires, output, root, rows, certified, bits,
+      activated, fibBackend.selected, fibBackend.entryNameEq, valid, signed,
       rooted, outside, bound, checked, arguments, decoded⟩
 
 section FibModuleForward
@@ -3251,48 +3246,48 @@ include hbound
 for every `x : Nat` with `K1.fib x < 2 ^ 56`, `fibPrepared` evaluates `Prog::main0(x)`
 to `K1.fib x` with zero heap allocation (`heap = []`). -/
 theorem fib_typed_forward_exact_of_K1_fib :
-    (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
+    fibPrepared.ExactEvalFn (Lower.qualified (Lower.entryName 0))
       [.field (x : G)] (.field (K1.fib x : G)) [] :=
-  (fibBackend hRefRefl).evalMain x hbound
+  fibBackend.evalMain x hbound
 
 /-- **Concrete Module-Level Forward Simulation for `K1.fib` (`S8-01`)**:
 for every `x : Nat` with `K1.fib x < 2 ^ 56`, there exists a final heap `h'` such that
 `fibPrepared.ExactEvalFn "Prog::main0" [.field (x : G)] (.field (K1.fib x : G)) h'`. -/
 theorem fib_typed_forward_of_K1_fib :
-    ∃ h', (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
+    ∃ h', fibPrepared.ExactEvalFn (Lower.qualified (Lower.entryName 0))
       [.field (x : G)] (.field (K1.fib x : G)) h' :=
-  ⟨[], fib_typed_forward_exact_of_K1_fib hRefRefl x hbound⟩
+  ⟨[], fib_typed_forward_exact_of_K1_fib x hbound⟩
 
-/-- **Concrete Forward Simulation into `(fibPlan hRefRefl).checkMemo` (`S8-01` → Square 7)**:
+/-- **Concrete Forward Simulation into `fibPlan.checkMemo` (`S8-01` → Square 7)**:
 for EVERY `x : Nat` with `K1.fib x < 2 ^ 56` (zero resource-bound hypotheses!),
 produces a valid `WidthROM`, wires, output, lifted root, and trace rows accepted by
-`(fibPlan hRefRefl).checkMemo` (definitionally `(fibTypedCert hRefRefl bytes hBytes).plan.checkMemo`)
+`fibPlan.checkMemo` (definitionally `(fibTypedCert bytes hBytes).plan.checkMemo`)
 for `Prog::main0(x) = K1.fib x`. -/
 theorem fib_typed_forward_checkMemo_of_K1_fib :
-    ∃ entry, (fibPrepared hRefRefl).find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
+    ∃ entry, fibPrepared.find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
       ∃ encode : Nat → G,
-        let wrom := WidthROM.ofHeapEncode [] encode (fibCompiled hRefRefl).specialized.program.enums
+        let wrom := WidthROM.ofHeapEncode [] encode fibCompiled.specialized.program.enums
         ∃ wires output liftedRoot rows,
-          DecodesValues (fibCompiled hRefRefl).circuit.system.enums wires
+          DecodesValues fibCompiled.circuit.system.enums wires
             (entryValues [.field (x : G)]) ∧
-          output.decode (fibCompiled hRefRefl).circuit.system.enums =
+          output.decode fibCompiled.circuit.system.enums =
             some (.field (K1.fib x : G)) ∧
           wrom.Valid ∧
-          Circuit.Erasure.Signed (fibCompiled hRefRefl).circuit.system
+          Circuit.Erasure.Signed fibCompiled.circuit.system
             ⟨entry.resolved.name, wires, output⟩ ∧
           Depth.erase fibDcfg liftedRoot =
-            Circuit.Erasure.message (fibCompiled hRefRefl).circuit.system
+            Circuit.Erasure.message fibCompiled.circuit.system
               ⟨entry.resolved.name, wires, output⟩ ∧
           liftedRoot.channel ∉ fibDcfg.names ∧
-          (fibPlan hRefRefl).checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () := by
+          fibPlan.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () := by
   have hcap : ([] : Heap G).length ≤ Fintype.card G := Nat.zero_le _
   obtain ⟨entry, hfind, encode, wires, output, liftedRoot, rows,
     hdec, hout, hvalid, hsigned, herase, houtCfg, hcheck, _, _⟩ :=
     MultiStarkForwardBridge.modulesArtifact_depth_grouped_checkMemo_complete_exact
-      (fibCompiled hRefRefl) (fibPhysical hRefRefl) (fibPlan hRefRefl)
-      (fibDepthPlan_ok hRefRefl) (fibBackend hRefRefl).planNamesNodup
-      (fib_typed_forward_exact_of_K1_fib hRefRefl x hbound)
-      hcap (fibBackend hRefRefl).excl (fun {_} _ _ {_} {_} _ _ _ hder => (fibBackend hRefRefl).depthCap _ hder)
+      fibCompiled fibPhysical fibPlan
+      fibDepthPlan_ok fibBackend.planNamesNodup
+      (fib_typed_forward_exact_of_K1_fib x hbound)
+      hcap fibBackend.excl (fun {_} _ _ {_} {_} _ _ _ hder => fibBackend.depthCap _ hder)
   exact ⟨entry, hfind, encode, wires, output, liftedRoot, rows,
     hdec, by simpa [Value.mapAddress] using hout, hvalid, hsigned, herase, houtCfg, hcheck⟩
 
@@ -3300,28 +3295,28 @@ end FibModuleForward
 
 /-- **Concrete numeric witness (`K1.fib 5 = 5`) through `fibPrepared.ExactEvalFn`.** -/
 theorem fib_5_exactEvalFn :
-    (fibPrepared hRefRefl).ExactEvalFn (Lower.qualified (Lower.entryName 0))
+    fibPrepared.ExactEvalFn (Lower.qualified (Lower.entryName 0))
       [.field (5 : G)] (.field (5 : G)) [] :=
-  fib_typed_forward_exact_of_K1_fib hRefRefl 5 (by decide)
+  fib_typed_forward_exact_of_K1_fib 5 (by decide)
 
-/-- **Concrete numeric witness (`K1.fib 5 = 5`) through `(fibPlan hRefRefl).checkMemo`.** -/
+/-- **Concrete numeric witness (`K1.fib 5 = 5`) through `fibPlan.checkMemo`.** -/
 theorem fib_5_checkMemo :
-    ∃ entry, (fibPrepared hRefRefl).find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
+    ∃ entry, fibPrepared.find? (Lower.qualified (Lower.entryName 0)) = some entry ∧
       ∃ encode : Nat → G,
-        let wrom := WidthROM.ofHeapEncode [] encode (fibCompiled hRefRefl).specialized.program.enums
+        let wrom := WidthROM.ofHeapEncode [] encode fibCompiled.specialized.program.enums
         ∃ wires output liftedRoot rows,
-          DecodesValues (fibCompiled hRefRefl).circuit.system.enums wires
+          DecodesValues fibCompiled.circuit.system.enums wires
             (entryValues [.field (5 : G)]) ∧
-          output.decode (fibCompiled hRefRefl).circuit.system.enums = some (.field (5 : G)) ∧
+          output.decode fibCompiled.circuit.system.enums = some (.field (5 : G)) ∧
           wrom.Valid ∧
-          Circuit.Erasure.Signed (fibCompiled hRefRefl).circuit.system
+          Circuit.Erasure.Signed fibCompiled.circuit.system
             ⟨entry.resolved.name, wires, output⟩ ∧
           Depth.erase fibDcfg liftedRoot =
-            Circuit.Erasure.message (fibCompiled hRefRefl).circuit.system
+            Circuit.Erasure.message fibCompiled.circuit.system
               ⟨entry.resolved.name, wires, output⟩ ∧
           liftedRoot.channel ∉ fibDcfg.names ∧
-          (fibPlan hRefRefl).checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () :=
-  fib_typed_forward_checkMemo_of_K1_fib hRefRefl 5 (by decide)
+          fibPlan.checkMemo (Circuit.Erasure.rawROM wrom) liftedRoot rows = .ok () :=
+  fib_typed_forward_checkMemo_of_K1_fib 5 (by decide)
 
 end FibModuleTheorems
 

@@ -5,6 +5,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.FrontendBindingsCheck
 import Ix.Cert.ProgramBridge.CompiledPackageChecks
 import Ix.Cert.V7.Params
 import Ix.Cert.MultiStark.V7PureVerifier
+import Ix.Address.Pure
 
 /-! # The frontend per-chip link gate, as Lean functions
 
@@ -270,6 +271,42 @@ def v7PerChipConfig (ci : Driver.CertifiedFrontInputs) : Ix.Cert.ProgramBridge.P
     extDegree := v7ExtDegree
     isZk := false }
 
+/-- Strictly decode a canonical lowercase 128-hex (64-byte `B2M16`) digest string into a
+64-byte `ByteArray`, returning `none` if absent, non-canonical, or malformed. -/
+def digest64Of? (hex? : Option String) : Option ByteArray :=
+  match hex? with
+  | none => none
+  | some h =>
+    if isLowerHex128 h then
+      let bs := digest64Of (some h)
+      if bs.size == 64 then some bs else none
+    else none
+
+/-- Canonical lowercase hexadecimal encoding of a `ByteArray`. -/
+def lowerHexOfBytes (bs : ByteArray) : String :=
+  let hexDigit (n : Nat) : Char :=
+    if n < 10 then Char.ofNat ('0'.toNat + n)
+    else Char.ofNat ('a'.toNat + (n - 10))
+  String.ofList (bs.data.toList.flatMap fun b =>
+    [hexDigit (b.toNat / 16), hexDigit (b.toNat % 16)])
+
+/-- Convert `Cryptix.CertiFRI.FriParams` (at `capHeight = 0`) into `Ix.Cert.V7.V7Params`. -/
+def friToV7Params (fri : Cryptix.CertiFRI.FriParams) : Ix.Cert.V7.V7Params where
+  logBlowup := fri.logBlowup
+  numQueries := fri.numQueries
+  commitPowBits := fri.commitPowBits
+  queryPowBits := fri.queryPowBits
+  maxLogArity := fri.maxLogArity
+  logFinalPolyLen := fri.logFinalPolyLen
+  capHeight := 0
+
+/-- Extract `k.sys.fri.numQueries` from decoded Pure Protocol `v7` verifying-key bytes
+(`0` if decoding fails). -/
+def v7KeyNumQueries (vkV7Bytes : ByteArray) : Nat :=
+  match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | some k => k.sys.fri.numQueries
+  | none => 0
+
 /-- Check Pure Protocol `v7` `FriParams` (`lb=3, mla=4, lfp=8, q ≥ 187, qpow=28, cpow=0`). -/
 def checkV7FriParams (fri : Cryptix.CertiFRI.FriParams) : Bool :=
   fri.logBlowup == v7LogBlowup &&
@@ -279,6 +316,28 @@ def checkV7FriParams (fri : Cryptix.CertiFRI.FriParams) : Bool :=
   fri.queryPowBits == v7QueryPowBits &&
   fri.commitPowBits == 0
 
+/-- Decoded Pure Protocol `v7` frontend verifying-key predicate matching `PureVerifierV7.decodeV7Key`
+and `StarkKey.validateV7`: enforces `checkV7FriParams`, `pinningOkV7`, `admissibleHeightOkV7`,
+`!hasForbiddenMemseg`, `maxLogDegree == v7MaxLogDegree`, AND BOTH 128-hex `B2M16` digests
+(`vkB2m16Hex` = full raw `vkV7Bytes`, `vk64B2m16Hex` = layout-8 header `k.vkDigest64`). -/
+def checkV7KeyDecodedPin (vkV7Bytes : ByteArray)
+    (k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key)
+    (vkB2m16Hex vk64B2m16Hex : String) : Bool :=
+  checkV7FriParams k.sys.fri &&
+  MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys &&
+  MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys &&
+  !Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits &&
+  k.sys.maxLogDegree == MultiStark.V7.PureVerifierV7.v7MaxLogDegree k.sys.fri.logBlowup false &&
+  digest64Of? (some vkB2m16Hex) == some (_root_.Address.b2m16Pure vkV7Bytes).hash &&
+  digest64Of? (some vk64B2m16Hex) == some k.vkDigest64.toBytes
+
+/-- Standalone Pure Protocol `v7` verifying-key + dual 128-hex `B2M16` pin check for frontend
+keys. -/
+def checkV7KeyPin (vkV7Bytes : ByteArray) (vkB2m16Hex vk64B2m16Hex : String) : Bool :=
+  match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key vkV7Bytes with
+  | some k => checkV7KeyDecodedPin vkV7Bytes k vkB2m16Hex vk64B2m16Hex
+  | none => false
+
 /-- Committed Pure Protocol `v7` + 128-hex `B2M16` pins for a frontend per-chip link. -/
 structure PinsV7 where
   /-- Optional certified-bindings allowlist (`none` for theorem-only form, `some al` for
@@ -286,19 +345,23 @@ structure PinsV7 where
   allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none
   /-- Serialized `.ixa` package bytes. -/
   packageBytes : ByteArray
-  /-- Pinned 32-byte BLAKE3 digest of `packageBytes`. -/
-  pkgDigest : ByteArray
+  /-- Pinned 128-hex (64-byte `B2M16`) digest of `packageBytes`. -/
+  pkgB2m16Hex : String
   /-- Dense layout-8 Pure Protocol `v7` verifying-key bytes. -/
   vkV7Bytes : ByteArray
-  /-- Pinned 128-hex (64-byte `B2M16`) verifying-key digest (`vk-b2m16`). -/
+  /-- Pinned 128-hex (64-byte `B2M16`) digest of full raw `vkV7Bytes` (`vk-b2m16`). -/
   vkB2m16Hex : String
+  /-- Pinned 128-hex (64-byte `B2M16`) layout-8 header digest `k.vkDigest64` (`*-vk64`). -/
+  vk64B2m16Hex : String
   /-- Pinned 128-hex (64-byte `B2M16`) Ixon root constant address (`root_address`). -/
   rootAddrHex : String
 
 /-- **Pure Protocol `v7` + 128-hex `B2M16` frontend link gate checks:** validates unfused or fused
 (`inlineFuse`, `constFold`) frontend builds against Pure `v7` `decodeV7Key`
-(`lb=3, mla=4, lfp=8, q≥187, qpow=28`), 128-hex `B2M16` root & VK digests, and static
-`checkStaticHfuelParametric`. -/
+(`lb=3, mla=4, lfp=8, q≥187, qpow=28`, `pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree`),
+128-hex `B2M16` root, package, and dual VK (`vk-b2m16` & `*-vk64`) digests, static
+`checkStaticHfuelParametric`, and the `B2M16`-capable frontend bindings check
+(`FrontendBindings.checkFrontendLinkedB2M16`, rejecting retired `blake3.*`). -/
 def v7Checks (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
@@ -329,29 +392,26 @@ def v7Checks (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
       CertifiedBuild.checkActivePtrEqCtorBounded fir cert l.resolvedSched plan),
     (s!"ptrSlope: activePtrEqSlope = {cfg.ptrSlope} (got {ptrSlope})", ptrSlope == cfg.ptrSlope),
     (s!"ptrSlack: activePtrEqSlack = {cfg.ptrSlack} (got {ptrSlack})", ptrSlack == cfg.ptrSlack),
-    ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + 128-hex B2M16 vk digest",
-      isLowerHex128 pins.vkB2m16Hex &&
+    ("hV7Key: decodeV7Key + CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + pinningOkV7 + v7MaxLogDegree + dual 128-hex B2M16 vk digests",
       match Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key pins.vkV7Bytes with
-      | some k =>
-        checkV7FriParams k.sys.fri &&
-        digest64Of (some pins.vkB2m16Hex) == k.vkDigest64.toBytes
+      | some k => checkV7KeyDecodedPin pins.vkV7Bytes k pins.vkB2m16Hex pins.vk64B2m16Hex
       | none => false),
     ("hroot: rootChecksFields8B",
       IxCCAiur.IxVM.CompiledChain.rootChecksFields8B pc.cert
         (Ix.Cert.IxVMBridge.callableIndexFast bc) entryIdx),
     ("package bytes = encoding of this link's per-chip certificate",
       Ix.Cert.ProgramBridge.checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes),
-    ("package BLAKE3 matches pins.pkgDigest",
-      pins.pkgDigest == (Blake3.Pure.hash pins.packageBytes).val),
+    ("package 128-hex B2M16 digest matches pins.pkgB2m16Hex",
+      digest64Of? (some pins.pkgB2m16Hex) == some (_root_.Address.b2m16Pure pins.packageBytes).hash),
     ("hDepthCap: groupedCallDepth ≤ natLimit",
       CertifiedBuild.checkGroupedCallDepthCap cfg.rowCap fnCount maxExpand inlineFuse u32D),
     ("hHfuel: checkStaticHfuelParametric",
       CertifiedBuild.checkStaticHfuelParametric inlineFuse cfg.rowCap cfg.fuelEraseMin
         fnCount maxExpand cfg.bindSlope cfg.bindSlack ptrSlope ptrSlack rom u32D constFold),
-    ("hBound: FrontendBindings.checkFrontendLinked",
-      IxCC.AiurBackend.FrontendBindings.checkFrontendLinked l),
-    ("hBoundSlopeSlack: (63 ≤ bindSlope ∧ 73 ≤ bindSlack) ∨ 136 ≤ bindSlack",
-      decide ((63 ≤ cfg.bindSlope ∧ 73 ≤ cfg.bindSlack) ∨ 136 ≤ cfg.bindSlack)) ]
+    ("hBound: FrontendBindings.checkFrontendLinkedB2M16 (B2M16-capable, zero blake3.*)",
+      IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16 l),
+    ("hBoundSlopeSlack: 1 ≤ bindSlack (O(1) B2M16/BytesPrim slack floor)",
+      decide (1 ≤ cfg.bindSlack)) ]
 
 /-- **Pure Protocol `v7` + 128-hex `B2M16` frontend link gate verdict.** -/
 def okV7 (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
@@ -361,5 +421,68 @@ def okV7 (cfg : Config) (fr : Driver.Front) (l : Driver.TypedLinked)
     (pins : PinsV7)
     (inlineFuse : Bool := false) (constFold : Bool := false) (u32D : Nat := 0) : Bool :=
   allHold (v7Checks cfg fr l pc ex pins inlineFuse constFold u32D)
+
+/-! ## Soundness & Concrete Non-Vacuity Controls (`checkV7KeyPin`) -/
+
+/-- Unpack every `CDHZ25`, `pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree`,
+forbidden-`MEMSEG`, and dual 128-hex `B2M16` digest invariant from `checkV7KeyDecodedPin = true`. -/
+theorem checkV7KeyDecodedPin_sound {vkV7Bytes : ByteArray}
+    {k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key} {vkB2m16Hex vk64B2m16Hex : String}
+    (h : checkV7KeyDecodedPin vkV7Bytes k vkB2m16Hex vk64B2m16Hex = true) :
+    checkV7FriParams k.sys.fri = true ∧
+    Ix.Cert.V7.meetsCdhz25Floor (friToV7Params k.sys.fri) = true ∧
+    MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+    k.sys.fri.logBlowup = 3 ∧
+    k.sys.fri.maxLogArity = 4 ∧
+    k.sys.fri.logFinalPolyLen = 8 ∧
+    187 ≤ k.sys.fri.numQueries ∧
+    k.sys.fri.queryPowBits = 28 ∧
+    k.sys.fri.commitPowBits = 0 ∧
+    MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+    MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+    Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+    k.sys.maxLogDegree = MultiStark.V7.PureVerifierV7.v7MaxLogDegree k.sys.fri.logBlowup false ∧
+    k.sys.maxLogDegree = 25 ∧
+    digest64Of? (some vkB2m16Hex) = some (_root_.Address.b2m16Pure vkV7Bytes).hash ∧
+    digest64Of? (some vk64B2m16Hex) = some k.vkDigest64.toBytes := by
+  unfold checkV7KeyDecodedPin at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hFri, hPinV7⟩, hAdmH⟩, hNoMemseg⟩, hMaxDegEq⟩, hFullDig⟩, hVk64Dig⟩ := h
+  have hFri' := hFri
+  unfold checkV7FriParams v7LogBlowup v7MaxLogArity v7LogFinalPolyLen
+    v7NumQueries v7QueryPowBits at hFri'
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hFri'
+  obtain ⟨⟨⟨⟨⟨hlb3, hmla4⟩, hlfp8⟩, hq187⟩, hqpow28⟩, hcpow0⟩ := hFri'
+  have hCdhz : Ix.Cert.V7.meetsCdhz25Floor (friToV7Params k.sys.fri) = true := by
+    unfold Ix.Cert.V7.meetsCdhz25Floor friToV7Params
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hCdhzFri : MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true := by
+    unfold MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri
+    simp [hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0]
+  have hMaxDeg25 : k.sys.maxLogDegree = 25 := by
+    rw [hMaxDegEq, hlb3]; rfl
+  exact ⟨hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+    hPinV7, hAdmH, hNoMemseg, hMaxDegEq, hMaxDeg25, hFullDig, hVk64Dig⟩
+
+-- Concrete non-vacuity and fail-closed controls on layout-8 `sampleValidV7FullVk`:
+private def sampleFrontendV7Vk : ByteArray :=
+  Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 187 1
+
+#guard checkV7KeyPin sampleFrontendV7Vk
+  (lowerHexOfBytes (_root_.Address.b2m16Pure sampleFrontendV7Vk).hash)
+  (lowerHexOfBytes (sampleFrontendV7Vk.extract 6 70)) == true
+#guard checkV7KeyPin sampleFrontendV7Vk
+  (lowerHexOfBytes (sampleFrontendV7Vk.extract 6 70))
+  (lowerHexOfBytes (sampleFrontendV7Vk.extract 6 70)) == false
+#guard checkV7KeyPin (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+  (lowerHexOfBytes (_root_.Address.b2m16Pure sampleFrontendV7Vk).hash)
+  (lowerHexOfBytes (sampleFrontendV7Vk.extract 6 70)) == false
+#guard checkV7KeyPin ByteArray.empty
+  (lowerHexOfBytes (_root_.Address.b2m16Pure sampleFrontendV7Vk).hash)
+  (lowerHexOfBytes (sampleFrontendV7Vk.extract 6 70)) == false
+
+/-- info: 'IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkV7KeyDecodedPin_sound
 
 end IxCC.AiurBackend.FrontendLinkGate

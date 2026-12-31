@@ -25,20 +25,31 @@ This module separates two distinct layers honestly:
      rejects** `.fast` (`false`, fail-closed) — never vacuously accepting an unpinned VK.
    - None of these retired `v6` theorems tack on unrelated Protocol `v7` `meets128BitPq` assertions.
 
-2. **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Option D2 `WHIR-ZK` (`F9 05`)
-   ROM HVZK Guarantee (`V7ZkRomHvzkGuarantee`, `v7ZkRomHvzkGuarantee_holds`):**
-   - Completely free of retired `v6` `Fp^3 + Salt32` theorems.
+2. **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Live Option D2 `WHIR-ZK` (`F9 05`)
+   Shipped Unindexed-Leaf ROM HVZK Guarantee (`V7ZkRomHvzkGuarantee`, `v7ZkRomHvzkGuarantee_holds`):**
+   - Completely free of retired `v6` `Fp^3 + Salt32` theorems AND completely free of the obsolete
+     `hwLo` hypothesis (which `verifyWhirZkWithWeightWith` violates whenever `msbCoord ≠ 0` or
+     `msbWeights ≠ 0`) and the indexed-leaf Merkle abstraction (`SaltedMerkleAns`).
    - Bundles:
      1. `F9 02 [0x00, 0x06]` tag binding to `SecurityLevel.qrom128HashOnly` (`ProverV7Zk.Bridge.f902_tag_binding`),
      2. `v7` ↔ `v7-zk` `BLAKE2b-512` 16-byte domain separation (`v7_absorb_squeeze_domains_disjoint`),
      3. Exact `64 B` (`Salt64`, `Fintype.card Salt64 = 2^512`) salt cardinality (`v7Zk_salt64_card`)
         and 512-bit union-bound floor (`hvzk_security_floor_320_bits`),
-     4. Genuine generic & contractive `CDHZ25` Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`)
-        ROM HVZK (`goldilocksExt5_v7Zk_hvzk_salt64`, `goldilocksExt5_v7Zk_lb3_hvzk_salt64`,
-        `goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64` — `tvDist = 0` algebraic + `≤ 1 / 2^355` 64B-salt hiding),
-     5. Option D2 `Hop 4` `v7-J` & `CDHZ25` `CertiWHIR` ZOOK MSB (`F9 05`, `m = 22`, `Salt64`)
-        HVZK (`exec_whir_zk_hvzk_hop4_v7J`, `exec_whir_zk_hvzk_hop4_cdhz25` — `tvDist = 0` + `≤ 1 / 2^356`),
+     4. All 3 shipped **unindexed-leaf** (`UnindexedSaltedAns`, `RO(payload || salt_64B)`) Protocol `v7-zk`
+        (`Fp5Model + Salt64 + Digest64`) ROM HVZK theorems (`goldilocksExt5_v7Zk_unindexed_hvzk_salt64`,
+        `goldilocksExt5_v7Zk_lb3_unindexed_hvzk_salt64`, `goldilocksExt5_v7Zk_lb4_ep1_unindexed_hvzk_salt64`
+        — `tvDist = 0` algebraic + `≤ 1 / 2^354` unindexed 64B-salt Merkle hiding),
+     5. All 8 live `F9 05` **`hwLo`-free unindexed-leaf** `verifyWhirZkWithWeightWith` HVZK theorems
+        for BOTH `m = 22` and shipped Option A `m_4 = 23`, BOTH `v7-J` and `CDHZ25`, and BOTH
+        `msbCoord ≠ 0` and `msbCoord = 0` (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_{v7J,cdhz25}{,_m23}`
+        and `exec_whir_zk_with_weight_msbZero_unindexed_hvzk_hop4_{v7J,cdhz25}{,_m23}`:
+        `tvDist = 0` on `SuffixKerSurj` / unconditionally at `msbCoord = 0`, bad-`evalPoint` &
+        expected algebraic `tvDist ≤ 1 / 2^315`, `Pr[ρ = 0] ≤ 1 / 2^319`, and unindexed 64B-salt
+        Merkle hiding `≤ 1 / 2^355` at `m = 22` / `≤ 1 / 2^354` at Option A `m_4 = 23`),
      6. `(Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true`.
+   - **Honest scope:** Covers the idealized ROM/algebraic HVZK security of the Pure-Lean Protocol
+     `v7-zk` and Option D2 `WHIR-ZK` (`verifyWhirZkWithWeightWith`) specifications; Rust/CUDA prover
+     code-level hiding and side-channel resistance remain outside the formal theorem.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, axioms strictly `⊆ [propext, Classical.choice, Quot.sound]`.
 -/
@@ -51,6 +62,7 @@ open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiF
 open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.V7 Cryptix.CertiFRI.P3.Exec
 open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Zk
 open Cryptix.Merkle.Blake2b8Way (Salt64)
+open Cryptix.CertiWHIR.WhirZkWithWeight
 open Cryptix.CertiWHIR.P3.WhirExt5Sound
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
@@ -412,23 +424,34 @@ theorem v6Fp3RomHvzkLegacyBundle_holds : V6Fp3RomHvzkLegacyBundle :=
       numLogupCols numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth
       opened leafRows openedRowsOf hOpenedMatch D hD
 
-/-- **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Option D2 `WHIR-ZK`
-(`F9 05`) ROM HVZK Guarantee** (zero retired `v6` `Fp^3 + Salt32` theorems):
+/-- **Genuine Protocol `v7-zk` (`Fp5Model + Salt64 (2^512) + Digest64`) & Live Option D2 `WHIR-ZK`
+(`F9 05`, `verifyWhirZkWithWeightWith`) Shipped Unindexed-Leaf ROM HVZK Guarantee**
+(zero retired `v6` `Fp^3 + Salt32` theorems, zero obsolete `hwLo` assumptions, 100% shipped
+`UnindexedSaltedAns` `RO(payload || salt_64B)` Merkle hiding):
 1. Canonical `F9 02 [0x00, 0x06]` tag binding to `SecurityLevel.qrom128HashOnly`;
 2. `BLAKE2b-512` `v7` ↔ `v7-zk` 16-byte domain separation (`d1.initState ≠ d2.initState`);
 3. Exact `64 B` (`Salt64`, `Fintype.card Salt64 = 2^512`) salt cardinality and 512-bit
    union-bound floor (`∀ nRo ≤ 2^128, unopened ≤ 2^64, nRo * unopened * 2^320 ≤ 2^512`);
-4. Generic Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
-   (`goldilocksExt5_v7Zk_hvzk_salt64`: `tvDist = 0` algebraic + `≤ N_RO * L_unopened / 2^512`);
+4. Generic shipped unindexed-leaf Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
+   (`goldilocksExt5_v7Zk_unindexed_hvzk_salt64`: `tvDist = 0` algebraic +
+   `≤ N_RO * L_unopened / 2^512 + L_unopened * (L_total - 1) / 2^512`);
 5. Contractive `CDHZ25` Protocol `v7-zk` inner `lb = 3` (`mla = 4, lfp = 8, q = 187`, `logN ≥ 13`)
-   ROM HVZK (`goldilocksExt5_v7Zk_lb3_hvzk_salt64`: `tvDist = 0` + `≤ 1 / 2^355` 64B-salt hiding);
+   shipped unindexed-leaf ROM HVZK (`goldilocksExt5_v7Zk_lb3_unindexed_hvzk_salt64`:
+   `tvDist = 0` + `≤ 1 / 2^354` 64B-salt hiding);
 6. Contractive `CDHZ25` Protocol `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`,
-   `logN ≥ 12`) ROM HVZK (`goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64`: `tvDist = 0` + `≤ 1 / 2^355`);
-7. Option D2 `Hop 4` `v7-J` `WHIR-ZK` (`F9 05`, `m = 22`, `Salt64`) base-field + full-`2N` HVZK
-   (`exec_whir_zk_hvzk_hop4_v7J`: `tvDist = 0` + `≤ 1 / 2^356` 64B-salt Merkle hiding);
-8. Option D2 `Hop 4` `CDHZ25` `WHIR-ZK` (`F9 05`, `m = 22`, `Salt64`) base-field + full-`2N` HVZK
-   (`exec_whir_zk_hvzk_hop4_cdhz25`: `tvDist = 0` + `≤ 1 / 2^356` 64B-salt Merkle hiding);
-9. `(Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true`. -/
+   `logN ≥ 12`) shipped unindexed-leaf ROM HVZK (`goldilocksExt5_v7Zk_lb4_ep1_unindexed_hvzk_salt64`:
+   `tvDist = 0` + `≤ 1 / 2^354`);
+7–10. Live `F9 05` `hwLo`-free unindexed `verifyWhirZkWithWeightWith` HVZK at `m = 22` for BOTH
+   `v7-J` and `CDHZ25`, BOTH `msbCoord ≠ 0` and `msbCoord = 0`
+   (`exec_whir_zk_with_weight{,_msbZero}_unindexed_hvzk_hop4_{v7J,cdhz25}`:
+   `tvDist = 0` on `SuffixKerSurj` / unconditionally at `msbCoord = 0`, bad-`evalPoint` & expected
+   algebraic `tvDist ≤ 1/2^315`, `Pr[ρ = 0] ≤ 1/2^319`, unindexed Merkle hiding `≤ 1/2^355`);
+11–14. Live `F9 05` `hwLo`-free unindexed `verifyWhirZkWithWeightWith` HVZK at shipped Option A
+   `m_4 = 23` for BOTH `v7-J` and `CDHZ25`, BOTH `msbCoord ≠ 0` and `msbCoord = 0`
+   (`exec_whir_zk_with_weight{,_msbZero}_unindexed_hvzk_hop4_{v7J,cdhz25}_m23`:
+   `tvDist = 0` on `SuffixKerSurj` / unconditionally at `msbCoord = 0`, bad-`evalPoint` & expected
+   algebraic `tvDist ≤ 1/2^315`, `Pr[ρ = 0] ≤ 1/2^319`, unindexed Merkle hiding `≤ 1/2^354`);
+15. `(Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true`. -/
 def V7ZkRomHvzkGuarantee : Prop :=
   (Ix.TagRegistry.ObjectTag.certifriV7_128Zk.wireBytes = [0xF9, 0x02] ∧
    Ix.TagRegistry.ObjectTag.certifriV7_128Zk.securityLevel? = some .qrom128HashOnly) ∧
@@ -437,7 +460,7 @@ def V7ZkRomHvzkGuarantee : Prop :=
   (Fintype.card Salt64 = 2 ^ 512 ∧
    ∀ {nRo unopened : Nat}, nRo ≤ 2 ^ 128 → unopened ≤ 2 ^ 64 →
     nRo * unopened * 2 ^ 320 ≤ zkSaltSpace) ∧
-  -- (4) Generic Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
+  -- (4) Generic shipped unindexed-leaf Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) ROM HVZK
   (∀ {P : V6ZkParams} {L_total N_RO : ℕ} {Row : Type} [DecidableEq Row]
       (pub : V6ZkPublic Fp5Model P) (ch : V6ZkChallenges Fp5Model P)
       (hB : P.BlindingOk ch.traceEvalSet.card ch.quotEvalSet.card) (_hch : ch.Ok)
@@ -447,13 +470,14 @@ def V7ZkRomHvzkGuarantee : Prop :=
       (_hOpenedMatch : ∀ (rand : V6ZkProverRand Fp5Model P) (i : {i : Fin L_total // i ∈ opened}),
         leafRows rand i.1 = openedRowsOf (v6ZkRealAlgProver pub ch w rand) i)
       (D : V6ZkView Fp5Model P ch L_total Row Salt64 Digest64 opened →
-        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+        OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
       (_hD : ∀ v, (D v).QueryBound N_RO),
       tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hB.1) = 0 ∧
-      |v6ZkRealGame pub ch w depth opened leafRows D -
-        v6ZkSimulator pub ch hB.1 depth opened openedRowsOf D| ≤
-        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512) ∧
-  -- (5) Contractive `v7-zk` inner `lb = 3` (`mla = 4, lfp = 8, q = 187`, `Salt64`) ROM HVZK
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hB.1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+          ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512) ∧
+  -- (5) Contractive `v7-zk` inner `lb = 3` (`mla = 4, lfp = 8, q = 187`) unindexed-leaf ROM HVZK
   (∀ (logTraceHeight : ℕ) (_hlogN : 13 ≤ logTraceHeight) (arities : List ℕ)
       (numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth : ℕ)
       (hq1 : 1 ≤ halfQuotientSlices)
@@ -482,17 +506,18 @@ def V7ZkRomHvzkGuarantee : Prop :=
       (D : V6ZkView Fp5Model (v7ZkLb3Params logTraceHeight arities
         numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch
         L_total Row Salt64 Digest64 opened →
-        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+        OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
       (_hD : ∀ v, (D v).QueryBound N_RO),
       tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
-      |v6ZkRealGame pub ch w depth opened leafRows D -
-        v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
-        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 ∧
-      (N_RO ≤ 2 ^ 128 → (Finset.univ \ opened).card ≤ 2 ^ 29 →
-        |v6ZkRealGame pub ch w depth opened leafRows D -
-          v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
-          1 / (2 : ℝ) ^ 355)) ∧
-  -- (6) Contractive `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`, `Salt64`) ROM HVZK
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+          ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512 ∧
+      (N_RO ≤ 2 ^ 128 → L_total ≤ 2 ^ 29 →
+        |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+          v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+          1 / (2 : ℝ) ^ 354)) ∧
+  -- (6) Contractive `v7-zk` Endpoint-1 `lb = 4` (`mla = 3, lfp = 8, q = 136`) unindexed-leaf ROM HVZK
   (∀ (logTraceHeight : ℕ) (_hlogN : 12 ≤ logTraceHeight) (arities : List ℕ)
       (numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth : ℕ)
       (hq1 : 1 ≤ halfQuotientSlices)
@@ -521,107 +546,328 @@ def V7ZkRomHvzkGuarantee : Prop :=
       (D : V6ZkView Fp5Model (v7ZkLb4Ep1Params logTraceHeight arities
         numMainCols numLogupCols numCircuits halfQuotientSlices randomizerWidth) ch
         L_total Row Salt64 Digest64 opened →
-        OracleComp (SaltedMerkleAns L_total Row Salt64 Digest64) Bool)
+        OracleComp (UnindexedSaltedAns Row Salt64 Digest64) Bool)
       (_hD : ∀ v, (D v).QueryBound N_RO),
       tvDist (v6ZkRealAlgProver pub ch w) (v6ZkAlgSimulator pub ch hq1) = 0 ∧
-      |v6ZkRealGame pub ch w depth opened leafRows D -
-        v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
-        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 ∧
-      (N_RO ≤ 2 ^ 128 → (Finset.univ \ opened).card ≤ 2 ^ 29 →
-        |v6ZkRealGame pub ch w depth opened leafRows D -
-          v6ZkSimulator pub ch hq1 depth opened openedRowsOf D| ≤
-          1 / (2 : ℝ) ^ 355)) ∧
-  -- (7) Option D2 `Hop 4` `v7-J` `WHIR-ZK` (`F9 05`, `Salt64`) HVZK (`tvDist = 0` + `≤ 1 / 2^356`)
+      |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+        v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+        (N_RO : ℝ) * ((Finset.univ \ opened).card : ℝ) / (2 : ℝ) ^ 512 +
+          ((Finset.univ \ opened).card : ℝ) * ((L_total - 1 : ℕ) : ℝ) / (2 : ℝ) ^ 512 ∧
+      (N_RO ≤ 2 ^ 128 → L_total ≤ 2 ^ 29 →
+        |v6ZkRealGameUnindexed pub ch w depth opened leafRows D -
+          v6ZkSimulatorUnindexed pub ch hq1 depth opened openedRowsOf D| ≤
+          1 / (2 : ℝ) ^ 354)) ∧
+  -- (7) Live `F9 05` `Hop 4` `v7-J` (`m = 22`, `msbCoord ≠ 0`) `hwLo`-free unindexed HVZK
   (∀ {RestView : Type} [Fintype RestView]
-      {N_RO : ℕ} {Row Digest : Type}
+      {S N_RO : ℕ} {Row Digest : Type}
       [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
-      (_hN : N_RO ≤ 2 ^ 128)
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
       (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
-      {xs : Fin 505 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 505, xs i ≠ 0)
-      {xsHalf : Fin 252 → GoldilocksField} (_hxsH : Function.Injective xsHalf)
-      (_hnzH : ∀ i : Fin 252, xsHalf i ≠ 0) (_hanti : ∀ i j : Fin 252, xsHalf i ≠ -xsHalf j)
-      (wTarget : Fin (2 * 2 ^ 22) → Fp5Model)
-      (_hwLo : ∀ j : Fin (2 * 2 ^ 22), 2 ^ 22 ≤ j.val → wTarget j = 0)
-      (tW γ : Fp5Model)
-      (_htW : tW = ∑ c : Fin 20, γ ^ c.val *
-        ∑ a : Fin (2 ^ 22), wTarget ⟨a.val, by omega⟩ * Fp5Model.embedHom (fs c a))
-      {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      {xs : Fin 504 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 504, xs i ≠ 0)
+      {msbCoord : Fp5Model} (_hmsb : msbCoord ≠ 0) (msbWeights : Fin S → Fp5Model)
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
       (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
       (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0) → Row)
       (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)))
       (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)
           Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
-        OracleComp (SaltedMerkleAns (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)
-          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
       (_hD : ∀ v, (D v).QueryBound N_RO),
-      tvDist
-        (Cryptix.CertiWHIR.WhirZk.realZkAlgebraicView Fp5Model.embedHom fs xs wTarget γ ρ round1ToR)
-        (Cryptix.CertiWHIR.WhirZk.fullZkAlgebraicView Fp5Model.embedHom xs wTarget tW γ ρ round1ToR) = 0 ∧
-      |realSaltedMerkleGame depth rows opened D -
-        idealSaltedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 356) ∧
-  -- (8) Option D2 `Hop 4` `CDHZ25` `WHIR-ZK` (`F9 05`, `Salt64`) HVZK (`tvDist = 0` + `≤ 1 / 2^356`)
+      let hSN : S ≤ 2 ^ 22 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 22)
+      (∀ evalPoint : Fin 22 → Fp5Model,
+        SuffixKerSurj Fp5Model.embedHom hSN xs (eqWeights evalPoint) →
+        tvDist
+          (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights (eqWeights evalPoint) msbCoord)
+            (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+          (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+            msbWeights γ ρ round1ToR) = 0) ∧
+      unifExpect (id : (Fin 22 → Fp5Model) → (Fin 22 → Fp5Model))
+        (fun evalPoint =>
+          tvDist
+            (realZkWithWeightView Fp5Model.embedHom fs xs
+              (eqHalfWeights (eqWeights evalPoint) msbCoord)
+              (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+            (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+              msbWeights γ ρ round1ToR)) ≤ 1 / (2 : ℝ) ^ 315 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 355) ∧
+  -- (8) Live `F9 05` `Hop 4` `v7-J` (`m = 22`, `msbCoord = 0`) `hwLo`-free unindexed HVZK
   (∀ {RestView : Type} [Fintype RestView]
-      {N_RO : ℕ} {Row Digest : Type}
+      {S N_RO : ℕ} {Row Digest : Type}
       [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
-      (_hN : N_RO ≤ 2 ^ 128)
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
       (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
-      {xs : Fin 513 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 513, xs i ≠ 0)
-      {xsHalf : Fin 256 → GoldilocksField} (_hxsH : Function.Injective xsHalf)
-      (_hnzH : ∀ i : Fin 256, xsHalf i ≠ 0) (_hanti : ∀ i j : Fin 256, xsHalf i ≠ -xsHalf j)
-      (wTarget : Fin (2 * 2 ^ 22) → Fp5Model)
-      (_hwLo : ∀ j : Fin (2 * 2 ^ 22), 2 ^ 22 ≤ j.val → wTarget j = 0)
-      (tW γ : Fp5Model)
-      (_htW : tW = ∑ c : Fin 20, γ ^ c.val *
-        ∑ a : Fin (2 ^ 22), wTarget ⟨a.val, by omega⟩ * Fp5Model.embedHom (fs c a))
-      {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      {xs : Fin 504 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 504, xs i ≠ 0)
+      (wEval : Fin (2 ^ 22) → Fp5Model) (msbWeights : Fin S → Fp5Model)
+      (targets : Fin 20 → Fp5Model)
+      (_htargets : ∀ c : Fin 20, targets c = ∑ a : Fin (2 ^ 22), wEval a * Fp5Model.embedHom (fs c a))
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4V7JParams .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 22 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 22)
+      tvDist
+        (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights wEval 0)
+          (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+        (simZkWithWeightMsbZeroView Fp5Model.embedHom hSN xs wEval msbWeights targets γ ρ
+          round1ToR) = 0 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 355) ∧
+  -- (9) Live `F9 05` `Hop 4` `CDHZ25` (`m = 22`, `msbCoord ≠ 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
+      {xs : Fin 512 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 512, xs i ≠ 0)
+      {msbCoord : Fp5Model} (_hmsb : msbCoord ≠ 0) (msbWeights : Fin S → Fp5Model)
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
       (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
       (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0) → Row)
       (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)))
       (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)
           Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
-        OracleComp (SaltedMerkleAns (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)
-          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
       (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 22 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 22)
+      (∀ evalPoint : Fin 22 → Fp5Model,
+        SuffixKerSurj Fp5Model.embedHom hSN xs (eqWeights evalPoint) →
+        tvDist
+          (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights (eqWeights evalPoint) msbCoord)
+            (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+          (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+            msbWeights γ ρ round1ToR) = 0) ∧
+      unifExpect (id : (Fin 22 → Fp5Model) → (Fin 22 → Fp5Model))
+        (fun evalPoint =>
+          tvDist
+            (realZkWithWeightView Fp5Model.embedHom fs xs
+              (eqHalfWeights (eqWeights evalPoint) msbCoord)
+              (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+            (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+              msbWeights γ ρ round1ToR)) ≤ 1 / (2 : ℝ) ^ 315 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 355) ∧
+  -- (10) Live `F9 05` `Hop 4` `CDHZ25` (`m = 22`, `msbCoord = 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 22) → GoldilocksField)
+      {xs : Fin 512 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 512, xs i ≠ 0)
+      (wEval : Fin (2 ^ 22) → Fp5Model) (msbWeights : Fin S → Fp5Model)
+      (targets : Fin 20 → Fp5Model)
+      (_htargets : ∀ c : Fin 20, targets c = ∑ a : Fin (2 ^ 22), wEval a * Fp5Model.embedHom (fs c a))
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 22) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ (Cryptix.CertiWHIR.hop4Cdhz25Params .zk).zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 22 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 22)
       tvDist
-        (Cryptix.CertiWHIR.WhirZk.realZkAlgebraicView Fp5Model.embedHom fs xs wTarget γ ρ round1ToR)
-        (Cryptix.CertiWHIR.WhirZk.fullZkAlgebraicView Fp5Model.embedHom xs wTarget tW γ ρ round1ToR) = 0 ∧
-      |realSaltedMerkleGame depth rows opened D -
-        idealSaltedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 356) ∧
+        (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights wEval 0)
+          (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+        (simZkWithWeightMsbZeroView Fp5Model.embedHom hSN xs wEval msbWeights targets γ ρ
+          round1ToR) = 0 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 355) ∧
+  -- (11) Live `F9 05` Option A `Hop 4` `v7-J` (`m_4 = 23`, `msbCoord ≠ 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 23) → GoldilocksField)
+      {xs : Fin 520 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 520, xs i ≠ 0)
+      {msbCoord : Fp5Model} (_hmsb : msbCoord ≠ 0) (msbWeights : Fin S → Fp5Model)
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 23) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 23 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 23)
+      (∀ evalPoint : Fin 23 → Fp5Model,
+        SuffixKerSurj Fp5Model.embedHom hSN xs (eqWeights evalPoint) →
+        tvDist
+          (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights (eqWeights evalPoint) msbCoord)
+            (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+          (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+            msbWeights γ ρ round1ToR) = 0) ∧
+      unifExpect (id : (Fin 23 → Fp5Model) → (Fin 23 → Fp5Model))
+        (fun evalPoint =>
+          tvDist
+            (realZkWithWeightView Fp5Model.embedHom fs xs
+              (eqHalfWeights (eqWeights evalPoint) msbCoord)
+              (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+            (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+              msbWeights γ ρ round1ToR)) ≤ 1 / (2 : ℝ) ^ 315 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 354) ∧
+  -- (12) Live `F9 05` Option A `Hop 4` `v7-J` (`m_4 = 23`, `msbCoord = 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 23) → GoldilocksField)
+      {xs : Fin 520 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 520, xs i ≠ 0)
+      (wEval : Fin (2 ^ 23) → Fp5Model) (msbWeights : Fin S → Fp5Model)
+      (targets : Fin 20 → Fp5Model)
+      (_htargets : ∀ c : Fin 20, targets c = ∑ a : Fin (2 ^ 23), wEval a * Fp5Model.embedHom (fs c a))
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 23) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ Cryptix.CertiWHIR.hop4V7JM23ZkParams.zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 23 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 23)
+      tvDist
+        (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights wEval 0)
+          (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+        (simZkWithWeightMsbZeroView Fp5Model.embedHom hSN xs wEval msbWeights targets γ ρ
+          round1ToR) = 0 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 354) ∧
+  -- (13) Live `F9 05` Option A `Hop 4` `CDHZ25` (`m_4 = 23`, `msbCoord ≠ 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 23) → GoldilocksField)
+      {xs : Fin 520 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 520, xs i ≠ 0)
+      {msbCoord : Fp5Model} (_hmsb : msbCoord ≠ 0) (msbWeights : Fin S → Fp5Model)
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 23) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 23 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 23)
+      (∀ evalPoint : Fin 23 → Fp5Model,
+        SuffixKerSurj Fp5Model.embedHom hSN xs (eqWeights evalPoint) →
+        tvDist
+          (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights (eqWeights evalPoint) msbCoord)
+            (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+          (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+            msbWeights γ ρ round1ToR) = 0) ∧
+      unifExpect (id : (Fin 23 → Fp5Model) → (Fin 23 → Fp5Model))
+        (fun evalPoint =>
+          tvDist
+            (realZkWithWeightView Fp5Model.embedHom fs xs
+              (eqHalfWeights (eqWeights evalPoint) msbCoord)
+              (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+            (simZkWithWeightMsbNeZeroView Fp5Model.embedHom hSN xs (eqWeights evalPoint) msbCoord
+              msbWeights γ ρ round1ToR)) ≤ 1 / (2 : ℝ) ^ 315 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 354) ∧
+  -- (14) Live `F9 05` Option A `Hop 4` `CDHZ25` (`m_4 = 23`, `msbCoord = 0`) `hwLo`-free unindexed HVZK
+  (∀ {RestView : Type} [Fintype RestView]
+      {S N_RO : ℕ} {Row Digest : Type}
+      [DecidableEq Row] [DecidableEq Digest] [Fintype Digest] [Nonempty Digest]
+      (hSb : S ≤ 2 ^ 11) (_hN : N_RO ≤ 2 ^ 128)
+      (fs : Fin 20 → Fin (2 ^ 23) → GoldilocksField)
+      {xs : Fin 520 → GoldilocksField} (_hxs : Function.Injective xs) (_hnz : ∀ i : Fin 520, xs i ≠ 0)
+      (wEval : Fin (2 ^ 23) → Fp5Model) (msbWeights : Fin S → Fp5Model)
+      (targets : Fin 20 → Fp5Model)
+      (_htargets : ∀ c : Fin 20, targets c = ∑ a : Fin (2 ^ 23), wEval a * Fp5Model.embedHom (fs c a))
+      (γ : Fp5Model) {ρ : Fp5Model} (_hρ : ρ ≠ 0)
+      (round1ToR : (Fin (2 * 2 ^ 23) → Fp5Model) → RestView)
+      (depth : ℕ) (rows : Fin (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0) → Row)
+      (opened : Finset (Fin (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0)))
+      (D : SaltedMerkleView (2 ^ Cryptix.CertiWHIR.hop4Cdhz25M23ZkParams.zkExtParams.roundLeaves 0)
+          Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest opened →
+        OracleComp (UnindexedSaltedAns Row Cryptix.CertiWHIR.WhirZk.Salt64 Digest) Bool)
+      (_hD : ∀ v, (D v).QueryBound N_RO),
+      let hSN : S ≤ 2 ^ 23 := le_trans hSb (by decide : 2 ^ 11 ≤ 2 ^ 23)
+      tvDist
+        (realZkWithWeightView Fp5Model.embedHom fs xs (eqHalfWeights wEval 0)
+          (msbSparseWeights hSN msbWeights) γ ρ round1ToR)
+        (simZkWithWeightMsbZeroView Fp5Model.embedHom hSN xs wEval msbWeights targets γ ρ
+          round1ToR) = 0 ∧
+      |realUnindexedMerkleGame depth rows opened D -
+        idealUnindexedMerkleGame depth opened (fun i => rows i.1) D| ≤ 1 / (2 : ℝ) ^ 354) ∧
   (Ep1ProfileSpec.ofProfile .zkWhir).meets128BitPq = true
 
-/-- Kernel-proved genuine Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) & Option D2
-`WHIR-ZK` (`F9 05`) ROM HVZK guarantee. -/
+/-- Kernel-proved genuine Protocol `v7-zk` (`Fp5Model + Salt64 + Digest64`) & live Option D2
+`WHIR-ZK` (`F9 05`, `verifyWhirZkWithWeightWith`) shipped unindexed-leaf ROM HVZK guarantee. -/
 theorem v7ZkRomHvzkGuarantee_holds : V7ZkRomHvzkGuarantee :=
   ⟨f902_tag_binding,
    v7_absorb_squeeze_domains_disjoint.2.1,
    ⟨v7Zk_salt64_card, fun hq hu => hvzk_security_floor_320_bits hq hu⟩,
    fun pub ch hB hch w depth opened leafRows openedRowsOf hOpenedMatch D hD =>
-     goldilocksExt5_v7Zk_hvzk_salt64 pub ch hB hch w depth opened leafRows openedRowsOf
+     goldilocksExt5_v7Zk_unindexed_hvzk_salt64 pub ch hB hch w depth opened leafRows openedRowsOf
        hOpenedMatch D hD,
    fun logTraceHeight hlogN arities numMainCols numLogupCols numCircuits halfQuotientSlices
        randomizerWidth hq1 _ _ _ _ pub ch hopen hch w depth opened leafRows openedRowsOf
        hOpenedMatch D hD =>
-     goldilocksExt5_v7Zk_lb3_hvzk_salt64 logTraceHeight hlogN arities numMainCols numLogupCols
-       numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth opened
-       leafRows openedRowsOf hOpenedMatch D hD,
+     goldilocksExt5_v7Zk_lb3_unindexed_hvzk_salt64 logTraceHeight hlogN arities numMainCols
+       numLogupCols numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth
+       opened leafRows openedRowsOf hOpenedMatch D hD,
    fun logTraceHeight hlogN arities numMainCols numLogupCols numCircuits halfQuotientSlices
        randomizerWidth hq1 _ _ _ _ pub ch hopen hch w depth opened leafRows openedRowsOf
        hOpenedMatch D hD =>
-     goldilocksExt5_v7Zk_lb4_ep1_hvzk_salt64 logTraceHeight hlogN arities numMainCols numLogupCols
-       numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth opened
-       leafRows openedRowsOf hOpenedMatch D hD,
+     goldilocksExt5_v7Zk_lb4_ep1_unindexed_hvzk_salt64 logTraceHeight hlogN arities numMainCols
+       numLogupCols numCircuits halfQuotientSlices randomizerWidth hq1 pub ch hopen hch w depth
+       opened leafRows openedRowsOf hOpenedMatch D hD,
    by
-     intro _ _ _ _ _ _ _ _ _ hN fs _ hxs hnz _ hxsH hnzH hanti wTarget hwLo tW γ htW _ hρ
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz _ hmsb msbWeights γ _ hρ
        round1ToR depth rows opened D hD
-     have h := exec_whir_zk_hvzk_hop4_v7J hN fs hxs hnz hxsH hnzH hanti wTarget hwLo tW γ htW hρ
-       round1ToR depth rows opened D hD
-     exact ⟨h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2⟩,
+     have h := exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J hSb hN fs hxs hnz hmsb msbWeights
+       γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩,
    by
-     intro _ _ _ _ _ _ _ _ _ hN fs _ hxs hnz _ hxsH hnzH hanti wTarget hwLo tW γ htW _ hρ
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz wEval msbWeights targets htargets γ _ hρ
        round1ToR depth rows opened D hD
-     have h := exec_whir_zk_hvzk_hop4_cdhz25 hN fs hxs hnz hxsH hnzH hanti wTarget hwLo tW γ htW
-       hρ round1ToR depth rows opened D hD
-     exact ⟨h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2⟩,
+     have h := exec_whir_zk_with_weight_msbZero_unindexed_hvzk_hop4_v7J hSb hN fs hxs hnz wEval
+       msbWeights targets htargets γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.1, h.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz _ hmsb msbWeights γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_unindexed_hvzk_hop4_cdhz25 hSb hN fs hxs hnz hmsb msbWeights
+       γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz wEval msbWeights targets htargets γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_msbZero_unindexed_hvzk_hop4_cdhz25 hSb hN fs hxs hnz wEval
+       msbWeights targets htargets γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.1, h.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz _ hmsb msbWeights γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23 hSb hN fs hxs hnz hmsb msbWeights
+       γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz wEval msbWeights targets htargets γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_msbZero_unindexed_hvzk_hop4_v7J_m23 hSb hN fs hxs hnz wEval
+       msbWeights targets htargets γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.1, h.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz _ hmsb msbWeights γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_unindexed_hvzk_hop4_cdhz25_m23 hSb hN fs hxs hnz hmsb msbWeights
+       γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩,
+   by
+     intro _ _ _ _ _ _ _ _ _ _ hSb hN fs _ hxs hnz wEval msbWeights targets htargets γ _ hρ
+       round1ToR depth rows opened D hD
+     have h := exec_whir_zk_with_weight_msbZero_unindexed_hvzk_hop4_cdhz25_m23 hSb hN fs hxs hnz wEval
+       msbWeights targets htargets γ hρ round1ToR depth rows opened D hD
+     exact ⟨h.2.2.2.1, h.2.2.2.2.2⟩,
    Ep1ProfileSpec.ep1Profile_all_meet_128pq .zkWhir⟩
 
 /-! ## 5. Parametric Historical Protocol `v6` (`Fp^3 + BLAKE3`) Closed EP-1 Soundness Theorem -/

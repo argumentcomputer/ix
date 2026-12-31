@@ -16,10 +16,20 @@ one linked program:
 - the live 29-binding `B2M16` gate (`StreamBindings.checkLinkedB2M16_29`, including
   `b2m16.compress64` and `ixvm.bytes.pack16_mod`, zero `blake3.*`),
 - the certified cutover checks (`strictOk`, theorem and driver forms),
-- the Pure Protocol `v7` per-chip build (`lb=3, Fp^5`), root checks (`rootChecksFields8B`),
-  128-hex `B2M16` root/allowlist/VK pins, and 40-chip vectorization pin metadata
-  (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`),
-- negative controls rejecting dropped bindings and invalid 128-hex `B2M16` pins.
+- the Pure Protocol `v7` per-chip metadata + 29-binding checks
+  (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`: `lb=3, Fp^5` per-chip build,
+  `rootChecksFields8B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
+  vectorization pin metadata — note that this per-chip check skips `VectorizedPlan`
+  construction and does NOT by itself run full `ShippedLinkGate.shippedV7LinkGate`),
+- when a Pure Protocol `v7` verifying-key blob is supplied via `--vk-v7 <path>` (or
+  `$IX_IXVM_VK_V7`, or an exported sibling `.vk` file next to the package / `tools/ixvm-c.vk`),
+  the **proved** `ShippedLinkGate.checkV7KeyPin` (`ShippedLinkGate.checkV7KeyPin_sound`),
+  verifying `decodeV7Key`, CDHZ25 FRI parameters (`lb=3, mla=4, lfp=8, q≥187, qpow=28, cpow=0`),
+  `pinningOkV7`, `admissibleHeightOkV7`, `v7MaxLogDegree = 25`, `!hasForbiddenMemseg`, and BOTH
+  128-hex `B2M16` digests (`ixvm-c` raw `.vk` bytes AND `ixvm-c-vk64` header `vkDigest64`),
+- positive and negative controls on `checkLinkedB2M16_29`, `isLowerHex128`, and
+  `ShippedLinkGate.checkV7KeyPin` (rejecting dropped bindings, short hex digests, conflated
+  `ixvm-c`/`ixvm-c-vk64` digests, sub-floor `q=186 < 187`, and empty VK bytes).
 
 It then emits all 29 linked FIR binding bodies, arities, and canonical 128-hex `B2M16`
 addresses for kernel reduction against `Scripts/CheckIxvmFir.lean.in`. -/
@@ -46,16 +56,66 @@ def shippedHotRowThreshold : Nat := 160000
 def shippedColdRowThreshold : Nat := 20000
 def shippedAutoGroupMaxMembers : Nat := 64
 
+private structure GateCliArgs where
+  vkV7Path? : Option String := none
+  positional : List String := []
+
+private def parseGateArgs : List String → GateCliArgs → Except String GateCliArgs
+  | [], acc => .ok acc
+  | "--vk-v7" :: p :: rest, acc =>
+    if acc.vkV7Path?.isSome then .error "duplicate --vk-v7 flag"
+    else parseGateArgs rest { acc with vkV7Path? := some p }
+  | ["--vk-v7"], _ => .error "missing path argument after --vk-v7"
+  | arg :: rest, acc =>
+    if arg.startsWith "--" then .error s!"unknown flag {arg}"
+    else parseGateArgs rest { acc with positional := acc.positional ++ [arg] }
+
+/-- Resolve the Pure Protocol `v7` verifying-key `.vk` path:
+1. If `--vk-v7 <path>` was passed, require that exact file (fail closed if absent).
+2. Else if `IX_IXVM_VK_V7` is set and non-empty, require that exact file (fail closed if absent).
+3. Else probe standard sibling/default paths (`<pkg>.vk`, `<pkg-stem>.vk`, `<pkg-dir>/ixvm-c.vk`,
+   `tools/ixvm-c.vk`) and return the first existing file, or `none` if absent. -/
+private def resolveVkV7Path (explicit? : Option String) (packagePath : String) :
+    IO (Option System.FilePath) := do
+  if let some p := explicit? then
+    let fp := System.FilePath.mk p
+    unless ← fp.pathExists do
+      throw <| IO.userError s!"--vk-v7 path does not exist: {p}"
+    return some fp
+  if let some p ← IO.getEnv "IX_IXVM_VK_V7" then
+    if !p.isEmpty then
+      let fp := System.FilePath.mk p
+      unless ← fp.pathExists do
+        throw <| IO.userError s!"IX_IXVM_VK_V7 path does not exist: {p}"
+      return some fp
+  let pkgFp := System.FilePath.mk packagePath
+  let stemVk : System.FilePath :=
+    if packagePath.endsWith ".ixa" then
+      System.FilePath.mk ((packagePath.dropEnd 4).toString ++ ".vk")
+    else
+      System.FilePath.mk (packagePath ++ ".vk")
+  let candidates : List System.FilePath := [
+    System.FilePath.mk (packagePath ++ ".vk"),
+    stemVk,
+    (pkgFp.parent.getD (System.FilePath.mk ".")) / "ixvm-c.vk",
+    System.FilePath.mk "tools/ixvm-c.vk"
+  ]
+  for cand in candidates do
+    if ← cand.pathExists then
+      return some cand
+  return none
+
 def main (args : List String) : IO UInt32 := do
+  let parsed ← IO.ofExcept (parseGateArgs args {})
   let (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath) ←
-    match args with
+    match parsed.positional with
     | [path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath] =>
       pure (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath)
     | [path, _eqPath, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath] =>
       pure (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath)
     | _ =>
-      throw <| IO.userError "expected closure, pin, template, output, PGO profile, \
-        bindings allowlist, package and key pin paths"
+      throw <| IO.userError "expected [--vk-v7 <IXVM-C.vk>] closure, pin, template, output, \
+        PGO profile, bindings allowlist, package and key pin paths"
   let pinText ← IO.FS.readFile pinPath
   let pin ← IO.ofExcept (Lean.Json.parse pinText)
   let bytes ← pinned pin path "closure_blake3"
@@ -80,12 +140,26 @@ def main (args : List String) : IO UInt32 := do
     {linked.lowered.program.functions.length} lowered functions, \
     {linked.boundFunIds.length} bound intrinsics, entry {linked.entry}"
   let fir := StructuredEntry.functionsOnly linked.firWork
-  -- Negative controls on the live 29-binding B2M16 check and 128-hex digest guard.
+  -- Positive & negative controls on the live 29-binding B2M16 check, 128-hex digest guard, and
+  -- the proved `ShippedLinkGate.checkV7KeyPin` gate (`ShippedLinkGate.checkV7KeyPin_sound`).
   if StreamBindings.checkLinkedB2M16_29 front.levels.src
       { linked with boundFunIds := linked.boundFunIds.tail } then
     throw <| IO.userError "29-binding B2M16 check accepted a missing bound function"
   if ShippedLinkGate.isLowerHex128 "deadbeef" then
     throw <| IO.userError "128-hex B2M16 digest validator accepted a short hex string"
+  unless ShippedLinkGate.checkV7KeyPin
+      ShippedLinkGate.sampleV7KeyBytes ShippedLinkGate.sampleV7KeysText "ixvm-c" do
+    throw <| IO.userError "checkV7KeyPin rejected valid layout-8 sample v7 verifying key"
+  if ShippedLinkGate.checkV7KeyPin
+      ShippedLinkGate.sampleV7KeyBytes ShippedLinkGate.sampleV7KeysTextConflated "ixvm-c" then
+    throw <| IO.userError "checkV7KeyPin accepted conflated ixvm-c / ixvm-c-vk64 digests"
+  if ShippedLinkGate.checkV7KeyPin
+      (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+      ShippedLinkGate.sampleV7KeysText "ixvm-c" then
+    throw <| IO.userError "checkV7KeyPin accepted sub-floor CDHZ25 queries (186 < 187)"
+  if ShippedLinkGate.checkV7KeyPin
+      ByteArray.empty ShippedLinkGate.sampleV7KeysText "ixvm-c" then
+    throw <| IO.userError "checkV7KeyPin accepted empty verifying-key bytes"
   -- Per-chip build under Pure Protocol v7 configuration (`lb=3`, quintic `Fp^5`).
   let entry := linked.entry
   let pCfg := ShippedLinkGate.v7PerChipConfig ci
@@ -110,10 +184,29 @@ def main (args : List String) : IO UInt32 := do
   for (name, ok) in results do
     IO.println s!"{name}: {ok}"
   unless ShippedLinkGate.allHold results do
-    IO.eprintln "shipped-link gate: a live Ix 0.6 v7/B2M16 hypothesis failed on the shipped link"
+    IO.eprintln "shipped-link gate: a live Ix 0.6 v7/B2M16 metadata/binding check failed on the shipped link"
     return 1
-  IO.println s!"Shipped-link gate (Pure v7 / 29-binding B2M16): all {results.length} checks hold \
-    across {fir.funList.length} FIR functions"
+  let vkV7Path? ← resolveVkV7Path parsed.vkV7Path? packagePath
+  match vkV7Path? with
+  | some vkFp =>
+    let vkV7Bytes ← IO.FS.readBinFile vkFp
+    let v7KeyOk := ShippedLinkGate.checkV7KeyPin vkV7Bytes pins.keysText "ixvm-c"
+    IO.println s!"hV7Key (proved ShippedLinkGate.checkV7KeyPin on {vkFp}: decodeV7Key + \
+      CDHZ25 lb=3 mla=4 lfp=8 q≥187 qpow=28 + pinningOkV7 + admissibleHeightOkV7 + \
+      v7MaxLogDegree=25 + !hasForbiddenMemseg + dual ixvm-c & ixvm-c-vk64 B2M16 pins): {v7KeyOk}"
+    unless v7KeyOk do
+      IO.eprintln s!"shipped-link gate: proved ShippedLinkGate.checkV7KeyPin failed on {vkFp}"
+      return 1
+    IO.println s!"Shipped-link gate mode: metadata+29-binding-B2M16 (v7LinkMetadataChecks) + \
+      proved checkV7KeyPin ({vkFp}) — all {results.length} metadata/binding checks + \
+      checkV7KeyPin hold across {fir.funList.length} FIR functions \
+      (per-chip build only; 40-chip VectorizedPlan check requires full shippedV7LinkGate)"
+  | none =>
+    IO.println s!"Shipped-link gate mode: metadata+29-binding-B2M16 ONLY \
+      (v7LinkMetadataChecks / okV7Metadata; no --vk-v7 / exported .vk file found) — \
+      all {results.length} metadata/binding checks hold across {fir.funList.length} FIR functions \
+      (note: proved checkV7KeyPin VK decode/dual-B2M16-pinning and 40-chip VectorizedPlan \
+      checks of full shippedV7LinkGate did NOT run)"
   let mut generated := ""
   let mut checked : List Nat := []
   for line in (← IO.FS.readFile template).splitOn "\n" do

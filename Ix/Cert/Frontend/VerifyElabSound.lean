@@ -170,11 +170,10 @@ def PostElabDefensesSpec
   checkDefense4ModuleSyntax elabEnv modStx = .ok () ∧
   (∀ p ∈ surfaceMatches.toList, checkDefense4SurfaceMatch elabEnv p.1 p.2 = .ok ()) ∧
   (∀ bundle, importBundle? = some bundle →
-    ∃ modIdx,
+    ∃ modIdx queries,
       buildModuleIndex modStx = .ok modIdx ∧
-      verifyElaboratedTcQueriesBound
-        (extractElaboratedTcQueries elabEnv modIdx importedTcNames)
-        bundle.manifest bundle.tcWitnesses = .ok ()) ∧
+      extractElaboratedTcQueries elabEnv modIdx importedTcNames = .ok queries ∧
+      verifyElaboratedTcQueriesBound queries bundle.manifest bundle.tcWitnesses = .ok ()) ∧
   checkDefense5NoSorryUnsafePartial elabEnv = .ok ()
 
 /-- Parsing, Pollack Defense 1, optional `syntaxAddr`, and kind-specific elaboration /
@@ -283,7 +282,7 @@ private theorem checkPostElabDefenses_ok
         checkDefense4SurfaceMatch elabEnv indName arms
       if let some bundle := importBundle? then
         let modIdx ← buildModuleIndex modStx
-        let queries := extractElaboratedTcQueries elabEnv modIdx importedTcNames
+        let queries ← extractElaboratedTcQueries elabEnv modIdx importedTcNames
         verifyElaboratedTcQueriesBound queries bundle.manifest bundle.tcWitnesses
       checkDefense5NoSorryUnsafePartial elabEnv) = .ok ()) :
     PostElabDefensesSpec modStx elabEnv importBundle? importedTcNames surfaceMatches := by
@@ -305,12 +304,13 @@ private theorem checkPostElabDefenses_ok
   | some bundle =>
     dsimp only at h2
     obtain ⟨modIdx, hmodIdx, h3⟩ := except_bind_ok h2
-    obtain ⟨_, htc, hd5⟩ := except_bind_ok h3
+    obtain ⟨queries, hqueries, h4⟩ := except_bind_ok h3
+    obtain ⟨_, htc, hd5⟩ := except_bind_ok h4
     refine ⟨hd4, hsurfAll, ?_, hd5⟩
     intro bundle' heq
     injection heq with hbeq
     subst hbeq
-    exact ⟨modIdx, hmodIdx, htc⟩
+    exact ⟨modIdx, queries, hmodIdx, hqueries, htc⟩
 
 private theorem verifyStandaloneElabStage_ok
     {ec : ElabClaimV1}
@@ -546,7 +546,10 @@ theorem verifyStandaloneElabV1_sound
       exact absurd h1 except_throw_bind_ne_ok
   | _ => exact absurd h1 except_throw_ne_ok
 
-/-- Strict `P0-2.5` unconditional context invariant enforced by `validatePairedContextV1`. -/
+/-- Strict `P0-2.5` unconditional context invariant enforced by `validatePairedContextV1`:
+    both `expectedSpec?` and `expectedBinding?` are ALWAYS required (even when
+    `importsAddr = some _`), and `ctx.binding` must additionally match `elabRes.roleTableDigest?`
+    whenever present. -/
 def PairedContextValid (ctx : ClaimContextV1) (assumptions : Option AddressV1)
     (elabRes : VerifiedElabV1) (expectedBinding? expectedSpec? : Option AddressV1)
     (allowedAxiomSets : Array AddressV1) : Prop :=
@@ -555,13 +558,10 @@ def PairedContextValid (ctx : ClaimContextV1) (assumptions : Option AddressV1)
   ctx.literalClass = false ∧
   (∀ ax, ctx.axioms = some ax → allowedAxiomSets.contains ax = true) ∧
   ctx.spec ≠ AddressV1.zero ∧
-  (∀ s, expectedSpec? = some s → ctx.spec = s) ∧
+  (∃ s, expectedSpec? = some s ∧ ctx.spec = s) ∧
   ctx.binding ≠ AddressV1.zero ∧
-  (elabRes.roleTableDigest? = none →
-    (∃ s, expectedSpec? = some s ∧ ctx.spec = s) ∧
-    (∃ b, expectedBinding? = some b ∧ ctx.binding = b)) ∧
-  (∀ rtDig, elabRes.roleTableDigest? = some rtDig → ctx.binding = rtDig) ∧
-  (∀ expBind, expectedBinding? = some expBind → ctx.binding = expBind)
+  (∃ b, expectedBinding? = some b ∧ ctx.binding = b) ∧
+  (∀ rtDig, elabRes.roleTableDigest? = some rtDig → ctx.binding = rtDig)
 
 theorem validatePairedContextV1_sound {ctx : ClaimContextV1} {assumptions : Option AddressV1}
     {elabRes : VerifiedElabV1} {expectedBinding? expectedSpec? : Option AddressV1}
@@ -600,81 +600,46 @@ theorem validatePairedContextV1_sound {ctx : ClaimContextV1} {assumptions : Opti
     · rw [ite_false_eq hsp0] at h
       have hSpecNe : ctx.spec ≠ AddressV1.zero := by
         intro heq; apply hsp0; rw [heq]; exact addressV1_beq_self AddressV1.zero
-      have hExpSpec : ∀ s, expectedSpec? = some s → ctx.spec = s := by
-        intro s hs
-        rw [hs] at h
-        dsimp only at h
-        by_cases he : (ctx.spec == s) = true
-        · exact addressV1_eq_of_beq he
-        · rw [ite_false_eq he] at h; exact absurd h except_throw_bind_ne_ok
-      rcases hsp' : expectedSpec? with _ | s
-      simp only [hsp'] at h
-      rotate_left
-      simp only [hsp'] at h
-      have he : (ctx.spec == s) = true := by
-        rw [hExpSpec s hsp']; exact addressV1_beq_self s
-      rw [ite_true_eq he] at h
-      all_goals (
-        by_cases hbd0 : (ctx.binding == AddressV1.zero) = true
-        · rw [ite_true_eq hbd0] at h; exact absurd h except_throw_bind_ne_ok
-        · rw [ite_false_eq hbd0] at h
-          have hBindNe : ctx.binding ≠ AddressV1.zero := by
-            intro heq; apply hbd0; rw [heq]; exact addressV1_beq_self AddressV1.zero
-          cases hrt' : elabRes.roleTableDigest? with
-          | none =>
-            simp only [hrt', Option.isNone_none, Option.isNone_some, Bool.true_and] at h
-            by_cases hunpin : (expectedBinding?.isNone || expectedSpec?.isNone) = true
-            · have hunpin' := hunpin
-              simp only [hsp', Option.isNone_none, Option.isNone_some] at hunpin'
-              rw [ite_true_eq hunpin'] at h
-              exact absurd h except_throw_bind_ne_ok
-            · have hunpin' := hunpin
-              simp only [hsp', Option.isNone_none, Option.isNone_some] at hunpin'
-              rw [ite_false_eq hunpin'] at h
-              have hbn : expectedBinding?.isNone = false := by
-                cases hb1 : expectedBinding?.isNone <;> simp [hb1] at hunpin ⊢
-              have hsn : expectedSpec?.isNone = false := by
-                cases hs1 : expectedSpec?.isNone <;> simp [hs1] at hunpin ⊢
-              cases hbd' : expectedBinding? with
-              | none => simp [hbd'] at hbn
-              | some b =>
-                simp only [hbd'] at h
-                by_cases hbeq : (ctx.binding == b) = true
-                · have hbEq : ctx.binding = b := addressV1_eq_of_beq hbeq
-                  have hspecSome : ∃ s, expectedSpec? = some s ∧ ctx.spec = s := by
-                    cases hs2 : expectedSpec? with
-                    | none => simp [hs2] at hsn
-                    | some s0 => exact ⟨s0, rfl, hExpSpec s0 hs2⟩
-                  rw [hsp'] at hspecSome hExpSpec
-                  refine ⟨rfl, hba, hlc, hax, hSpecNe, hExpSpec, hBindNe, ?_, ?_, ?_⟩
-                  · intro _
-                    exact ⟨hspecSome, ⟨b, rfl, hbEq⟩⟩
-                  · intro _ hne; rw [hrt'] at hne; cases hne
-                  · intro expBind heq; injection heq with hEq; subst hEq; exact hbEq
-                · rw [ite_false_eq hbeq] at h
-                  exact absurd h except_throw_bind_ne_ok
-          | some rtDig =>
-            simp only [hrt', Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
-            by_cases hrtEq : (ctx.binding == rtDig) = true
-            · rw [ite_true_eq hrtEq] at h
-              have hRtDig : ∀ rtDig', elabRes.roleTableDigest? = some rtDig' → ctx.binding = rtDig' := by
-                intro rtDig' heq
-                rw [hrt'] at heq
-                injection heq with hEq
-                subst hEq
-                exact addressV1_eq_of_beq hrtEq
-              have hExpBind : ∀ expBind, expectedBinding? = some expBind → ctx.binding = expBind := by
-                intro expBind hb
-                rw [hb] at h
-                dsimp only at h
-                by_cases he : (ctx.binding == expBind) = true
-                · exact addressV1_eq_of_beq he
-                · rw [ite_false_eq he] at h; exact absurd h except_throw_bind_ne_ok
-              rw [hsp'] at hExpSpec
-              refine ⟨rfl, hba, hlc, hax, hSpecNe, hExpSpec, hBindNe, ?_, hRtDig, hExpBind⟩
-              intro hne; rw [hrt'] at hne; cases hne
-            · rw [ite_false_eq hrtEq] at h
-              exact absurd h except_throw_bind_ne_ok))
+      cases hsp' : expectedSpec? with
+      | none =>
+        simp only [hsp'] at h; exact absurd h except_throw_ne_ok
+      | some expSpec =>
+        simp only [hsp'] at h
+        by_cases hspeq : (ctx.spec == expSpec) = true
+        · rw [ite_true_eq hspeq] at h
+          have hSpecEq : ctx.spec = expSpec := addressV1_eq_of_beq hspeq
+          by_cases hbd0 : (ctx.binding == AddressV1.zero) = true
+          · rw [ite_true_eq hbd0] at h; exact absurd h except_throw_bind_ne_ok
+          · rw [ite_false_eq hbd0] at h
+            have hBindNe : ctx.binding ≠ AddressV1.zero := by
+              intro heq; apply hbd0; rw [heq]; exact addressV1_beq_self AddressV1.zero
+            cases hbd' : expectedBinding? with
+            | none =>
+              simp only [hbd'] at h; exact absurd h except_throw_ne_ok
+            | some expBind =>
+              simp only [hbd'] at h
+              cases hrt' : elabRes.roleTableDigest? with
+              | none =>
+                simp only [hrt'] at h
+                by_cases hbeq : (ctx.binding == expBind) = true
+                · have hBindEq : ctx.binding = expBind := addressV1_eq_of_beq hbeq
+                  refine ⟨rfl, hba, hlc, hax, hSpecNe, ⟨expSpec, rfl, hSpecEq⟩,
+                    hBindNe, ⟨expBind, rfl, hBindEq⟩, ?_⟩
+                  intro _ hne; rw [hrt'] at hne; cases hne
+                · rw [ite_false_eq hbeq] at h; exact absurd h except_throw_bind_ne_ok
+              | some rtDig =>
+                simp only [hrt'] at h
+                by_cases hrtEq : (ctx.binding == rtDig) = true
+                · rw [ite_true_eq hrtEq] at h
+                  have hRtEq : ctx.binding = rtDig := addressV1_eq_of_beq hrtEq
+                  by_cases hbeq : (ctx.binding == expBind) = true
+                  · have hBindEq : ctx.binding = expBind := addressV1_eq_of_beq hbeq
+                    refine ⟨rfl, hba, hlc, hax, hSpecNe, ⟨expSpec, rfl, hSpecEq⟩,
+                      hBindNe, ⟨expBind, rfl, hBindEq⟩, ?_⟩
+                    intro rtDig' heq; rw [hrt'] at heq; injection heq with hEq; subst hEq; exact hRtEq
+                  · rw [ite_false_eq hbeq] at h; exact absurd h except_throw_bind_ne_ok
+                · rw [ite_false_eq hrtEq] at h; exact absurd h except_throw_bind_ne_ok
+        · rw [ite_false_eq hspeq] at h; exact absurd h except_throw_bind_ne_ok)
 
 /-- **`verifyElabProof_e2e_sound`** (`W5B2-R26-elab_proof_e2e` / `R26` `--elab-proof`):
 Strict unconditional `.release` capstone over `Ix.Frontend.VerifyElabV1.verifyPairedElabV1`.
@@ -811,10 +776,16 @@ theorem verifyPairedElabV1Pinned_sound
   refine ⟨hStandalone, htdec, ?_⟩
   rcases hcases with ⟨ctx, root, htc, hk, hout, hlink, hcv⟩ |
     ⟨ctx, constAddr, targetName, htc, hk, htn, hout, hlink, hcv⟩
-  · exact Or.inl ⟨ctx, root, htc, hk, hout, hlink,
-      hcv.2.2.2.2.2.1 expectedSpec rfl, hcv.2.2.2.2.2.2.2.2.2 expectedBinding rfl, hcv⟩
-  · exact Or.inr ⟨ctx, constAddr, targetName, htc, hk, htn, hout, hlink,
-      hcv.2.2.2.2.2.1 expectedSpec rfl, hcv.2.2.2.2.2.2.2.2.2 expectedBinding rfl, hcv⟩
+  · obtain ⟨s, hs, hcs⟩ := hcv.2.2.2.2.2.1
+    obtain ⟨b, hb, hcb⟩ := hcv.2.2.2.2.2.2.2.1
+    injection hs with hsEq
+    injection hb with hbEq
+    exact Or.inl ⟨ctx, root, htc, hk, hout, hlink, hsEq ▸ hcs, hbEq ▸ hcb, hcv⟩
+  · obtain ⟨s, hs, hcs⟩ := hcv.2.2.2.2.2.1
+    obtain ⟨b, hb, hcb⟩ := hcv.2.2.2.2.2.2.2.1
+    injection hs with hsEq
+    injection hb with hbEq
+    exact Or.inr ⟨ctx, constAddr, targetName, htc, hk, htn, hout, hlink, hsEq ▸ hcs, hbEq ▸ hcb, hcv⟩
 
 /-! ## Fail-Closed Separation / Negative-Control Theorems -/
 
@@ -843,6 +814,39 @@ theorem verifyStandaloneElabV1_rejects_exportsAddr
   rw [← hec, hexp] at hnone
   cases hnone
 
+/-- Fail-closed: omitting either `expectedBinding?` or `expectedSpec?` is NEVER accepted by
+`verifyPairedElabV1` (regardless of whether `importsAddr` is `none` or `some _`). -/
+theorem verifyPairedElabV1_rejects_unpinned
+    {elabClaimBytes targetClaimBytes srcBytes : ByteArray}
+    {importBundle? : Option ImportBundleV1}
+    {targetConstName? : Option Ix.Name}
+    {surfaceMatches : Array (Ix.Name × Array SurfaceMatchArm)}
+    {adviceMap : List (Ixon.Univ × Ixon.Univ)}
+    {maxMinor? : Option UInt8}
+    {expectedBinding? expectedSpec? : Option AddressV1}
+    {allowedAxiomSets : Array AddressV1}
+    {link : PairedElabLinkV1}
+    (hunpinned : expectedBinding? = none ∨ expectedSpec? = none) :
+    verifyPairedElabV1 elabClaimBytes targetClaimBytes srcBytes importBundle?
+      targetConstName? surfaceMatches adviceMap maxMinor?
+      expectedBinding? expectedSpec? allowedAxiomSets ≠ .ok link := by
+  intro hok
+  obtain ⟨_, _, hcases⟩ := verifyElabProof_e2e_sound hok
+  have hPinned :
+      (∃ s, expectedSpec? = some s) ∧ (∃ b, expectedBinding? = some b) := by
+    rcases hcases with ⟨_, _, _, _, _, _, hcv⟩ | ⟨_, _, _, _, _, _, _, _, hcv⟩
+    · obtain ⟨s, hs, _⟩ := hcv.2.2.2.2.2.1
+      obtain ⟨b, hb, _⟩ := hcv.2.2.2.2.2.2.2.1
+      exact ⟨⟨s, hs⟩, ⟨b, hb⟩⟩
+    · obtain ⟨s, hs, _⟩ := hcv.2.2.2.2.2.1
+      obtain ⟨b, hb, _⟩ := hcv.2.2.2.2.2.2.2.1
+      exact ⟨⟨s, hs⟩, ⟨b, hb⟩⟩
+  rcases hunpinned with hbn | hsn
+  · obtain ⟨_, ⟨b, hb⟩⟩ := hPinned
+    rw [hbn] at hb; cases hb
+  · obtain ⟨⟨s, hs⟩, _⟩ := hPinned
+    rw [hsn] at hs; cases hs
+
 /-- Fail-closed: when `ElabClaimV1.importsAddr = none`, omitting either `expectedBinding?`
 or `expectedSpec?` is NEVER accepted by `verifyPairedElabV1`. -/
 theorem verifyPairedElabV1_rejects_unpinned_noImports
@@ -856,35 +860,13 @@ theorem verifyPairedElabV1_rejects_unpinned_noImports
     {allowedAxiomSets : Array AddressV1}
     {link : PairedElabLinkV1}
     {ec : ElabClaimV1}
-    (hdec : Ix.ClaimV1.de elabClaimBytes maxMinor? = .ok (.elab ec))
-    (hnoimp : ec.importsAddr = none)
+    (_hdec : Ix.ClaimV1.de elabClaimBytes maxMinor? = .ok (.elab ec))
+    (_hnoimp : ec.importsAddr = none)
     (hunpinned : expectedBinding? = none ∨ expectedSpec? = none) :
     verifyPairedElabV1 elabClaimBytes targetClaimBytes srcBytes importBundle?
       targetConstName? surfaceMatches adviceMap maxMinor?
-      expectedBinding? expectedSpec? allowedAxiomSets ≠ .ok link := by
-  intro hok
-  obtain ⟨hStandalone, _, hcases⟩ := verifyElabProof_e2e_sound hok
-  have hdec' := hStandalone.1
-  rw [hdec] at hdec'
-  injection hdec' with hcl
-  injection hcl with hec
-  have hresNoImp : link.elabResult.claim.importsAddr = none := by
-    rw [← hec]; exact hnoimp
-  have hImpBranch := hStandalone.2.2.2.2.2.2.2.2
-  rw [hresNoImp] at hImpBranch
-  have hrtNone : link.elabResult.roleTableDigest? = none := hImpBranch.2.1
-  have hPinned :
-      (∃ s, expectedSpec? = some s) ∧ (∃ b, expectedBinding? = some b) := by
-    rcases hcases with ⟨_, _, _, _, _, _, hcv⟩ | ⟨_, _, _, _, _, _, _, _, hcv⟩
-    · obtain ⟨⟨s, hs, _⟩, ⟨b, hb, _⟩⟩ := hcv.2.2.2.2.2.2.2.1 hrtNone
-      exact ⟨⟨s, hs⟩, ⟨b, hb⟩⟩
-    · obtain ⟨⟨s, hs, _⟩, ⟨b, hb, _⟩⟩ := hcv.2.2.2.2.2.2.2.1 hrtNone
-      exact ⟨⟨s, hs⟩, ⟨b, hb⟩⟩
-  rcases hunpinned with hbn | hsn
-  · obtain ⟨_, ⟨b, hb⟩⟩ := hPinned
-    rw [hbn] at hb; cases hb
-  · obtain ⟨⟨s, hs⟩, _⟩ := hPinned
-    rw [hsn] at hs; cases hs
+      expectedBinding? expectedSpec? allowedAxiomSets ≠ .ok link :=
+  verifyPairedElabV1_rejects_unpinned hunpinned
 
 /-- Fail-closed (`P0-2.5`): a conditional target claim with non-empty assumptions (e.g.,
 self-assuming `A ⊢ A`) is NEVER accepted by `verifyPairedElabV1`. -/
@@ -977,6 +959,10 @@ theorem verifyPairedElabV1_rejects_bindingAssumed
 /-- info: 'Ix.Cert.Frontend.verifyStandaloneElabV1_rejects_exportsAddr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Frontend.verifyStandaloneElabV1_rejects_exportsAddr
+
+/-- info: 'Ix.Cert.Frontend.verifyPairedElabV1_rejects_unpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Frontend.verifyPairedElabV1_rejects_unpinned
 
 /-- info: 'Ix.Cert.Frontend.verifyPairedElabV1_rejects_unpinned_noImports' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

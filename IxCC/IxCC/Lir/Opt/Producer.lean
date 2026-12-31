@@ -213,10 +213,16 @@ def compactAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
   | some F =>
-      if F.defBound ≤ 2048 then (p, #[])
+      if F.defBound ≤ 4096 then (p, #[])
       else
-        let G := compactVRegs F
-        if G == F then (p, #[]) else inferredAtT p fi F G
+        let (G, pl) := compactFuncWithPlan F
+        if G == F then (p, #[])
+        else if !(G.checkShape p fi).toBool || !(G.checkSsa fi).toBool then (p, #[])
+        else if checkFuncWithPlan F G pl then
+          match setChecked p fi F G pl with
+          | some (cand, s) => if checkFuncWf cand fi then (cand, #[.step s]) else (p, #[])
+          | none => (p, #[])
+        else (p, #[])
 
 /-- `runPruneAt` with its step. -/
 def pruneAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -538,6 +544,25 @@ def versionOddLoopT : Nat → Src.NatSet → Program → Steps → Program × St
           | none => versionOddLoopT fuel (doneFns.insert fi) p acc
           | some (q, s) => versionOddLoopT fuel (doneFns.insert fi) q (acc ++ s)
 
+/-- Build the minimal `AvailRow` certificate for `Step.ifConv fi b`: try the empty availability
+map first (O(n), zero dataflow / `idoms` cost when all outer arm uses already appear in `b` or
+`F.params`), falling back to `encodeAvail F (computeAvail F)` only when needed. -/
+private def ifConvAvailRows (F : Func) (b : Label) : List AvailRow :=
+  let n := F.blocks.size
+  let emptyOk : Bool :=
+    match F.blocks[b]? with
+    | some blk =>
+        match blk.term with
+        | .br _ _ _ _ eT eF =>
+            match extractDiamondArm F b b 5 eT.target, extractDiamondArm F b b 5 eF.target with
+            | some armT, some armF =>
+                ifConvDiamondOkWith (Array.replicate n []) F b armT armF (nextFreshVReg F)
+            | _, _ => false
+        | _ => false
+    | none => false
+  if emptyOk then List.replicate n { runs := [] }
+  else encodeAvail F (computeAvail F)
+
 /-- `ifConvFuncLoop` with its steps. -/
 def ifConvFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
   | 0, p, _, acc => (p, acc)
@@ -548,22 +573,25 @@ def ifConvFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
           match findIfConvDiamondSite F with
           | none => (p, acc)
           | some b =>
-              let s := Step.ifConv fi b (encodeAvail F (computeAvail F))
+              let s := Step.ifConv fi b (ifConvAvailRows F b)
               match applyStep p s with
               | none => (p, acc)
-              | some p1 => ifConvFuncLoopT fuel p1 fi (acc.push (.step s))
+              | some p1 =>
+                  let (p2, sc) := compactAtT p1 fi
+                  ifConvFuncLoopT fuel p2 fi ((acc.push (.step s)) ++ sc)
 
 /-- `ifConvDiamondStep` with its steps; `none` when the step is rolled back. -/
 def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program × Steps) :=
-  let s := Step.ifConv fi b ((p.funcs[fi]?.map fun F => encodeAvail F (computeAvail F)).getD [])
+  let s := Step.ifConv fi b ((p.funcs[fi]?.map fun F => ifConvAvailRows F b).getD [])
   match applyStep p s with
   | none => none
   | some q0 =>
-      let (a1, s1) := ifConvFuncLoopT ifConvFuel q0 fi #[]
+      let (q0c, s0c) := compactAtT q0 fi
+      let (a1, s1) := ifConvFuncLoopT ifConvFuel q0c fi #[]
       let (b2, s4) := pruneLocalAtT a1 fi
       let (b3, s5) := mergeJumpOnlyAtT b2 fi
       let (q2, s6) := compactAtT b3 fi
-      if checkFuncWf q2 fi then some (q2, #[.step s] ++ s1 ++ s4 ++ s5 ++ s6)
+      if checkFuncWf q2 fi then some (q2, #[.step s] ++ s0c ++ s1 ++ s4 ++ s5 ++ s6)
       else none
 
 /-- Repeatedly run `ifConvDiamondStepT` on a single function `fi`, up to `fuel` iterations,
@@ -844,6 +872,77 @@ def mergeChecks (p : Program) (t : Trace) : Trace :=
         go ((applyStep cur' s).getD cur') [] ((acc ++ steps).push s) rest
   (go p [] #[] t).toList
 
+/-- Relabel function `fi` into RPO order (turning non-loop `Cfg → Lir` backward relays into
+forward jumps), then coalesce forward jumps and run local cleanup on loop/shrunk functions
+(with a second local+merge pass only when the first pass expanded blocks via guard hoisting,
+so 2-guard cold diamonds hoist both guards before `ifConv` without slowing compile time). -/
+def relabelAtT (p : Program) (fi : FunId) : Program × Steps :=
+  match p.funcs[fi]? with
+  | none => (p, #[])
+  | some F =>
+      if isTrivialStub F || F.blocks.size > 2000 then (p, #[])
+      else match findRpoRelabelPerm F with
+      | none => (p, #[])
+      | some perm =>
+          let s := Step.relabel fi perm
+          match applyStep p s with
+          | none => (p, #[])
+          | some q0 =>
+              if !checkFuncWf q0 fi then (p, #[])
+              else
+                let (q1, s1) := mergeJumpOnlyAtT q0 fi
+                let f1Size := (q1.funcs[fi]?.map (·.blocks.size)).getD 0
+                let needLocal :=
+                  q1 != q0 || (match q1.funcs[fi]? with | some F1 => hasBackEdge F1 | none => false)
+                let (q2, s2) :=
+                  if !needLocal then (q1, #[])
+                  else
+                    let (q1l, s1l) := localAtT q1 fi
+                    if q1l == q1 then (q1, s1l)
+                    else
+                      let f1lSize := (q1l.funcs[fi]?.map (·.blocks.size)).getD 0
+                      let (q1m, s1m) := mergeJumpOnlyAtT q1l fi
+                      if f1lSize > f1Size && f1lSize ≤ 800 then
+                        let (q2l, s2l) := localAtT q1m fi
+                        if q2l != q1m then
+                          let (q2m, s2m) := mergeJumpOnlyAtT q2l fi
+                          (q2m, s1l ++ s1m ++ s2l ++ s2m)
+                        else (q1m, s1l ++ s1m ++ s2l)
+                      else (q1m, s1l ++ s1m)
+                if checkFuncWf q2 fi then (q2, #[.step s] ++ s1 ++ s2)
+                else (q0, #[.step s])
+
+/-- Lightweight RPO relabel + structural forward-jump coalescing (no extra local pass), used
+after `postLoopStagesT` to collapse fake backward relays created by peeling/unrolling. -/
+def relabelCleanAtT (p : Program) (fi : FunId) : Program × Steps :=
+  match p.funcs[fi]? with
+  | none => (p, #[])
+  | some F =>
+      match findRpoRelabelPerm F with
+      | none => (p, #[])
+      | some perm =>
+          let s := Step.relabel fi perm
+          match applyStep p s with
+          | none => (p, #[])
+          | some q0 =>
+              if !checkFuncWf q0 fi then (p, #[])
+              else
+                let (q1, s1) := mergeJumpOnlyAtT q0 fi
+                if checkFuncWf q1 fi then (q1, #[.step s] ++ s1)
+                else (q0, #[.step s])
+
+/-- RPO block relabeling pass over all hot functions (`≤ 4000` blocks) with fake backward edges. -/
+def relabelPassT (p : Program) : Program × Steps :=
+  (hotFuncOrder p.funcs).foldl (init := (p, #[])) fun (cur, acc) fi =>
+    let (cur', ss) := relabelAtT cur fi
+    (cur', acc ++ ss)
+
+/-- Lightweight post-loop RPO relabel + jump-merge cleanup pass. -/
+def relabelCleanPassT (p : Program) : Program × Steps :=
+  (hotFuncOrder p.funcs).foldl (init := (p, #[])) fun (cur, acc) fi =>
+    let (cur', ss) := relabelCleanAtT cur fi
+    (cur', acc ++ ss)
+
 /-- **The traced optimiser** with its tier report: the stages of `Lir.Opt.run p deny`, returning the
 optimised program, the trace that `replayTrace` checks (consecutive validated replacements of a
 function merged by `mergeChecks`), and a `TierEntry` for every run of the local pipeline that was
@@ -857,14 +956,16 @@ def runTracedReport (p : Program) (deny : CopyDeny) : Program × Trace × List T
   let (p3, s3) := inlineHelpersLoopT deny helperInlineFuel .leaf p2 #[]
   let (p3t, s3t) := tailLoopPassT (List.range p.funcs.size) p3
   let (p4, s4) := versionOddLoopT versionOddFuel .leaf p3t #[]
-  let (p5, s5) := ifConvLoopT ifConvFuel .leaf p4 #[]
+  let (p4r, s4r) := relabelPassT p4
+  let (p5, s5) := ifConvLoopT ifConvFuel .leaf p4r #[]
   let (p6, s6) := inlineSelfLoopT selfInlineFuel .leaf .leaf p5 #[]
   let (p7, s7) := unrollLoopT unrollFuel .leaf p6 #[]
   let (p8, s8) := sinkLoadPassLoopT sinkLoadPassFuel .leaf p7 #[]
   let (p9, s9) := loopStagesT p8
   let (p10, s10) := postLoopStagesT (sameFuncs p8 p9) p9
-  let all := s1 ++ s1s ++ s1m ++ s1v ++ s2 ++ s3 ++ s3t ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10
-  (p10, mergeChecks p (all.filterMap PStep.step?).toList, (all.filterMap PStep.tier?).toList)
+  let (p10r, s10r) := relabelCleanPassT p10
+  let all := s1 ++ s1s ++ s1m ++ s1v ++ s2 ++ s3 ++ s3t ++ s4 ++ s4r ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10 ++ s10r
+  (p10r, mergeChecks p (all.filterMap PStep.step?).toList, (all.filterMap PStep.tier?).toList)
 
 /-- **The traced optimiser**: `runTracedReport` without the report. -/
 def runTraced (p : Program) (deny : CopyDeny) : Program × Trace :=

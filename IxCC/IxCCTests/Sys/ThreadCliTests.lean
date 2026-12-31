@@ -48,7 +48,7 @@ private def checkCond (failures : IO.Ref Nat) (label : String) (ok : Bool) (deta
     IO.eprintln s!"FAIL [{label}]: {detail}"
 
 private def dummyProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x5a⟩, by decide⟩
+  .ixir2 ⟨⟨Array.replicate 64 0x5a⟩, by decide⟩
 
 private def movI (r : GPR) (v : Nat) : X86.Instr := X86.Instr.mov .w64 r (.imm (UInt64.ofNat v))
 private def movR (d s : GPR) : X86.Instr := X86.Instr.mov .w64 d (.reg s)

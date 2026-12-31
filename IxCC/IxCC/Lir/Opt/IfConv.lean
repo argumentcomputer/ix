@@ -486,10 +486,10 @@ def ifConvDiamondSiteChecked (p : Program) (fi : FunId) (b : Label) : Program ×
 
 /-- Find a small pure/fail-guarded diamond branch inside a loop of `F` suitable for
 branchless if-conversion (including multi-parameter joins and narrow `.w8`/`.w16`/`.w32`/`.w64`
-pure ALU diamonds in medium-large loop functions up to 512 blocks). -/
+pure ALU diamonds in loop functions up to 1024 blocks). -/
 def findIfConvDiamondSite (F : Func) : Option Label :=
   let n := F.blocks.size
-  if n < 4 || n > 512 then none
+  if n < 4 || n > 1024 then none
   else
     let armHasMul (arm : DiamondArm) : Bool :=
       arm.steps.any fun st =>
@@ -542,8 +542,13 @@ def findIfConvDiamondSite (F : Func) : Option Label :=
       if loopCands.isEmpty then none
       else
         let off := nextFreshVReg F
-        let avail := computeAvail F
-        loopCands.findSome? fun (b, armT, armF) =>
-          if ifConvDiamondOkWith avail F b armT armF off then some b else none
+        let emptyAvail := Array.replicate n ([] : List VReg)
+        match loopCands.findSome? fun (b, armT, armF) =>
+            if ifConvDiamondOkWith emptyAvail F b armT armF off then some b else none with
+        | some b => some b
+        | none =>
+            let avail := computeAvail F
+            loopCands.findSome? fun (b, armT, armF) =>
+              if ifConvDiamondOkWith avail F b armT armF off then some b else none
 
 end IxCC.Lir.Opt

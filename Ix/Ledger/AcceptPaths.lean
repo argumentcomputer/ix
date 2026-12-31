@@ -452,10 +452,11 @@ structure LedgerSummary where
     theoremStatus := .partialProof
       ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound",
-       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_transparent_128",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction (all 9 production schedules, zero `NoLeafAlias`) and 128-bit PQ QROM-Q1 forgery bound; Hop-3 -> inner `aggregation-v7*` DAG/root extraction and fixed-trace commitment root remain open."
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 production schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and 128-bit PQ QROM-Q1 forgery bound (`exec_qrom_soundness_hop4_v7J_m23_transparent_128`); remaining Option D2 boundaries (`Hop3Rom` Phase 3 `hProgSound`, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, and queued Track B items: in-circuit `PcsFriExt5::assert_cdhz25_params`, framed `v7ClaimDigest64`, 512-bit `[Field; 16]` claim widening, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans`) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -473,9 +474,11 @@ structure LedgerSummary where
        "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedTiling2FastLb5_discharged",
        "Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2FastLb5Compiled_sound_pinnedVk_discharged",
        "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
+      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`, `verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`, and `exec_qrom_soundness_hop4_v7J_m23_transparent_128` (zero `¬ WhirVerDagPushOk` disjuncts across all 9 prod schedules), while remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, and queued Track B items) remain open; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -492,12 +495,14 @@ structure LedgerSummary where
     theoremStatus := .partialProof
       ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound",
-       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_zk_128",
-       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_hvzk_hop4_v7J",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk",
+       "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128",
+       "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have 128-bit PQ QROM-Q1 forgery bounds, Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction (all 9 schedules, zero `NoLeafAlias`), and genuine `Fp5Model + Salt64` ROM HVZK (`V7ZkRomHvzkGuarantee`); Hop-3 -> inner `aggregation-v7*` DAG/root extraction, fixed-trace commitment root, and Rust prover hiding remain open."
+      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have live `verifyWhirZkWithWeightWith` 128-bit PQ QROM-Q1 forgery bounds (`exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128`), Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 prod schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and `hwLo`-free shipped unindexed-leaf `Fp5Model + Salt64` ROM HVZK (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23`, `V7ZkRomHvzkGuarantee`); remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, Rust/CUDA prover hiding, and queued Track B items) remain open."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
@@ -709,7 +714,7 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R56"
     group := .ixOther
-    command := "ix compile F.lean [-o OUT] (and ix-compile; compileWritten_sound_live covers default flags: allowPartial = false, defaultRoles = true, binderData = .inline, proving unified post-compile/post-strip/WrittenBytesSpecAt/EnvWireEq closure; CLI pre-stage/writeAtomic, --binder-data off/post, --allow-partial, prepareCertified/canonInput Lean-kernel refinement, partial/unsafe outside logicalRoots, allowedAliases := none, and existential IxonAcceptsRef limits remain outside scope)"
+    command := "ix compile F.lean [-o OUT] (and ix-compile; compileWritten_sound_live covers the default `ix compile` path with allowPartial = false, defaultRoles = true, binderData = .inline, proving unified post-compile/post-strip/WrittenBytesSpecAt/EnvWireEq closure; non-default modes (`ix compile-export`, `ix validate-lean`, `BinderDataMode.post`, `--binder-data off`, `--allow-partial`), `RuntimeAudit` `unsafe` diagnostic/pointer/annotation helpers (`leanExprPtr`/`KernelAnnotate`), CLI pre-stage/writeAtomic, prepareCertified/canonInput Lean-kernel refinement, partial/unsafe outside logicalRoots, allowedAliases := none, and existential IxonAcceptsRef limits remain outside the proved path)"
     verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .release
     theoremStatus := .proved

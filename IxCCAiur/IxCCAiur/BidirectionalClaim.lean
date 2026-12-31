@@ -24,11 +24,12 @@ diagram into exact `↔` (`Iff`) equivalence theorems between Ix kernel denotati
 4. **Section 4**: Bidirectional `CompiledCert.TypedCert` corollaries (`ix_to_aiur_bidirectional_typedCert`,
    `_VSet`, `_artifact_VSet`, `_package_VSet` with `ArtifactBytesValid` / `Aiur.Artifact.package` BLAKE3 pin).
 5. **Section 5**: Concrete Goldilocks non-vacuity witnesses (`fib_bidirectional_source_goldilocks`,
-   `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`), and two
-   `CompiledCert.TypedCert` instances that are NOT non-vacuity witnesses
-   (`fib_bidirectional_typedCert_goldilocks`, `fib_5_bidirectional_typedCert_goldilocks`): both take
-   `hRefRefl : ∀ r : Modules.Ref, (r == r) = true`, which no declaration proves (`Modules.Ref`
-   derives `BEq` on a nested inductive; see the note in `IxCCAiur.FibCert`).
+   `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`), and two concrete
+   `CompiledCert.TypedCert` instances (`fib_bidirectional_typedCert_goldilocks`,
+   `fib_5_bidirectional_typedCert_goldilocks`): IX-62 is closed via `Aiur.Modules.Ref.beq_refl`
+   (`LawfulBEq Aiur.Modules.Ref`), so neither theorem takes `hRefRefl` (they remain parameterized
+   only by the canonical `.ixa` package bytes `bytes`/`hBytes` and the `2 ^ 39` row-count bound
+   `hrows`).
 6. **Section 6**: `#guard_msgs in #print axioms` fences pinning all 20 flagship theorems strictly to
    `[propext, Classical.choice, Quot.sound]`.
 
@@ -1618,7 +1619,7 @@ private theorem fibDcfg_maxSccHeight_zero {rom : WireROM GF} {m : Circuit.Messag
   | cons _ _ ih1 ih2 => simp [Depth.forestMaxSccHeight, ih1, ih2]
 
 /-- **100% UNCONDITIONAL Concrete Goldilocks Bidirectional Witness for `K1.fib` (`S8-01`)**:
-ZERO compiler, world, `prepared`, `tcert`, or `hRefRefl` hypotheses! For every `x y : Nat`
+ZERO compiler, world, `prepared`, or `tcert` hypotheses! For every `x y : Nat`
 within the 56-bit Goldilocks range (`x < natLimit`, `y < natLimit`, `K1.fib x < natLimit`)
 and finite derivation node-count bound on `fibPhysicalMod`,
 **`y = K1.fib x ↔ CheckMemoAcceptsFibSource x y`**! -/
@@ -1777,63 +1778,61 @@ private theorem fib_typedCert_iff_of_fwd_bwd
 instantiates `CheckMemoAcceptsNat` on `FibCert.fibTypedCert` (with `S8-05` canonical package
 bytes `bytes` and `encodeCheckedPlan` proof `hBytes`). -/
 theorem fib_bidirectional_typedCert_goldilocks
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
     (bytes : ByteArray)
-    (hBytes : CompiledCert.encodeCheckedPlan (FibCert.fibCompiled hRefRefl)
-      (FibCert.fibPhysical hRefRefl) FibCert.fibDcfg FibCert.fibMeasures
-      (FibCert.fibPlan hRefRefl) = .ok bytes)
+    (hBytes : CompiledCert.encodeCheckedPlan FibCert.fibCompiled
+      FibCert.fibPhysical FibCert.fibDcfg FibCert.fibMeasures
+      FibCert.fibPlan = .ok bytes)
     {x y : Nat} (hx : x < natLimit) (hy : y < natLimit) (hfib : K1.fib x < natLimit)
     (hrows : ∀ rom root,
-      (∃ rows, (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
+      (∃ rows, (FibCert.fibTypedCert bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
       ∃ rows, rows.length ≤ 2 ^ 39 ∧
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
+        (FibCert.fibTypedCert bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
     y = K1.fib x ↔
-      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [x] y :=
+      CheckMemoAcceptsNat (FibCert.fibTypedCert bytes hBytes).compiled
+        (FibCert.fibTypedCert bytes hBytes).physical
+        (FibCert.fibTypedCert bytes hBytes).plan
+        (FibCert.fibTypedCert bytes hBytes).entry (2 ^ 39) [x] y :=
   fib_typedCert_iff_of_fwd_bwd
-    (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-    (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-    (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-    (FibCert.fibTypedCert hRefRefl bytes hBytes).entry hx hy
+    (FibCert.fibTypedCert bytes hBytes).compiled
+    (FibCert.fibTypedCert bytes hBytes).physical
+    (FibCert.fibTypedCert bytes hBytes).plan
+    (FibCert.fibTypedCert bytes hBytes).entry hx hy
     (Eq.mp (congrArg (fun s =>
-        (FibCert.fibPrepared hRefRefl).find? s =
-          some (FibCert.fibTypedCert hRefRefl bytes hBytes).entry)
+        FibCert.fibPrepared.find? s =
+          some (FibCert.fibTypedCert bytes hBytes).entry)
       (by decide +kernel : qualified (entryName 0) = "Prog::main0").symm)
-      (FibCert.fibTypedCert hRefRefl bytes hBytes).selected)
-    hrows (FibCert.fib_typed_forward_checkMemo_of_K1_fib hRefRefl x hfib)
-    (FibCert.fib_concrete_typedCert_backward_eq_K1_fib hRefRefl)
+      (FibCert.fibTypedCert bytes hBytes).selected)
+    hrows (FibCert.fib_typed_forward_checkMemo_of_K1_fib x hfib)
+    FibCert.fib_concrete_typedCert_backward_eq_K1_fib
 
 /-- Concrete `K1.fib 5 = 5` witness for `FibCert.fibTypedCert`. -/
 theorem fib_5_bidirectional_typedCert_goldilocks
-    (hRefRefl : ∀ r : Modules.Ref, (r == r) = true)
     (bytes : ByteArray)
-    (hBytes : CompiledCert.encodeCheckedPlan (FibCert.fibCompiled hRefRefl)
-      (FibCert.fibPhysical hRefRefl) FibCert.fibDcfg FibCert.fibMeasures
-      (FibCert.fibPlan hRefRefl) = .ok bytes)
+    (hBytes : CompiledCert.encodeCheckedPlan FibCert.fibCompiled
+      FibCert.fibPhysical FibCert.fibDcfg FibCert.fibMeasures
+      FibCert.fibPlan = .ok bytes)
     (hrows : ∀ rom root,
-      (∃ rows, (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
+      (∃ rows, (FibCert.fibTypedCert bytes hBytes).plan.checkMemo rom root rows = .ok ()) →
       ∃ rows, rows.length ≤ 2 ^ 39 ∧
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
+        (FibCert.fibTypedCert bytes hBytes).plan.checkMemo rom root rows = .ok ()) :
     (∀ y < natLimit, y = 5 ↔
-        CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-          (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-          (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-          (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y) ∧
-      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] 5 :=
+        CheckMemoAcceptsNat (FibCert.fibTypedCert bytes hBytes).compiled
+          (FibCert.fibTypedCert bytes hBytes).physical
+          (FibCert.fibTypedCert bytes hBytes).plan
+          (FibCert.fibTypedCert bytes hBytes).entry (2 ^ 39) [5] y) ∧
+      CheckMemoAcceptsNat (FibCert.fibTypedCert bytes hBytes).compiled
+        (FibCert.fibTypedCert bytes hBytes).physical
+        (FibCert.fibTypedCert bytes hBytes).plan
+        (FibCert.fibTypedCert bytes hBytes).entry (2 ^ 39) [5] 5 :=
   have hx5 : 5 < natLimit := by decide
   have hfib5 : K1.fib 5 = 5 := rfl
   have hiff : ∀ y < natLimit, y = 5 ↔
-      CheckMemoAcceptsNat (FibCert.fibTypedCert hRefRefl bytes hBytes).compiled
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).physical
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).plan
-        (FibCert.fibTypedCert hRefRefl bytes hBytes).entry (2 ^ 39) [5] y := fun y hy =>
+      CheckMemoAcceptsNat (FibCert.fibTypedCert bytes hBytes).compiled
+        (FibCert.fibTypedCert bytes hBytes).physical
+        (FibCert.fibTypedCert bytes hBytes).plan
+        (FibCert.fibTypedCert bytes hBytes).entry (2 ^ 39) [5] y := fun y hy =>
     Iff.trans (by simp only [hfib5])
-      (fib_bidirectional_typedCert_goldilocks hRefRefl bytes hBytes (x := 5) (y := y)
+      (fib_bidirectional_typedCert_goldilocks bytes hBytes (x := 5) (y := y)
         hx5 hy (by rw [hfib5]; exact hx5) hrows)
   ⟨hiff, (hiff 5 hx5).mp rfl⟩
 

@@ -782,6 +782,7 @@ private theorem stepInstT_congr {c₁ c₂ : Ctx}
     (hrbp : c₁.env.allowRbp = c₂.env.allowRbp)
     (hslots : c₁.numSlots = c₂.numSlots)
     (hstack : c₁.stackParams = c₂.stackParams)
+    (hexterns : c₁.externs = c₂.externs)
     (a : Tracked) (inst : Xv.Inst VReg) (ls : List Xv.Loc)
     (hclob : ∀ g args rets, inst = .call g args rets → c₁.env.clobbers g = c₂.env.clobbers g) :
     stepInstT c₁ a inst ls = stepInstT c₂ a inst ls := by
@@ -789,6 +790,7 @@ private theorem stepInstT_congr {c₁ c₂ : Ctx}
   | call g args rets =>
       have hg := hclob g args rets rfl
       simp only [stepInstT, hg]
+  | externCall _ _ _ => simp only [stepInstT, hexterns]
   | move _ _ => simp only [stepInstT, stepOperandsT_congr hrbp hslots hstack]
   | zero _ => simp only [stepInstT, stepOperandsT_congr hrbp hslots hstack]
   | vec16 _ _ _ _ => simp only [stepInstT, stepOperandsT_congr hrbp hslots hstack]
@@ -800,7 +802,8 @@ private theorem stepInstT_congr {c₁ c₂ : Ctx}
 private theorem walkBodyT_congr {c₁ c₂ : Ctx}
     (hrbp : c₁.env.allowRbp = c₂.env.allowRbp)
     (hslots : c₁.numSlots = c₂.numSlots)
-    (hstack : c₁.stackParams = c₂.stackParams) :
+    (hstack : c₁.stackParams = c₂.stackParams)
+    (hexterns : c₁.externs = c₂.externs) :
     ∀ (a : Tracked) (body : List (Xv.Inst VReg)) (locs : List (List Xv.Loc))
       (es : List (Nat × Xv.Alloc.Edit)) (i : Nat),
       (∀ inst ∈ body, ∀ g args rets, inst = .call g args rets → c₁.env.clobbers g = c₂.env.clobbers g) →
@@ -810,37 +813,37 @@ private theorem walkBodyT_congr {c₁ c₂ : Ctx}
   | _, _ :: _, [], _, _, _ => rfl
   | a, inst :: insts, ls :: lss, es, i, hclob => by
       simp only [walkBodyT, stepEditsT_congr hrbp hslots hstack]
-      have hi : stepInstT c₁ (a) inst ls = stepInstT c₂ (a) inst ls :=
-        stepInstT_congr hrbp hslots hstack _ inst ls (hclob inst (List.mem_cons_self))
       cases stepEditsT c₂ a (Xv.Alloc.takeAt i es).1 with
       | error _ => rfl
       | ok a1 =>
           simp only [bind, Except.bind, Except.mapError]
-          have hi1 := stepInstT_congr hrbp hslots hstack a1 inst ls (hclob inst List.mem_cons_self)
+          have hi1 := stepInstT_congr hrbp hslots hstack hexterns a1 inst ls (hclob inst List.mem_cons_self)
           rw [hi1]
           cases stepInstT c₂ a1 inst ls with
           | error _ => rfl
           | ok a2 =>
-              exact walkBodyT_congr hrbp hslots hstack a2 insts lss (Xv.Alloc.takeAt i es).2 (i + 1)
+              exact walkBodyT_congr hrbp hslots hstack hexterns a2 insts lss (Xv.Alloc.takeAt i es).2 (i + 1)
                 fun inst' hmem => hclob inst' (List.mem_cons_of_mem _ hmem)
 
 private theorem checkBlock_congr {c₁ c₂ : Ctx}
     (hrbp : c₁.env.allowRbp = c₂.env.allowRbp)
     (hslots : c₁.numSlots = c₂.numSlots)
     (hstack : c₁.stackParams = c₂.stackParams)
+    (hexterns : c₁.externs = c₂.externs)
     (info : BlockInfo) (b : Xv.Block VReg) (o : Xv.Alloc.BlockOut)
     (hclob : ∀ inst ∈ b.body.toList, ∀ g args rets, inst = .call g args rets →
       c₁.env.clobbers g = c₂.env.clobbers g) :
     checkBlock c₁ info b o = checkBlock c₂ info b o := by
   unfold checkBlock
   dsimp only
-  rw [walkBodyT_congr hrbp hslots hstack _ _ _ _ _ hclob]
+  rw [walkBodyT_congr hrbp hslots hstack hexterns _ _ _ _ _ hclob]
   simp only [stepEditsT_congr hrbp hslots hstack, stepTermT_congr hrbp hslots hstack]
 
 private theorem checkBlocks_congr {c₁ c₂ : Ctx}
     (hrbp : c₁.env.allowRbp = c₂.env.allowRbp)
     (hslots : c₁.numSlots = c₂.numSlots)
     (hstack : c₁.stackParams = c₂.stackParams)
+    (hexterns : c₁.externs = c₂.externs)
     (fi : Nat) (info : BlockInfo) :
     ∀ (bs : List (Xv.Block VReg)) (os : List Xv.Alloc.BlockOut) (l : Nat),
       (∀ b ∈ bs, ∀ inst ∈ b.body.toList, ∀ g args rets, inst = .call g args rets →
@@ -851,12 +854,12 @@ private theorem checkBlocks_congr {c₁ c₂ : Ctx}
   | _ :: _, [], _, _ => rfl
   | b :: bs, o :: os, l, hclob => by
       simp only [checkBlocks]
-      rw [checkBlock_congr hrbp hslots hstack info b o (hclob b List.mem_cons_self)]
+      rw [checkBlock_congr hrbp hslots hstack hexterns info b o (hclob b List.mem_cons_self)]
       cases checkBlock c₂ info b o with
       | error _ => rfl
       | ok u =>
           cases u
-          exact checkBlocks_congr hrbp hslots hstack fi info bs os (l + 1)
+          exact checkBlocks_congr hrbp hslots hstack hexterns fi info bs os (l + 1)
             fun b' hb => hclob b' (List.mem_cons_of_mem _ hb)
 
 /-- `Xv.Validate.func` depends on `env` only through `env.allowRbp` and
@@ -878,7 +881,7 @@ theorem validateFunc_env_congr {env₁ env₂ : Xv.Xl.Env} {fi : Nat} {f : Xv.Fu
     exact ⟨inst, hinst, by rw [heq]⟩
   have hcb := checkBlocks_congr (c₁ := { env := env₁, numSlots := o.numSlots, stackParams := f.params.length - Xv.Xl.nArgRegs })
     (c₂ := { env := env₂, numSlots := o.numSlots, stackParams := f.params.length - Xv.Xl.nArgRegs })
-    hrbp rfl rfl fi (blockInfo f.blocks.toList o.blocks) f.blocks.toList o.blocks 0 hclob'
+    hrbp rfl rfl rfl fi (blockInfo f.blocks.toList o.blocks) f.blocks.toList o.blocks 0 hclob'
   simp only [hcb]
 
 private theorem checkBlocks_fn_irrel (c : Ctx) (fi : Nat) (info : BlockInfo) :
@@ -1146,12 +1149,12 @@ private theorem extractSelect_eq_select (env : Xv.Xl.Env) (lir : Lir.Program)
 
 /-- Phase 2 (Validate): given successful selection, `checkValidateUnits` matches
 `Xv.Validate.program.go` identically. -/
-private theorem checkValidateUnits_eq_go (env : Xv.Xl.Env) :
+private theorem checkValidateUnits_eq_go (env : Xv.Xl.Env) (p : Xv.VProgram) (hp : p.externs = #[]) :
     ∀ (fs : List Lir.Func) (xvs : List (Xv.Func VReg))
       (os : List Xv.Alloc.Output) (fls : List Xv.Stacking.FrameLayout) (i : Nat),
       extractSelect (checkAllUnits env (zipFuncInputs fs os fls)) i = .ok xvs →
       checkValidateUnits (checkAllUnits env (zipFuncInputs fs os fls)) (i + os.length) i =
-        Xv.Validate.program.go env xvs os i
+        Xv.Validate.program.go env p xvs os i
   | [], xvs, os, fls, i, hsel => by
       simp only [zipFuncInputs, checkAllUnits, List.map_nil, extractSelect, Except.ok.injEq] at hsel
       subst hsel
@@ -1187,13 +1190,13 @@ private theorem checkValidateUnits_eq_go (env : Xv.Xl.Env) :
               | cons o os' =>
                   have hlen : i + (o :: os').length = (i + 1) + os'.length := by
                     simp only [List.length_cons]; omega
-                  simp only [List.head?_cons, List.tail_cons, Xv.Validate.program.go, bind, Except.bind]
+                  simp only [List.head?_cons, List.tail_cons, Xv.Validate.program.go, hp, bind, Except.bind]
                   rw [validateFunc_fn_irrel env i xv o]
                   cases hv : Xv.Validate.func env 0 xv o with
                   | error e => rfl
                   | ok u =>
                       cases u
-                      have hih := checkValidateUnits_eq_go env rest xvs' os' fls.tail (i + 1) hrest
+                      have hih := checkValidateUnits_eq_go env p hp rest xvs' os' fls.tail (i + 1) hrest
                       rw [hlen]
                       cases Xv.Alloc.apply xv o with
                       | error msg => exact hih
@@ -1327,18 +1330,25 @@ private theorem find_usesRbp_eq :
           exact find_usesRbp_eq us ls (i + 1) hlen' hrest
 
 /-- Phase 4 (Stacking): `stackingFromUnits` matches `Xv.Stacking.run` identically
-whenever `UnitsOk` holds and `xl.funcs.toList = us.map (·.xl)`. -/
+whenever `UnitsOk` holds, `xl.funcs.toList = us.map (·.xl)`, and `xl.externs = #[]`. -/
 private theorem stackingFromUnits_eq_run (xl : Xv.LProgram) (us : List CheckedFuncUnit)
     (layouts : List Xv.Stacking.FrameLayout) (reps : FunId → Option (List Xv.Stacking.ArgRep))
-    (env : Xv.Xl.Env) (hxl : xl.funcs.toList = us.map (·.xl)) (hok : UnitsOk us layouts) :
+    (env : Xv.Xl.Env) (hxl : xl.funcs.toList = us.map (·.xl)) (hext : xl.externs = #[])
+    (hok : UnitsOk us layouts) :
     stackingFromUnits xl us layouts reps env = Xv.Stacking.run xl layouts reps env := by
   unfold stackingFromUnits Xv.Stacking.run
   dsimp only
   have hlenEq : (xl.funcs.toList.zipIdx).length = us.length := by
     simp only [List.length_zipIdx, hxl, List.length_map]
+  have hused : Xv.Stacking.usedExterns xl = [] := by
+    simp [Xv.Stacking.usedExterns, hext]
+  have hextMap : ∀ base, Xv.Stacking.externBlocksOf base [] = (fun _ => none) := fun _ => rfl
+  have hextBlocks : Xv.Stacking.externBlockList [] = [] := rfl
+  have hextGroups : ∀ base, Xv.Stacking.externGroups base [] = [] := fun _ => rfl
   rw [hlenEq]
   by_cases hlen : (layouts.length == us.length) = true
-  · simp only [hlen, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+  · simp only [hlen, ↓reduceIte, bind, Except.bind, pure, Except.pure, hused, List.length_nil,
+      Nat.add_zero, hextMap, hextBlocks, hextGroups, List.append_nil]
     have hlenNat : layouts.length = us.length := beq_iff_eq.mp hlen
     have hwl : ((us.zipIdx.zip layouts).map fun ((u, fn), l) => (u.xl, fn, l, u.facts)) =
         Xv.Stacking.withLayouts xl layouts := by
@@ -1420,7 +1430,7 @@ theorem backHalfSplit_eq (lir : Lir.Program) (alloc : List Xv.Alloc.Output)
       simp only [hs, Except.mapError, bind, Except.bind]
       have hvalEq : checkValidateUnits (checkAllUnits env (zipFuncInputs lir.funcs.toList alloc frames)) alloc.length 0 =
           Xv.Validate.program env xv alloc := by
-        have h := checkValidateUnits_eq_go env lir.funcs.toList xvs alloc frames 0 hsel
+        have h := checkValidateUnits_eq_go env xv rfl lir.funcs.toList xvs alloc frames 0 hsel
         simpa only [Nat.zero_add, Xv.Validate.program, xv, List.toList_toArray] using h
       rw [hvalEq]
       cases hval : Xv.Validate.program env xv alloc with
@@ -1441,7 +1451,7 @@ theorem backHalfSplit_eq (lir : Lir.Program) (alloc : List Xv.Alloc.Output)
               obtain ⟨hgo, hok⟩ := hapEq
               simp only [hgo, bind, Except.bind, pure, Except.pure]
               let xl : Xv.LProgram := { funcs := (us.map (·.xl)).toArray, main := lir.main }
-              have hstk := stackingFromUnits_eq_run xl us frames reps env (by simp [xl]) hok
+              have hstk := stackingFromUnits_eq_run xl us frames reps env (by simp [xl]) rfl hok
               unfold Backend.lay
               simp only [Option.getD_some, bind, Except.bind, Except.mapError]
               rw [hstk]

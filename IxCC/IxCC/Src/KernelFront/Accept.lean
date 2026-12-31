@@ -494,7 +494,9 @@ private theorem cloneHashMapPair_eq {α β γ : Type} [BEq α] [Hashable α]
 /-- Allocate a thread-local copy of `fe`'s hash index so parallel Phase-B workers do not
 contend on `fe.idx` atomic reference counts. Provably identical to `fe` (`cloneFEnv_eq`). -/
 private def cloneFEnv (fe : Ix.Kernel.FEnv .anon) : Ix.Kernel.FEnv .anon :=
-  { env := fe.env, idx := cloneHashMapPair fe.idx, visibleBelow := fe.visibleBelow }
+  { fe with
+    idx := cloneHashMapPair fe.idx
+    hFrozen := by rw [cloneHashMapPair_eq]; exact fe.hFrozen }
 
 private theorem cloneFEnv_eq (fe : Ix.Kernel.FEnv .anon) : cloneFEnv fe = fe := by
   cases fe

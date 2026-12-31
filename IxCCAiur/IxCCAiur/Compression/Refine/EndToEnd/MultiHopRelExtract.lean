@@ -108,7 +108,7 @@ open Ix.Cert.MultiStark.OuterCompact
    tiling2ExpectedArgs)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes)
 open Ix.Cert.MultiStark.MultiAritySim
-open Ix.Cert.MultiStarkRefinement (packDigest8 address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05 addressV05_blake3Pure_size)
 open Ix.Cert.ProgramBridge (Tiling2RootSpec)
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.Aggr (ixAggrEntry)
@@ -1505,7 +1505,7 @@ theorem midHop_strong_of_outerRecursionEntry
 
 /-- Each intermediate hop's verifying key bytes hash to the corresponding `OuterHopPin` digest. -/
 def PinnedMidKeysBindPins {m : ℕ} (midVk : Fin m → ByteArray) (pins : Fin m → OuterHopPin) : Prop :=
-  ∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = (pins i).vkDigest
+  ∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = (pins i).vkDigest
 
 /-- Target-scoped 256-bit BLAKE3 second-preimage event parameterized by intermediate key bytes
 `midVk : Fin m → ByteArray` (matching `MultiHopExtractSecondPreimage`). -/
@@ -1513,9 +1513,9 @@ def PinnedMultiHopExtractSecondPreimage {m : ℕ} (midVk : Fin m → ByteArray) 
     (vkDig cb : Fin (m + 1) → ByteArray) : Prop :=
   (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)) ∨
   (∃ x : ByteArray, x ≠ encodeKey kA ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) ∨
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
   (∃ (j : Fin m) (x : ByteArray), x ≠ midVk j ∧
-    _root_.Address.blake3Pure x = _root_.Address.blake3Pure (midVk j))
+    _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (midVk j))
 
 /-- Extracted `(m + 1)`-hop chain validity mirroring `MultiHopExtractedChainValid`, with
 intermediate key bytes parameterized by `midVk : Fin m → ByteArray` so pinned (`stage1Pinning = true`)
@@ -1531,8 +1531,8 @@ def PinnedMultiHopExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp
     (ch : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m))
     (n₀ : MultiHopExtractNode m) (d : ℕ) (l : Log ByteAns) : Prop :=
   PinnedMidKeysBindPins midVk pins ∧
-  vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
-  (∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = vkDig i.succ) ∧
+  vkDig 0 = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash ∧
+  (∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = vkDig i.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
     (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
   chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
@@ -1545,17 +1545,17 @@ def PinnedMultiHopExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp
     (((∀ i : Fin (m + 1),
         ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
           kb.size < 2 ^ 64 ∧
-          (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+          (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
           (∀ j : Fin m, i = j.succ → kb = midVk j) ∧
           (i = 0 → kb = encodeKey kA) ∧
-          WireBridge.digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-          WireBridge.digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+          WireBridge.digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+          WireBridge.digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
           verifyMultiStarkProofPureF fuel sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
             (WireBridge.ofBytes pb.data.toList) = 1) ∧
       rootInner.1 = encodeKey kA ∧
-      (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+      (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
       rootInner.2.1 = cb 0 ∧
       IsAggrNode kA kV rootInner ∧ ¬ IsVmNode kA kV rootInner ∧
       (∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
@@ -1612,8 +1612,8 @@ theorem pinnedMultiHopExtractedFails_of_multiHopExtractedFails
   | midHop _ _ => exact hF
   | inner _ => exact hF
 
-private theorem addr_eq_of_hash_eq {a b : _root_.Address} (h : a.hash = b.hash) : a = b := by
-  cases a; cases b; exact congrArg _root_.Address.mk h
+private theorem addr_eq_of_hash_eq {a b : _root_.AddressV05} (h : a.hash = b.hash) : a = b := by
+  cases a; cases b; exact congrArg _root_.AddressV05.mk h
 
 private theorem nodeAt_append_local {X : Type} {Y : X → Type} {Node : Type}
     (ch : Log Y → Node → List Node) (l : Log Y) (n₀ n₁ : Node) (p q : List ℕ)
@@ -1652,14 +1652,14 @@ private theorem mid_unwind_local {m : ℕ} {progA : Aiur.Modules.Program Fp}
         (((∀ j : Fin (m + 1), j.val ≤ k →
             ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
               kb.size < 2 ^ 64 ∧
-              (_root_.Address.blake3Pure kb).hash = vkDig j ∧
-              WireBridge.digest8OfWords sd = packDigest8 ⟨vkDig j⟩ ∧
-              WireBridge.digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb j)) ∧
+              (_root_.AddressV05.blake3Pure kb).hash = vkDig j ∧
+              WireBridge.digest8OfWords sd = packDigest8V05 ⟨vkDig j⟩ ∧
+              WireBridge.digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb j)) ∧
               verifyMultiStarkProofPureF fuel sd cd
                 (WireBridge.ofBytes kb.data.toList)
                 (WireBridge.ofBytes (cb j).data.toList)
                 (WireBridge.ofBytes pb.data.toList) = 1) ∧
-          (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+          (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
           rootInner.2.1 = cb 0) ∨
         (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i))) := by
   intro k
@@ -1692,11 +1692,11 @@ private theorem mid_unwind_local {m : ℕ} {progA : Aiur.Modules.Program Fp}
       hall (0 :: p) n (by simp; omega) (by simp only [nodeAt, hch, List.getElem?_cons_zero]; exact hn)
     have hstepNext :
         (childBn.1.size < 2 ^ 64 ∧
-          (_root_.Address.blake3Pure childBn.1).hash = vkDig ⟨k' + 1, by omega⟩ ∧
+          (_root_.AddressV05.blake3Pure childBn.1).hash = vkDig ⟨k' + 1, by omega⟩ ∧
           childBn.2.1 = cb ⟨k' + 1, by omega⟩ ∧
           ∃ (fuel : Nat) (sd cd : StarkWire.Digest32Words),
-            WireBridge.digest8OfWords sd = packDigest8 ⟨vkDig ⟨k' + 1, by omega⟩⟩ ∧
-            WireBridge.digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb ⟨k' + 1, by omega⟩)) ∧
+            WireBridge.digest8OfWords sd = packDigest8V05 ⟨vkDig ⟨k' + 1, by omega⟩⟩ ∧
+            WireBridge.digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb ⟨k' + 1, by omega⟩)) ∧
             verifyMultiStarkProofPureF fuel sd cd
               (WireBridge.ofBytes childBn.1.data.toList)
               (WireBridge.ofBytes (cb ⟨k' + 1, by omega⟩).data.toList)
@@ -1756,10 +1756,10 @@ theorem not_pinnedMultiHopExtractedFails_of_valid
         InnerFails Valid ch (.finalHop ko finalCp) d l := by
   rintro ⟨hLive, hNotValid⟩
   obtain ⟨hvk0Eq, hpinSz, hvkStep, hcbStep, hcbSz, hRname, hRargs, hWitClaim⟩ := hLive
-  have hvk0 : (vkDig 0).size = 32 := hvk0Eq ▸ address_blake3Pure_size _
+  have hvk0 : (vkDig 0).size = 32 := hvk0Eq ▸ addressV05_blake3Pure_size _
   have hvkSz : ∀ i : Fin (m + 1), (vkDig i).size = 32 :=
     fun i => Fin.cases hvk0 (fun j => (hvkStep j).symm ▸ hpinSz j) i
-  have hHopVkBind : ∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = vkDig i.succ :=
+  have hHopVkBind : ∀ i : Fin m, (_root_.AddressV05.blake3Pure (midVk i)).hash = vkDig i.succ :=
     fun i => (hBind i).trans (hvkStep i).symm
   obtain ⟨hHopValid, hClaimsEq⟩ := hWitClaim.batchClaimsFp_eq hvkStep hcbStep
   have hChk := chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep
@@ -1771,14 +1771,14 @@ theorem not_pinnedMultiHopExtractedFails_of_valid
       (((∀ i : Fin (m + 1),
           ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
             kb.size < 2 ^ 64 ∧
-            (_root_.Address.blake3Pure kb).hash = vkDig i ∧
-            WireBridge.digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
-            WireBridge.digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+            (_root_.AddressV05.blake3Pure kb).hash = vkDig i ∧
+            WireBridge.digest8OfWords sd = packDigest8V05 ⟨vkDig i⟩ ∧
+            WireBridge.digest8OfWords cd = packDigest8V05 (_root_.AddressV05.blake3Pure (cb i)) ∧
             verifyMultiStarkProofPureF fuel sd cd
               (WireBridge.ofBytes kb.data.toList)
               (WireBridge.ofBytes (cb i).data.toList)
               (WireBridge.ofBytes pb.data.toList) = 1) ∧
-        (_root_.Address.blake3Pure rootInner.1).hash = vkDig 0 ∧
+        (_root_.AddressV05.blake3Pure rootInner.1).hash = vkDig 0 ∧
         rootInner.2.1 = cb 0) ∨
       (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i))) := by
     cases m with
@@ -1838,11 +1838,11 @@ theorem not_pinnedMultiHopExtractedFails_of_valid
   · have hNoStmt : ∀ i : Fin (m + 1), ¬ CompressWrapStatementSecondPreimage (vkDig i) (cb i) :=
       fun i hi => hCol (Or.inl ⟨i, hi⟩)
     have hNoKa : ∀ x : ByteArray,
-        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure (encodeKey kA)).hash →
+        (_root_.AddressV05.blake3Pure x).hash = (_root_.AddressV05.blake3Pure (encodeKey kA)).hash →
         x = encodeKey kA := by
       intro x hx; by_contra hne; exact hCol (Or.inr (Or.inl ⟨x, hne, addr_eq_of_hash_eq hx⟩))
     have hNoHop : ∀ (j : Fin m) (x : ByteArray),
-        (_root_.Address.blake3Pure x).hash = (_root_.Address.blake3Pure (midVk j)).hash →
+        (_root_.AddressV05.blake3Pure x).hash = (_root_.AddressV05.blake3Pure (midVk j)).hash →
         x = midVk j := by
       intro j x hx; by_contra hne; exact hCol (Or.inr (Or.inr ⟨j, x, hne, addr_eq_of_hash_eq hx⟩))
     rcases hRaw with ⟨hAll, hrootDig, hrootCb⟩ | ⟨i, hColI⟩

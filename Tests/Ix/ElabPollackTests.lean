@@ -469,21 +469,24 @@ private def testVerifyElabV1R24AndR26 : IO Unit := do
   assertTrue "R24 verified output matches root" (verified.outputAddr == rootAddr)
   assertTrue "R24 verified importsAddr matches" (verified.importsAddr? == some impAddr)
 
-  -- R26 paired `ElabClaimV1` linked against `ClaimV1.checkEnv` (exact RoleTableV6 binding!).
+  -- R26 paired `ElabClaimV1` linked against `ClaimV1.checkEnv` (exact RoleTableV6 binding + pinned spec!).
   let rtDig := bundle.manifest.roleTableDigest
+  let specDig := a64 "spec/v6"
   let checkEnvClaim : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := rtDig, axioms := none, bindingAssumed := false, literalClass := false }
+    { spec := specDig, binding := rtDig, axioms := none, bindingAssumed := false, literalClass := false }
     rootAddr none
   let paired ← assertOk "R26 verifyPairedElabV1 (ixonEnv <-> checkEnv)"
-    (verifyPairedElabV1 ecEnvBytes (Ix.ClaimV1.ser checkEnvClaim) srcBytes (some bundle))
+    (verifyPairedElabV1 ecEnvBytes (Ix.ClaimV1.ser checkEnvClaim) srcBytes (some bundle)
+      none #[] [] none (some rtDig) (some specDig))
   assertTrue "R26 linked addr matches root" (paired.linkedAddr == rootAddr)
 
   -- R26 negative: mismatched checkEnv root rejected!
   let badCheckEnv : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := rtDig, axioms := none }
+    { spec := specDig, binding := rtDig, axioms := none }
     (a64 "wrong/root") none
   assertErr "R26 mismatched checkEnv root rejected"
-    (verifyPairedElabV1 ecEnvBytes (Ix.ClaimV1.ser badCheckEnv) srcBytes (some bundle))
+    (verifyPairedElabV1 ecEnvBytes (Ix.ClaimV1.ser badCheckEnv) srcBytes (some bundle)
+      none #[] [] none (some rtDig) (some specDig))
 
   -- R24/R26 singleConst linked against `ClaimV1.check`.
   let some targetAddr64 := liteV6.named.get? (Name.simple "FermatLastTheorem")
@@ -497,11 +500,12 @@ private def testVerifyElabV1R24AndR26 : IO Unit := do
     importsAddr := some impAddr
   }
   let checkClaim : ClaimV1 := .check
-    { spec := a64 "spec/v6", binding := rtDig, axioms := none }
+    { spec := specDig, binding := rtDig, axioms := none }
     targetAddr none
   let pairedSingle ← assertOk "R26 verifyPairedElabV1 (singleConst <-> check)"
     (verifyPairedElabV1 (Ix.ClaimV1.ser (.elab ecSingle)) (Ix.ClaimV1.ser checkClaim)
-      srcBytes (some bundle) (some (Name.simple "FermatLastTheorem")))
+      srcBytes (some bundle) (some (Name.simple "FermatLastTheorem"))
+      #[] [] none (some rtDig) (some specDig))
   assertTrue "R26 singleConst linked addr matches" (pairedSingle.linkedAddr == targetAddr)
 
   -- Missing ImportBundleV1 when importsAddr is set must fail closed!
@@ -684,29 +688,34 @@ private def testCarbonAuditExploitRegressions : IO Unit := do
     sourceAddr := AddressV1.b2m16Pure fltBytes, outputAddr := fltRoot, importsAddr := some impAddr
   })
   -- 5a. Self-assuming `ClaimV1.checkEnv ctx root (some root)` (`A ⊢ A`) REJECTED!
+  let specV6 := a64 "spec/v6"
   let selfAssumingClaim : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := rtDigest, axioms := none, bindingAssumed := false }
+    { spec := specV6, binding := rtDigest, axioms := none, bindingAssumed := false }
     fltRoot (some fltRoot)
   assertErr "P0-2.5 self-assuming assumptions=some root rejected"
-    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser selfAssumingClaim) fltBytes (some bundle))
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser selfAssumingClaim) fltBytes (some bundle)
+      none #[] [] none (some rtDigest) (some specV6))
   -- 5b. `bindingAssumed = true` REJECTED!
   let assumedBindingClaim : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := rtDigest, axioms := none, bindingAssumed := true }
+    { spec := specV6, binding := rtDigest, axioms := none, bindingAssumed := true }
     fltRoot none
   assertErr "P0-2.5 bindingAssumed=true rejected"
-    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser assumedBindingClaim) fltBytes (some bundle))
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser assumedBindingClaim) fltBytes (some bundle)
+      none #[] [] none (some rtDigest) (some specV6))
   -- 5c. Unapproved non-standard `axioms = some _` REJECTED!
   let unsoundAxiomClaim : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := rtDigest, axioms := some (a64 "evil/axioms"), bindingAssumed := false }
+    { spec := specV6, binding := rtDigest, axioms := some (a64 "evil/axioms"), bindingAssumed := false }
     fltRoot none
   assertErr "P0-2.5 unapproved axioms=some _ rejected"
-    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser unsoundAxiomClaim) fltBytes (some bundle))
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser unsoundAxiomClaim) fltBytes (some bundle)
+      none #[] [] none (some rtDigest) (some specV6))
   -- 5d. Mismatched `ctx.binding` vs `RoleTableV6` digest REJECTED!
   let wrongBindingClaim : ClaimV1 := .checkEnv
-    { spec := a64 "spec/v6", binding := a64 "wrong/roleTable", axioms := none, bindingAssumed := false }
+    { spec := specV6, binding := a64 "wrong/roleTable", axioms := none, bindingAssumed := false }
     fltRoot none
   assertErr "P0-2.5 mismatched ctx.binding vs RoleTableV6 rejected"
-    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser wrongBindingClaim) fltBytes (some bundle))
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser wrongBindingClaim) fltBytes (some bundle)
+      none #[] [] none (some rtDigest) (some specV6))
   -- 5e. `singleConst` without explicit `targetConstName?` (silent `decls.back?` spoof) REJECTED!
   let some fltConst64 := fltLite.named.get? (Name.simple "FermatLastTheorem")
     | throw <| IO.userError "missing FermatLastTheorem addr"
@@ -862,6 +871,217 @@ private def testCarbonAuditExploitRegressions : IO Unit := do
       pinnedSpec rtDigest none)
   assertTrue "verifyPairedElabV1Pinned (no imports) linkedAddr matches simpleRoot"
     (pinnedNoImp.linkedAddr == simpleRoot)
+
+  -- =========================================================================
+  -- 8. Red-Team J3 Regressions:
+  --    8a. `validatePairedContextV1` rejects unpinned `expectedSpec?` / `expectedBinding?`
+  --        EVEN WHEN `importsAddr = some _`!
+  --    8b. Defense 1 missing `constInfo?` auto-implicit bypass rejected!
+  --    8c. Defense 1 `'"'` char-literal comment-stripper bypass rejected!
+  --    8d. Defense 4 multi-discriminant, nested-ctor, fail-open `else`, multi-ctor `anonCtor`,
+  --        and `fuel = 0` bypasses ALL rejected!
+  --    8e. Defense 3 all 9 Lean coercion classes, `.axiomInfo`/`.recInfo` queries,
+  --        and `walkExprTcQueries` fuel exhaustion fail-closed!
+  --    8f. Non-injective canonical digests (`Nat` ≥ 2^64, `Int`, `DataValue.ofSyntax`,
+  --        depth > 4096 fail-closed, parser layer order)!
+  -- =========================================================================
+  -- 8a. Unpinned `ctx.spec` or `ctx.binding` with `importsAddr = some _` REJECTED!
+  assertErr "J3-8a verifyPairedElabV1 rejects unpinned spec & binding when importsAddr = some _"
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes (some bundle))
+  assertErr "J3-8a verifyPairedElabV1 rejects unpinned expectedSpec? when importsAddr = some _"
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes (some bundle)
+      none #[] [] none (some rtDigest) none)
+  assertErr "J3-8a verifyPairedElabV1 rejects unpinned expectedBinding? when importsAddr = some _"
+    (verifyPairedElabV1 ecFltBytes (Ix.ClaimV1.ser validPairedTarget) fltBytes (some bundle)
+      none #[] [] none none (some pinnedSpec))
+
+  -- 8b. Defense 1 missing `constInfo?` auto-implicit bypass REJECTED!
+  let alphaEntry : ImportSymEntry := {
+    fullName := "α", addr := a64 "sym/alpha", kind := .defn, lvlParamCount := 0,
+    typeDigest := a64 "ty/alpha"
+  }
+  let (alphaDir, alphaDirRoot) ← assertOk "J3-8b buildSortedDir alpha"
+    (buildSortedDir (sortedSyms.push alphaEntry))
+  let alphaManifest : ImportManifestV1 := { m with dirRoot := alphaDirRoot, entryCount := alphaDir.size }
+  let alphaLeaves := alphaDir.map entryLeafDigest
+  let some alphaIdx := alphaDir.findIdx? (·.fullName == "α")
+    | throw <| IO.userError "J3-8b missing α entry"
+  let some alphaPath := orderedMerkleProofV1 alphaLeaves alphaIdx
+    | throw <| IO.userError "J3-8b missing alphaPath"
+  let (_, alphaKnownNames, _) ← assertOk "J3-8b reconstructBaseEnvFromInclusions (constInfo?=none)"
+    (reconstructBaseEnvFromInclusions alphaManifest #[{ entry := alphaDir[alphaIdx]!, path := alphaPath, constInfo? := none }])
+  assertTrue "J3-8b missing constInfo? MUST NOT insert α into knownNames"
+    (!alphaKnownNames.contains (Name.simple "α"))
+  let sneakyAutoSrc := "def sneakyAuto (x : α) : α := x"
+  let sneakyAutoBytes := sneakyAutoSrc.toUTF8
+  let (sneakyStx, _) ← assertOk "J3-8b parse sneakyAuto"
+    (parseModuleBytesStrict (Sym.ofString sneakyAutoSrc) defaultParserEnv)
+  let sneakyEnv ← assertOk "J3-8b elab sneakyAuto (synthesizes auto-implicit {α : Type})"
+    (elabModuleSyntaxCorePure sneakyStx IxElabEnv.empty true)
+  let sneakyAlpha ← assertOk "J3-8b alphaEnvAddrV1 sneakyAuto" (alphaEnvAddrV1 sneakyEnv)
+  let alphaImpAddr := alphaManifest.computeImportsAddr
+  let sneakyBundle : ImportBundleV1 := {
+    bundle with
+    manifest := alphaManifest
+    symInclusions := #[{ entry := alphaDir[alphaIdx]!, path := alphaPath, constInfo? := none }]
+  }
+  let ecSneakyBytes := Ix.ClaimV1.ser (.elab {
+    kind := .alphaEnv, seedPrelude := true
+    sourceAddr := AddressV1.b2m16Pure sneakyAutoBytes, outputAddr := sneakyAlpha
+    importsAddr := some alphaImpAddr
+  })
+  assertErr "J3-8b verifyStandaloneElabV1 rejects missing-constInfo? auto-implicit bypass"
+    (verifyStandaloneElabV1 ecSneakyBytes sneakyAutoBytes (some sneakyBundle))
+
+  -- 8c. Defense 1 `'"'` char-literal comment-stripper bypass REJECTED!
+  let charQuoteBypass1 := "def q : Char := '\"'\nset_option /-bypass-/ autoImplicit true\ndef f : Nat := 0"
+  assertErr "J3-8c '\"' char literal cannot hide set_option /-c-/ autoImplicit true"
+    (checkNoBannedAutoImplicitOptionStrict charQuoteBypass1)
+  let charQuoteBypass2 := "def q : Char := '\\''\ndef r : Char := '\"'\nset_option -- bypass\n relaxedAutoImplicit true\ndef f : Nat := 0"
+  assertErr "J3-8c '\\'' + '\"' char literals cannot hide set_option relaxedAutoImplicit true"
+    (checkNoBannedAutoImplicitOptionStrict charQuoteBypass2)
+  assertOk "J3-8c honest char literal '\"' and primed identifiers x'/y' pass"
+    (checkNoBannedAutoImplicitOptionStrict "def x' : Nat := 0\ndef y' : Nat := 0\ndef q : Char := '\"'\ndef f : Nat := 0")
+
+  -- 8d. Defense 4 bypasses (multi-discriminant, nested-ctor, fail-open else, multi-ctor anonCtor, fuel=0)!
+  let baseNatSrc := "def idNat0 (n : Nat) : Nat := n"
+  let (baseNatStx, _) ← assertOk "J3-8d parse baseNat" (parseModuleBytesStrict (Sym.ofString baseNatSrc) defaultParserEnv)
+  let d4BaseEnv ← assertOk "J3-8d elab baseNat" (elabModuleSyntaxCorePure baseNatStx IxElabEnv.empty true)
+  -- Multi-discriminant match (non-exhaustive AND exhaustive-looking spoof that CorePure ignores discr 2!)
+  for multiSrc in #[
+    "def multiBad1 (a : Nat) (b : Bool) : Nat := match a, b with | Nat.zero, Bool.true => 0 | Nat.succ _, _ => 1",
+    "def multiBad2 (a : Nat) (b : Bool) : Nat := match a, b with | Nat.zero, Bool.true => 0 | Nat.zero, Bool.false => 1 | Nat.succ _, _ => 2"
+  ] do
+    let (mStx, _) ← assertOk "J3-8d parse multi-discr" (parseModuleBytesStrict (Sym.ofString multiSrc) defaultParserEnv)
+    assertErr "J3-8d Defense 4 rejects multi-discriminant match"
+      (checkDefense4ModuleSyntax d4BaseEnv mStx)
+  -- Nested constructor patterns (Nat.succ Nat.zero AND Nat.succ (Nat.succ k))
+  for nestedSrc in #[
+    "def nestedBad1 (n : Nat) : Nat := match n with | Nat.zero => 0 | Nat.succ Nat.zero => 1",
+    "def nestedBad2 (n : Nat) : Nat := match n with | Nat.zero => 0 | Nat.succ (Nat.succ k) => k",
+    "def nestedBad3 (n : Nat) : Nat := match n with | Nat.zero => 0 | Nat.succ 0 => 1"
+  ] do
+    let (nStx, _) ← assertOk "J3-8d parse nested-ctor" (parseModuleBytesStrict (Sym.ofString nestedSrc) defaultParserEnv)
+    assertErr "J3-8d Defense 4 rejects nested constructor pattern"
+      (checkDefense4ModuleSyntax d4BaseEnv nStx)
+  -- Fail-open `else` unrecognized pattern syntax (parenthesized pattern, non-zero numLit, string literal)
+  for badPatSrc in #[
+    "def elseBad1 (n : Nat) : Nat := match n with | (Nat.succ k) => k",
+    "def elseBad2 (n : Nat) : Nat := match n with | 1 => 42 | _ => 0",
+    "def elseBad3 (n : Nat) : Nat := match n with | \"foo\" => 0"
+  ] do
+    let (bStx, _) ← assertOk "J3-8d parse unrecognized pat" (parseModuleBytesStrict (Sym.ofString badPatSrc) defaultParserEnv)
+    assertErr "J3-8d Defense 4 fails closed on unrecognized pattern syntax"
+      (checkDefense4ModuleSyntax d4BaseEnv bStx)
+  -- Anonymous constructor `⟨...⟩` on multi-constructor inductive (`Nat`) REJECTED!
+  for badAnonSrc in #[
+    "def anonBad1 (n : Nat) : Nat := match n with | ⟨x⟩ => 0",
+    "def anonBad2 (n : Nat) : Nat := match n with | Nat.zero => 0 | ⟨x⟩ => x"
+  ] do
+    let (aStx, _) ← assertOk "J3-8d parse bad anonCtor" (parseModuleBytesStrict (Sym.ofString badAnonSrc) defaultParserEnv)
+    assertErr "J3-8d Defense 4 rejects anonCtor ⟨...⟩ on multi-constructor Nat"
+      (checkDefense4ModuleSyntax d4BaseEnv aStx)
+  -- Positive control: `anonCtor` on single-constructor inductive (`structure Pair`) ACCEPTED!
+  let goodAnonSrc := "structure MyPair where\n  fst : Nat\n  snd : Nat\ndef getFst (p : MyPair) : Nat := match p with | ⟨a, b⟩ => a"
+  let (goodAnonStx, _) ← assertOk "J3-8d parse good anonCtor" (parseModuleBytesStrict (Sym.ofString goodAnonSrc) defaultParserEnv)
+  let goodAnonEnv ← assertOk "J3-8d elab good anonCtor" (elabModuleSyntaxCorePure goodAnonStx IxElabEnv.empty true)
+  assertOk "J3-8d Defense 4 accepts anonCtor ⟨a, b⟩ on single-constructor MyPair"
+    (checkDefense4ModuleSyntax goodAnonEnv goodAnonStx)
+  -- `checkStxDefense4Aux` fuel exhaustion (fuel = 0) fails closed!
+  let d4ModIdx ← assertOk "J3-8d buildModuleIndex" (buildModuleIndex baseNatStx)
+  assertErr "J3-8d checkStxDefense4Aux fails closed on fuel = 0"
+    (checkStxDefense4Aux ({} : ScopeSnapshot) d4ModIdx d4BaseEnv [] 0 baseNatStx)
+
+  -- 8e. Defense 3: all 9 coercion classes, `.axiomInfo`/`.recInfo`, fuel=0, conservative `instTypeCouldMatchGoal`!
+  let natTy := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.simple "Nat") #[]
+  let boolTy := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.simple "Bool") #[]
+  let zeroExpr := _root_.Ix.Frontend.Expr.mkConst (_root_.Ix.Frontend.Name.mkStr2 "Nat" "zero") #[]
+  for cls in #["Coe", "CoeTC", "CoeHTCT", "CoeHead", "CoeTail", "CoeOut", "CoeFun", "CoeSort"] do
+    let coeFn := _root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 cls "coe") #[]
+    let instConst := _root_.Ix.Frontend.Expr.mkConst (Name.simple s!"inst{cls}Test") #[]
+    let qs := extractAppSpineTcQueries d4BaseEnv d4ModIdx coeFn #[natTy, boolTy, instConst, zeroExpr] #[]
+    assertTrue s!"J3-8e {cls}.coe extracted with isCoercion=true"
+      (qs.any fun q => q.className == cls && q.chosenInstName == s!"inst{cls}Test" && q.isCoercion)
+  let coeTFn := _root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "CoeT" "coe") #[]
+  let instCoeT := _root_.Ix.Frontend.Expr.mkConst (Name.simple "instCoeTTest") #[]
+  let qsCoeT := extractAppSpineTcQueries d4BaseEnv d4ModIdx coeTFn #[natTy, zeroExpr, boolTy, instCoeT] #[]
+  assertTrue "J3-8e CoeT.coe extracted with isCoercion=true"
+    (qsCoeT.any fun q => q.className == "CoeT" && q.chosenInstName == "instCoeTTest" && q.isCoercion)
+  -- `.axiomInfo` and `.recInfo` TC/coercion queries extracted!
+  let axSrc := "axiom myTcAx : Prop"
+  let (axStx, _) ← assertOk "J3-8e parse axSrc" (parseModuleBytesStrict (Sym.ofString axSrc) defaultParserEnv)
+  let axModIdx ← assertOk "J3-8e index axSrc" (buildModuleIndex axStx)
+  let coeAppExpr := _root_.Ix.Frontend.Expr.mkAppN
+    (_root_.Ix.Frontend.Expr.mkConst (Name.mkStr2 "CoeTC" "coe") #[])
+    #[natTy, boolTy, _root_.Ix.Frontend.Expr.mkConst (Name.simple "instCoeTCExt") #[], zeroExpr]
+  let axEnv := d4BaseEnv.addConst (.axiomInfo {
+    cnst := { name := Name.simple "myTcAx", levelParams := #[], type := coeAppExpr }
+    isUnsafe := false
+  })
+  let axQs ← assertOk "J3-8e extractElaboratedTcQueries on axiomInfo"
+    (extractElaboratedTcQueries axEnv axModIdx NameSet.empty)
+  assertTrue "J3-8e axiomInfo CoeTC query captured"
+    (axQs.any fun q => q.className == "CoeTC" && q.chosenInstName == "instCoeTCExt" && q.isCoercion)
+  let recEnv := d4BaseEnv.addConst (.recInfo {
+    cnst := { name := Name.simple "myTcAx", levelParams := #[], type := _root_.Ix.Frontend.Expr.mkProp }
+    all := #[Name.simple "myTcAx"], numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1
+    rules := #[{ ctor := Name.mkStr2 "Nat" "zero", nfields := 0, rhs := coeAppExpr }]
+    k := false, isUnsafe := false
+  })
+  let recQs ← assertOk "J3-8e extractElaboratedTcQueries on recInfo"
+    (extractElaboratedTcQueries recEnv axModIdx NameSet.empty)
+  assertTrue "J3-8e recInfo rule rhs CoeTC query captured"
+    (recQs.any fun q => q.className == "CoeTC" && q.chosenInstName == "instCoeTCExt" && q.isCoercion)
+  -- `walkExprTcQueries` fails closed on fuel = 0!
+  assertErr "J3-8e walkExprTcQueries fails closed on fuel = 0"
+    (walkExprTcQueries d4BaseEnv d4ModIdx NameSet.empty 0 natTy #[])
+  -- Conservative `instTypeCouldMatchGoal` on `.letE` and higher-order pattern head!
+  let letGoal := _root_.Ix.Frontend.Expr.mkLetE (Name.simple "T") (_root_.Ix.Frontend.Expr.mkSort (_root_.Ix.Frontend.Level.mkSucc _root_.Ix.Frontend.Level.mkZero))
+    natTy (_root_.Ix.Frontend.Expr.mkApp (_root_.Ix.Frontend.Expr.mkConst (Name.simple "Add") #[]) (_root_.Ix.Frontend.Expr.mkBVar 0)) false
+  let addNatExpr := _root_.Ix.Frontend.Expr.mkApp (_root_.Ix.Frontend.Expr.mkConst (Name.simple "Add") #[]) natTy
+  assertTrue "J3-8e instTypeCouldMatchGoal conservatively returns true on letE"
+    (instTypeCouldMatchGoal addNatExpr letGoal)
+
+  -- 8f. Non-injective canonical digests fixed!
+  let pow64 : Nat := 1 <<< 64
+  let lit0 := _root_.Ix.Frontend.Expr.mkLit (.natVal 0)
+  let lit2p64 := _root_.Ix.Frontend.Expr.mkLit (.natVal pow64)
+  assertTrue "J3-8f Nat literal 0 vs 2^64 have distinct canonical encodings"
+    (encodeExprCanonV1 lit0 != encodeExprCanonV1 lit2p64)
+  assertTrue "J3-8f Nat literal 0 vs 2^64 have distinct constTypeDigestV1"
+    (constTypeDigestV1 lit0 != constTypeDigestV1 lit2p64)
+  assertTrue "J3-8f DataValue.ofNat 0 vs 2^64 distinct"
+    (encodeDataValueCanonV1 (.ofNat 0) != encodeDataValueCanonV1 (.ofNat pow64))
+  assertTrue "J3-8f DataValue.ofInt (ofNat 0) vs (ofNat 2^64) distinct"
+    (encodeDataValueCanonV1 (.ofInt (.ofNat 0)) != encodeDataValueCanonV1 (.ofInt (.ofNat pow64)))
+  assertTrue "J3-8f DataValue.ofInt (negSucc 0) vs (negSucc 2^64) distinct"
+    (encodeDataValueCanonV1 (.ofInt (.negSucc 0)) != encodeDataValueCanonV1 (.ofInt (.negSucc pow64)))
+  let stxDv1 : Ix.DataValue := .ofSyntax (.atom .none "a")
+  let stxDv2 : Ix.DataValue := .ofSyntax (.atom .none "b")
+  assertTrue "J3-8f DataValue.ofSyntax encodes syntax payload (distinct atoms)"
+    (encodeDataValueCanonV1 stxDv1 != encodeDataValueCanonV1 stxDv2)
+  let mdataExpr1 := _root_.Ix.Frontend.Expr.mkMData #[(Name.simple "k", stxDv1)] natTy
+  let mdataExpr2 := _root_.Ix.Frontend.Expr.mkMData #[(Name.simple "k", stxDv2)] natTy
+  assertTrue "J3-8f distinct DataValue.ofSyntax produce distinct constTypeDigestV1"
+    (constTypeDigestV1 mdataExpr1 != constTypeDigestV1 mdataExpr2)
+  -- Depth > 4096 expression fails closed in `encodeExprCanonV1Checked` / `constTypeDigestV1Checked`!
+  let mut deepExpr : Ix.Expr := natTy
+  for _ in [0:4100] do
+    deepExpr := _root_.Ix.Frontend.Expr.mkApp natTy deepExpr
+  assertErr "J3-8f expression depth > 4096 rejected fail-closed by encodeExprCanonV1Checked"
+    (encodeExprCanonV1Checked deepExpr)
+  assertErr "J3-8f expression depth > 4096 rejected fail-closed by constTypeDigestV1Checked"
+    (constTypeDigestV1Checked deepExpr)
+  -- Reordering entries in the same parser layer changes `authParserEnvDigest`!
+  let pspecOrder1 : AuthParserSpecV1 := {
+    entries := [
+      { layer := .globalLayer, symbol := s% "+", kind := .operator .infixl 65, targetFn := some (fn% "Nat.add") },
+      { layer := .globalLayer, symbol := s% "+", kind := .operator .infixl 65, targetFn := some (fn% "Nat.mul") }
+    ]
+  }
+  let pspecOrder2 : AuthParserSpecV1 := { entries := pspecOrder1.entries.reverse }
+  assertTrue "J3-8f reordering same-layer parser entries changes authParserEnvDigest"
+    (authParserEnvDigest pspecOrder1 != authParserEnvDigest pspecOrder2)
   let _ := rtBytes
 
 def runAll : IO Unit := do

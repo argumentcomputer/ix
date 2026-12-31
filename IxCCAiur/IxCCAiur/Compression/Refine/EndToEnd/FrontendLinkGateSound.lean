@@ -447,6 +447,205 @@ theorem frontend_link_gate_elab_ixon_lite_bits_124
       c hbud hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
       hDepthCap hHfuel hbl hqn hqpow s₀⟩
 
+/-! ## Section 4b: Pure Protocol `v7` + 128-Hex `B2M16` Frontend Link Gate Soundness (`okV7`) -/
+
+/-- **Unpack every Pure Protocol `v7` + 128-hex `B2M16` + zero-`blake3.*` guard from
+`FrontendLinkGate.okV7 = true`**, including:
+- 128-hex `B2M16` `root_address` & `packageBytes` (`pkgB2m16Hex`) bindings,
+- `V7PureVerifier.decodeV7Key` + `CDHZ25` floor (`lb=3, mla=4, lfp=8, q≥187, qpow=28, cpow=0`),
+- `pinningOkV7 false k.sys`, `admissibleHeightOkV7 false 0 k.sys`, `!hasForbiddenMemseg`,
+  `maxLogDegree = v7MaxLogDegree 3 false = 25`,
+- BOTH exact 64-byte `B2M16` verifying-key digests (`vkB2m16Hex` = `b2m16Pure vkV7Bytes` AND
+  `vk64B2m16Hex` = `k.vkDigest64.toBytes`), and
+- `FrontendBindings.checkFrontendLinkedB2M16 l = true` + `noRetiredBlake3Bindings l = true`. -/
+theorem v7Hyps_of_okV7
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.PinsV7}
+    {inlineFuse constFold : Bool} {u32D : Nat}
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.okV7 cfg fr l pc ex pins
+      inlineFuse constFold u32D = true) :
+    fr.origRootCount = none ∧
+    IxCC.AiurBackend.FrontendLinkGate.isLowerHex128 pins.rootAddrHex = true ∧
+    (IxCC.AiurBackend.CertifiedBuild.parseHexDigest64 "root_address" pins.rootAddrHex).toOption =
+      some cfg.rootAddr ∧
+    (evaluateCertifiedCutoverChecks l cfg.fuelEraseMin inlineFuse 0 (some fr) pins.allowlist?
+      cfg.rootName constFold false false false (some cfg.rootAddr)).mandatoryOk = true ∧
+    l.deadJpsErased = 0 ∧
+    checkActivePtrEqCtorBounded (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+      l.bigNatPlan = true ∧
+    activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+      l.bigNatPlan = cfg.ptrSlope ∧
+    activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+      l.bigNatPlan = cfg.ptrSlack ∧
+    rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+    checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
+    IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.pkgB2m16Hex) =
+      some (_root_.Address.b2m16Pure pins.packageBytes).hash ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap cfg.rowCap
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth inlineFuse u32D = true ∧
+    checkStaticHfuelParametric inlineFuse cfg.rowCap cfg.fuelEraseMin
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth
+      cfg.bindSlope cfg.bindSlack
+      (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        cfg.rowCap)
+      u32D constFold = true ∧
+    IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16 l = true ∧
+    IxCC.AiurBackend.FrontendBindings.noRetiredBlake3Bindings l = true ∧
+    1 ≤ cfg.bindSlack ∧
+    ∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key pins.vkV7Bytes = some k ∧
+      IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries pins.vkV7Bytes = k.sys.fri.numQueries ∧
+      IxCC.AiurBackend.FrontendLinkGate.checkV7FriParams k.sys.fri = true ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.FrontendLinkGate.friToV7Params k.sys.fri) = true ∧
+      MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+      k.sys.fri.logBlowup = 3 ∧
+      k.sys.fri.maxLogArity = 4 ∧
+      k.sys.fri.logFinalPolyLen = 8 ∧
+      187 ≤ k.sys.fri.numQueries ∧
+      k.sys.fri.queryPowBits = 28 ∧
+      k.sys.fri.commitPowBits = 0 ∧
+      k.sys.maxLogDegree = MultiStark.V7.PureVerifierV7.v7MaxLogDegree k.sys.fri.logBlowup false ∧
+      k.sys.maxLogDegree = 25 ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.vkB2m16Hex) =
+        some (_root_.Address.b2m16Pure pins.vkV7Bytes).hash ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.vk64B2m16Hex) =
+        some k.vkDigest64.toBytes := by
+  obtain ⟨hNoTmp, hRootAddr, hGate, hDeadJp, hPtrEq, hSlope, hSlack, hV7Key, hroot,
+    hPkgBytes, hPkgB2m16, hDepthCap, hHfuel, hBoundB2M16, hSlackFloor, _⟩ :=
+    allTrue_of_allHold hOk
+  have hNoTmpEq : fr.origRootCount = none := Option.isNone_iff_eq_none.mp hNoTmp
+  rw [Bool.and_eq_true] at hRootAddr
+  have hNoB3 : IxCC.AiurBackend.FrontendBindings.noRetiredBlake3Bindings l = true := by
+    have hB := hBoundB2M16
+    unfold IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16 at hB
+    exact (Bool.and_eq_true _ _ |>.mp hB).1
+  cases hdk : Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key pins.vkV7Bytes with
+  | none => rw [hdk] at hV7Key; exact nomatch hV7Key
+  | some k =>
+    rw [hdk] at hV7Key
+    obtain ⟨hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+      hPinV7, hAdmH, hNoMemseg, hMaxDegEq, hMaxDeg25, hFullDig, hVk64Dig⟩ :=
+      IxCC.AiurBackend.FrontendLinkGate.checkV7KeyDecodedPin_sound hV7Key
+    have hNumQ : IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries pins.vkV7Bytes =
+        k.sys.fri.numQueries := by
+      simp [IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries, hdk]
+    exact ⟨hNoTmpEq, hRootAddr.1, eq_of_beq hRootAddr.2, hGate, eq_of_beq hDeadJp, hPtrEq,
+      eq_of_beq hSlope, eq_of_beq hSlack, hroot, hPkgBytes, eq_of_beq hPkgB2m16, hDepthCap,
+      hHfuel, hBoundB2M16, hNoB3, of_decide_eq_true hSlackFloor,
+      k, rfl, hNumQ, hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+      hMaxDegEq, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩
+
+/-- **Soundness Capstone for `FrontendLinkGate.okV7` (`frontendLinkGate_okV7_sound`):**
+Composes `FrontendLinkGate.okV7 cfg fr l pc ex pins false false 0 = true` with
+`FrontendBindings.checkFrontendLinkedB2M16_sound`, `FrontendLinkGate.checkV7KeyDecodedPin_sound`,
+and `FrontendDriverBridge.certifiedFrontendLinkedBelow_of_driverAutoCertified` /
+`verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq` to discharge:
+1. Full `VerifiedFrontendProgramFields8BoundedWithCap cfg.rowCap verFn` (any bounded accepting
+   execution of the compiled frontend Aiur circuit guarantees `∃ p, ParamsByteListOk p ∧
+   verFn p d0..d7 = 1`),
+2. Zero retired `blake3.*` bindings (`noRetiredBlake3Bindings l = true`) + `BigBoundHookBelow`
+   for all live `B2M16` / `BytesPrim` frontend intrinsics (`b2m16.compress64`,
+   `ixvm.bytes.pack16_mod`, `ixvm.bytes.digest_words_eq`),
+3. Byte-exact package encoding (`checkCompiledIxVMPackageBytesPerChip`) and 128-hex `B2M16`
+   package digest pin (`pkgB2m16Hex = b2m16Pure packageBytes`), and
+4. Full Pure Protocol `v7` verifying-key soundness (`decodeV7Key = some k`, `CDHZ25` floor at
+   `lb=3, mla=4, lfp=8, q≥187, qpow=28, cpow=0`, `pinningOkV7`, `admissibleHeightOkV7`,
+   `!hasForbiddenMemseg`, `maxLogDegree = 25`, AND BOTH exact 64-byte `B2M16` VK digest pins
+   `vkB2m16Hex = b2m16Pure vkV7Bytes` and `vk64B2m16Hex = k.vkDigest64.toBytes`). -/
+theorem frontendLinkGate_okV7_sound
+    {verFn : PureFrontendFn}
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.PinsV7}
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.okV7 cfg fr l pc ex pins false false 0 = true)
+    (hFirB2M16 : ∀ c ∈ IxCC.AiurBackend.FrontendBindings.discoverFrontendBindingsB2M16 l,
+      IxCC.AiurBackend.FrontendBindings.FrontendBindingB2M16FirOk
+        (functionsOnly l.firWork) cfg.bindSlack c) :
+    IxCC.AiurBackend.FrontendBindings.noRetiredBlake3Bindings l = true ∧
+    rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+    checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
+    IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.pkgB2m16Hex) =
+      some (_root_.Address.b2m16Pure pins.packageBytes).hash ∧
+    (∃ k : Ix.Cert.MultiStark.V7PureVerifier.DecodedV7Key,
+      Ix.Cert.MultiStark.V7PureVerifier.decodeV7Key pins.vkV7Bytes = some k ∧
+      IxCC.AiurBackend.FrontendLinkGate.v7KeyNumQueries pins.vkV7Bytes = k.sys.fri.numQueries ∧
+      Ix.Cert.V7.meetsCdhz25Floor (IxCC.AiurBackend.FrontendLinkGate.friToV7Params k.sys.fri) = true ∧
+      MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 k.sys.fri = true ∧
+      k.sys.fri.logBlowup = 3 ∧ k.sys.fri.maxLogArity = 4 ∧ k.sys.fri.logFinalPolyLen = 8 ∧
+      187 ≤ k.sys.fri.numQueries ∧ k.sys.fri.queryPowBits = 28 ∧ k.sys.fri.commitPowBits = 0 ∧
+      k.sys.maxLogDegree = 25 ∧
+      MultiStark.V7.PureVerifierV7.pinningOkV7 false k.sys = true ∧
+      MultiStark.V7.PureVerifierV7.admissibleHeightOkV7 false 0 k.sys = true ∧
+      Ix.Cert.MultiStark.V7PureVerifier.ixV7RomPolicy.hasForbiddenMemseg k.sys.circuits = false ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.vkB2m16Hex) =
+        some (_root_.Address.b2m16Pure pins.vkV7Bytes).hash ∧
+      IxCC.AiurBackend.FrontendLinkGate.digest64Of? (some pins.vk64B2m16Hex) =
+        some k.vkDigest64.toBytes) ∧
+    VerifiedFrontendProgramFields8BoundedWithCap cfg.rowCap verFn
+      l.prepared.environment.source l.entry pc.cert := by
+  obtain ⟨_hNoTmp, _hRootHex, _hRootEq, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack,
+    hroot, hPkgBytes, hPkgB2m16, hDepthCapB, hHfuel, hBoundChk, hNoB3, hSlack1,
+    k, hdk, hNumQ, _hFri, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+    _hMaxDegEq, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩ :=
+    v7Hyps_of_okV7 hOk
+  have hFrontDrv : frontAutoCertified bytes [cfg.rootName]
+      ci.limits ci.noInlineAddrs ci.frontOpts = .ok fr := hFront
+  have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
+      false false false IxCC.AiurBackend.FrontendLinkGate.compression true cfg.fuelEraseMin
+      true false false true true false cfg.profileRows = .ok l := hLink
+  have hBound :
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan l.prepared.environment.source.world l.boundFunIds
+        (some (cfg.bindSlope, cfg.bindSlack)) IxCC.AiurBackend.Lower.natLimit :=
+    (IxCC.AiurBackend.FrontendBindings.checkFrontendLinkedB2M16_sound
+      (slope := cfg.bindSlope) (slack := cfg.bindSlack)
+      (maxDepth := IxCC.AiurBackend.Lower.natLimit) hBoundChk hSlack1 hFirB2M16).2
+  have hDepthCap :
+      groupedCallDepth cfg.rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ IxCC.AiurBackend.Lower.natLimit := by
+    unfold IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap at hDepthCapB
+    have hlt := of_decide_eq_true hDepthCapB
+    change groupedCallDepth cfg.rowCap
+      pc.cert.compiled.inlined.program.functions.length
+      pc.cert.compiled.inlined.maxExpandDepth + 1 ≤
+      IxCC.AiurBackend.CertifiedBuild.groupedCallDepthLimit at hlt
+    unfold IxCC.AiurBackend.CertifiedBuild.groupedCallDepthLimit at hlt
+    unfold IxCC.AiurBackend.Lower.natLimit
+    omega
+  let c := certifiedFrontendLinkedBelow_of_driverAutoCertified verFn
+    hFrontDrv hLinkDrv hGate hBind hRunTrans (fun _ => hBound)
+  have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
+    c pc.cert hPtrEq hDepthCap hHfuel
+  exact ⟨hNoB3, hroot, hPkgBytes, hPkgB2m16,
+    ⟨k, hdk, hNumQ, hCdhz, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
+      hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩,
+    hProg⟩
+
 /-! ## Section 5: Axiom fences -/
 
 section AxiomFences
@@ -454,6 +653,14 @@ section AxiomFences
 /-- info: 'Refine.EndToEnd.FrontendLinkGateSound.hyps_of_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms hyps_of_ok
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.v7Hyps_of_okV7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v7Hyps_of_okV7
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontendLinkGate_okV7_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontendLinkGate_okV7_sound
 
 /-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

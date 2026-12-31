@@ -1,14 +1,20 @@
 import IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck
+import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.ScalarGuard
 
 /-! Live Ix 0.6 29-binding `B2M16` FIR body, arity, and 128-hex `B2M16` address identity checks
-for the pinned `IxVM-C` closure (`tools/ixvm-c.certified-bindings.json`).
+for the pinned `IxVM-C` closure (`tools/ixvm-c.certified-bindings.json`), paired in sync with
+`Scripts/CheckIxvmFir.lean`.
 
 All retired 32-byte BLAKE3 bindings (`blake3.hash_words`, `blake3.hash_leaf33`,
 `blake3.hash_node65`, `ixvm.bytes.digest_to_stream`) are absent; the live `B2M16` intrinsics
 (`b2m16.compress64` arity 9, `ixvm.bytes.pack16_mod` arity 16) and all 27 remaining audited
-bindings are checked by kernel reduction independently of the driver printer. -/
+bindings are checked by kernel reduction independently of the driver printer, alongside
+kernel-checked controls on the proved `ShippedLinkGate.checkV7KeyPin` Pure Protocol `v7`
+verifying-key gate (invoked by `Scripts/CheckIxvmFir.lean` when `--vk-v7` / an exported `.vk`
+blob is present; metadata+bindings-only mode without `.vk` does not claim full
+`ShippedLinkGate.shippedV7LinkGate`). -/
 
 open IxCC.AiurBackend
 open IxCC.AiurBackend.StreamBindings
@@ -16,6 +22,16 @@ open IxCC.AiurBackend.StreamBindings
 example : shipped29B2M16Bindings.length = 29 := by rfl
 example : shipped29B2M16Symbols.length = 29 := by rfl
 example : ∀ s ∈ shipped29B2M16Symbols, s.toList.take 7 ≠ "blake3.".toList := by decide
+example : ShippedLinkGate.v7AllowlistCount = 29 := by rfl
+example : ShippedLinkGate.v7VectorizedCount = 40 := by rfl
+example : ShippedLinkGate.v7NumQueries = 187 := by rfl
+example : ShippedLinkGate.checkV7KeyPin
+    (Ix.Cert.MultiStark.StarkKey.sampleValidV7FullVk 186 1)
+    ShippedLinkGate.sampleV7KeysText "ixvm-c" = false :=
+  ShippedLinkGate.checkV7KeyPin_rejects_subfloor_queries
+example : ShippedLinkGate.checkV7KeyPin
+    ByteArray.empty ShippedLinkGate.sampleV7KeysText "ixvm-c" = false :=
+  ShippedLinkGate.checkV7KeyPin_rejects_empty
 
 -- check-binding b2m16.compress64 9
 example : bind_b2m16_compress64_arity = 9 := by rfl

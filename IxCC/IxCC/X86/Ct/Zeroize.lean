@@ -3632,16 +3632,15 @@ private theorem checkZeroInvariants_reach2_sound
                   | error _ => simp [hchk] at hcell
                   | ok succs =>
                       simp only [hchk, List.all_eq_true] at hcell
-                      unfold ByteEval.step at hstep₁ hstep₂
-                      rw [hsub₁, hdec] at hstep₁
-                      rw [hsub₂, hdec] at hstep₂
+                      simp only [ByteEval.step, hsub₁, hdec] at hstep₁
+                      simp only [ByteEval.step, hsub₂, hdec] at hstep₂
                       obtain ⟨hobsEq, hstep⟩ := checkZeroInstr_sound hretOut heq hz₁ hz₂ hrip hchk hstep₁ hstep₂
                       have hne1B : (s₁.rip == returnRip) = false := beq_false_of_ne hne₁
                       have hne2B : (s₂.rip == returnRip) = false := beq_false_of_ne hne₂
                       have htr1 : stepTrace text textBase s₁ = ((executeTrace decoded s₁).1, some n₁) := by
-                        unfold stepTrace executeTrace; rw [hsub₁, hdec]; simp [hstep₁]
+                        unfold stepTrace executeTrace; dsimp only; rw [hsub₁, hdec]; simp [hstep₁]
                       have htr2 : stepTrace text textBase s₂ = ((executeTrace decoded s₂).1, some n₂) := by
-                        unfold stepTrace executeTrace; rw [hsub₂, hdec]; simp [hstep₂]
+                        unfold stepTrace executeTrace; dsimp only; rw [hsub₂, hdec]; simp [hstep₂]
                       have hcurGpr : ∀ r : GPR, s₁.core.readReg r ≠ s₂.core.readReg r →
                           abs.gprEverSecret.getGpr r = true := by
                         intro r hneR

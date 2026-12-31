@@ -68,6 +68,22 @@ def pushLenStr (bs : ByteArray) (s : String) : ByteArray :=
 def pushBoolByte (bs : ByteArray) (b : Bool) : ByteArray :=
   bs.push (if b then 1 else 0)
 
+/-- Lossless, prefix-free unsigned LEB128 encoding of an arbitrary-precision `Nat`
+    (never truncates mod `2^64`). -/
+def pushNatLEB128 (bs : ByteArray) (n : Nat) : ByteArray :=
+  let rec go (cur : Nat) (acc : ByteArray) : ByteArray :=
+    let byte : UInt8 := (cur % 128).toUInt8
+    let next := cur / 128
+    if h : next == 0 then acc.push byte
+    else go next (acc.push (byte ||| 0x80))
+  termination_by cur
+  decreasing_by
+    have hne : cur / 128 ≠ 0 := by
+      intro hz
+      exact h (by simp [next, hz])
+    omega
+  go n bs
+
 def hashDomain (domain : String) (payload : ByteArray) : AddressV1 :=
   AddressV1.b2m16Pure (pushLenStr ByteArray.empty domain ++ payload)
 
@@ -173,7 +189,7 @@ def nameOfDottedString (s : String) : Ix.Name :=
 def encodeNameCanonV1 : Ix.Name → ByteArray
   | .anonymous _ => ByteArray.empty.push 0
   | .str pre s _ => pushLenStr ((encodeNameCanonV1 pre).push 1) s
-  | .num pre n _ => pushU64LE ((encodeNameCanonV1 pre).push 2) n.toUInt64
+  | .num pre n _ => pushNatLEB128 ((encodeNameCanonV1 pre).push 2) n
 
 def encodeLevelCanonV1 : Ix.Level → ByteArray
   | .zero _     => ByteArray.empty.push 0
@@ -189,57 +205,133 @@ def encodeBinderInfoV1 : Lean.BinderInfo → UInt8
   | .strictImplicit => 2
   | .instImplicit   => 3
 
-def encodeDataValueCanonV1 : Ix.DataValue → ByteArray
-  | .ofString s => pushLenStr (ByteArray.empty.push 0) s
-  | .ofBool b   => pushBoolByte (ByteArray.empty.push 1) b
-  | .ofName n   => (ByteArray.empty.push 2) ++ encodeNameCanonV1 n
-  | .ofNat n    => pushU64LE (ByteArray.empty.push 3) n.toUInt64
-  | .ofInt (.ofNat n)   => pushU64LE (pushBoolByte (ByteArray.empty.push 4) false) n.toUInt64
-  | .ofInt (.negSucc n) => pushU64LE (pushBoolByte (ByteArray.empty.push 4) true) n.toUInt64
-  | .ofSyntax _ => ByteArray.empty.push 5
+def encodeSubstringCanonV1 (sub : Ix.Substring) : ByteArray :=
+  pushNatLEB128 (pushNatLEB128 (pushLenStr ByteArray.empty sub.str) sub.startPos) sub.stopPos
 
-def encodeExprCanonV1Aux : Nat → Ix.Expr → ByteArray
-  | 0, _ => ByteArray.empty.push 0xFF
+def encodeSourceInfoCanonV1 : Ix.SourceInfo → ByteArray
+  | .original l lp t tp =>
+    let b := (ByteArray.empty.push 0) ++ encodeSubstringCanonV1 l
+    let b := pushNatLEB128 b lp
+    let b := b ++ encodeSubstringCanonV1 t
+    pushNatLEB128 b tp
+  | .synthetic st sp c =>
+    pushBoolByte (pushNatLEB128 (pushNatLEB128 (ByteArray.empty.push 1) st) sp) c
+  | .none => ByteArray.empty.push 2
+
+def encodeSyntaxPreresolvedCanonV1 : Ix.SyntaxPreresolved → ByteArray
+  | .namespace nm => (ByteArray.empty.push 0) ++ encodeNameCanonV1 nm
+  | .decl nm aliases =>
+    let b := pushNatLEB128 ((ByteArray.empty.push 1) ++ encodeNameCanonV1 nm) aliases.size
+    aliases.foldl (fun acc a => pushLenStr acc a) b
+
+/-- Depth-bounded lossless canonical encoder for `Ix.Syntax` inside `Ix.DataValue.ofSyntax`
+    (returns `none` on depth exhaustion so verification callers fail closed). -/
+def encodeIxSyntaxCanonV1Aux? : Nat → Ix.Syntax → Option ByteArray
+  | 0, _ => none
+  | fuel + 1, stx =>
+    match stx with
+    | .missing => some (ByteArray.empty.push 0)
+    | .node info kind args => do
+      let mut b := (ByteArray.empty.push 1) ++ encodeSourceInfoCanonV1 info ++ encodeNameCanonV1 kind
+      b := pushNatLEB128 b args.size
+      for a in args do
+        let ab ← encodeIxSyntaxCanonV1Aux? fuel a
+        b := b ++ ab
+      pure b
+    | .atom info val =>
+      some (pushLenStr ((ByteArray.empty.push 2) ++ encodeSourceInfoCanonV1 info) val)
+    | .ident info rawVal val preres =>
+      let b := (ByteArray.empty.push 3) ++ encodeSourceInfoCanonV1 info ++
+        encodeSubstringCanonV1 rawVal ++ encodeNameCanonV1 val
+      let b := pushNatLEB128 b preres.size
+      some (preres.foldl (fun acc p => acc ++ encodeSyntaxPreresolvedCanonV1 p) b)
+
+def encodeDataValueCanonV1Aux? (fuel : Nat) : Ix.DataValue → Option ByteArray
+  | .ofString s => some (pushLenStr (ByteArray.empty.push 0) s)
+  | .ofBool b   => some (pushBoolByte (ByteArray.empty.push 1) b)
+  | .ofName n   => some ((ByteArray.empty.push 2) ++ encodeNameCanonV1 n)
+  | .ofNat n    => some (pushNatLEB128 (ByteArray.empty.push 3) n)
+  | .ofInt (.ofNat n)   => some (pushNatLEB128 (pushBoolByte (ByteArray.empty.push 4) false) n)
+  | .ofInt (.negSucc n) => some (pushNatLEB128 (pushBoolByte (ByteArray.empty.push 4) true) n)
+  | .ofSyntax s => do
+    let sb ← encodeIxSyntaxCanonV1Aux? fuel s
+    pure ((ByteArray.empty.push 5) ++ sb)
+
+def encodeDataValueCanonV1 (dv : Ix.DataValue) : ByteArray :=
+  (encodeDataValueCanonV1Aux? 4096 dv).getD (ByteArray.empty.push 0xFF)
+
+/-- Lossless, depth-checked canonical encoder for `Ix.Expr`:
+    - arbitrary-precision `Nat` / `Int` / index values encoded via lossless `pushNatLEB128`
+      (never truncated mod `2^64`),
+    - `DataValue.ofSyntax` encodes the full `Ix.Syntax` tree,
+    - returns `none` if expression or nested metadata syntax exceeds `fuel` depth. -/
+def encodeExprCanonV1Aux? : Nat → Ix.Expr → Option ByteArray
+  | 0, _ => none
   | fuel + 1, e =>
     match e with
-    | .bvar idx _ => pushU64LE (ByteArray.empty.push 0) idx.toUInt64
-    | .fvar nm _  => (ByteArray.empty.push 1) ++ encodeNameCanonV1 nm
-    | .mvar nm _  => (ByteArray.empty.push 2) ++ encodeNameCanonV1 nm
-    | .sort lvl _ => (ByteArray.empty.push 3) ++ encodeLevelCanonV1 lvl
+    | .bvar idx _ => some (pushNatLEB128 (ByteArray.empty.push 0) idx)
+    | .fvar nm _  => some ((ByteArray.empty.push 1) ++ encodeNameCanonV1 nm)
+    | .mvar nm _  => some ((ByteArray.empty.push 2) ++ encodeNameCanonV1 nm)
+    | .sort lvl _ => some ((ByteArray.empty.push 3) ++ encodeLevelCanonV1 lvl)
     | .const nm lvls _ =>
       let b := (ByteArray.empty.push 4) ++ encodeNameCanonV1 nm
-      let b := pushU64LE b lvls.size.toUInt64
-      lvls.foldl (fun acc l => acc ++ encodeLevelCanonV1 l) b
-    | .app fn arg _ =>
-      (ByteArray.empty.push 5) ++ encodeExprCanonV1Aux fuel fn ++ encodeExprCanonV1Aux fuel arg
-    | .lam nm ty body bi _ =>
+      let b := pushNatLEB128 b lvls.size
+      some (lvls.foldl (fun acc l => acc ++ encodeLevelCanonV1 l) b)
+    | .app fn arg _ => do
+      let fb ← encodeExprCanonV1Aux? fuel fn
+      let ab ← encodeExprCanonV1Aux? fuel arg
+      pure ((ByteArray.empty.push 5) ++ fb ++ ab)
+    | .lam nm ty body bi _ => do
+      let tb ← encodeExprCanonV1Aux? fuel ty
+      let bb ← encodeExprCanonV1Aux? fuel body
       let b := (ByteArray.empty.push 6) ++ encodeNameCanonV1 nm
       let b := b.push (encodeBinderInfoV1 bi)
-      b ++ encodeExprCanonV1Aux fuel ty ++ encodeExprCanonV1Aux fuel body
-    | .forallE nm ty body bi _ =>
+      pure (b ++ tb ++ bb)
+    | .forallE nm ty body bi _ => do
+      let tb ← encodeExprCanonV1Aux? fuel ty
+      let bb ← encodeExprCanonV1Aux? fuel body
       let b := (ByteArray.empty.push 7) ++ encodeNameCanonV1 nm
       let b := b.push (encodeBinderInfoV1 bi)
-      b ++ encodeExprCanonV1Aux fuel ty ++ encodeExprCanonV1Aux fuel body
-    | .letE nm ty val body nonDep _ =>
+      pure (b ++ tb ++ bb)
+    | .letE nm ty val body nonDep _ => do
+      let tb ← encodeExprCanonV1Aux? fuel ty
+      let vb ← encodeExprCanonV1Aux? fuel val
+      let bb ← encodeExprCanonV1Aux? fuel body
       let b := (ByteArray.empty.push 8) ++ encodeNameCanonV1 nm
       let b := pushBoolByte b nonDep
-      b ++ encodeExprCanonV1Aux fuel ty ++ encodeExprCanonV1Aux fuel val ++ encodeExprCanonV1Aux fuel body
-    | .lit (.natVal n) _ => pushU64LE (ByteArray.empty.push 9) n.toUInt64
-    | .lit (.strVal s) _ => pushLenStr (ByteArray.empty.push 10) s
-    | .mdata data inner _ =>
-      let b := pushU64LE (ByteArray.empty.push 11) data.size.toUInt64
-      let b := data.foldl (fun acc (nm, dv) => acc ++ encodeNameCanonV1 nm ++ encodeDataValueCanonV1 dv) b
-      b ++ encodeExprCanonV1Aux fuel inner
-    | .proj tyNm idx s _ =>
+      pure (b ++ tb ++ vb ++ bb)
+    | .lit (.natVal n) _ => some (pushNatLEB128 (ByteArray.empty.push 9) n)
+    | .lit (.strVal s) _ => some (pushLenStr (ByteArray.empty.push 10) s)
+    | .mdata data inner _ => do
+      let mut b := pushNatLEB128 (ByteArray.empty.push 11) data.size
+      for (nm, dv) in data do
+        let dvb ← encodeDataValueCanonV1Aux? fuel dv
+        b := b ++ encodeNameCanonV1 nm ++ dvb
+      let ib ← encodeExprCanonV1Aux? fuel inner
+      pure (b ++ ib)
+    | .proj tyNm idx s _ => do
+      let sb ← encodeExprCanonV1Aux? fuel s
       let b := (ByteArray.empty.push 12) ++ encodeNameCanonV1 tyNm
-      let b := pushU64LE b idx.toUInt64
-      b ++ encodeExprCanonV1Aux fuel s
+      let b := pushNatLEB128 b idx
+      pure (b ++ sb)
+
+def encodeExprCanonV1Aux (fuel : Nat) (e : Ix.Expr) : ByteArray :=
+  (encodeExprCanonV1Aux? fuel e).getD (ByteArray.empty.push 0xFF)
+
+def encodeExprCanonV1Checked (e : Ix.Expr) : Except String ByteArray :=
+  match encodeExprCanonV1Aux? 4096 e with
+  | some bs => .ok bs
+  | none => .error "ImportManifest: canonical expression encoding exceeded maximum depth 4096 (fail closed)"
 
 def encodeExprCanonV1 (e : Ix.Expr) : ByteArray :=
   encodeExprCanonV1Aux 4096 e
 
 def encodeNameArrayCanonV1 (ns : Array Ix.Name) : ByteArray :=
-  ns.foldl (fun acc n => acc ++ encodeNameCanonV1 n) (pushU64LE ByteArray.empty ns.size.toUInt64)
+  ns.foldl (fun acc n => acc ++ encodeNameCanonV1 n) (pushNatLEB128 ByteArray.empty ns.size)
+
+def encodeConstantValCanonV1Checked (cv : Ix.ConstantVal) : Except String ByteArray := do
+  let tb ← encodeExprCanonV1Checked cv.type
+  pure (encodeNameCanonV1 cv.name ++ encodeNameArrayCanonV1 cv.levelParams ++ tb)
 
 def encodeConstantValCanonV1 (cv : Ix.ConstantVal) : ByteArray :=
   encodeNameCanonV1 cv.name ++ encodeNameArrayCanonV1 cv.levelParams ++ encodeExprCanonV1 cv.type
@@ -247,7 +339,7 @@ def encodeConstantValCanonV1 (cv : Ix.ConstantVal) : ByteArray :=
 def encodeHintsV1 : Lean.ReducibilityHints → ByteArray
   | .opaque     => ByteArray.empty.push 0
   | .abbrev     => ByteArray.empty.push 1
-  | .regular h  => pushU64LE (ByteArray.empty.push 2) h.toNat.toUInt64
+  | .regular h  => pushNatLEB128 (ByteArray.empty.push 2) h.toNat
 
 def encodeSafetyV1 : Lean.DefinitionSafety → UInt8
   | .unsafe  => 0
@@ -260,40 +352,63 @@ def encodeQuotKindV1 : Lean.QuotKind → UInt8
   | .lift => 2
   | .ind  => 3
 
-def encodeConstInfoCanonV1 : Ix.ConstantInfo → ByteArray
-  | .axiomInfo v =>
-    pushBoolByte ((ByteArray.empty.push 0) ++ encodeConstantValCanonV1 v.cnst) v.isUnsafe
-  | .defnInfo v =>
-    let b := (ByteArray.empty.push 1) ++ encodeConstantValCanonV1 v.cnst
-    let b := b ++ encodeExprCanonV1 v.value ++ encodeHintsV1 v.hints
+def encodeConstInfoCanonV1Checked : Ix.ConstantInfo → Except String ByteArray
+  | .axiomInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    pure (pushBoolByte ((ByteArray.empty.push 0) ++ cvb) v.isUnsafe)
+  | .defnInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let vb ← encodeExprCanonV1Checked v.value
+    let b := (ByteArray.empty.push 1) ++ cvb ++ vb ++ encodeHintsV1 v.hints
     let b := b.push (encodeSafetyV1 v.safety)
-    b ++ encodeNameArrayCanonV1 v.all
-  | .thmInfo v =>
-    (ByteArray.empty.push 2) ++ encodeConstantValCanonV1 v.cnst ++
-      encodeExprCanonV1 v.value ++ encodeNameArrayCanonV1 v.all
-  | .opaqueInfo v =>
-    let b := (ByteArray.empty.push 3) ++ encodeConstantValCanonV1 v.cnst ++ encodeExprCanonV1 v.value
-    pushBoolByte b v.isUnsafe ++ encodeNameArrayCanonV1 v.all
-  | .quotInfo v =>
-    ((ByteArray.empty.push 4) ++ encodeConstantValCanonV1 v.cnst).push (encodeQuotKindV1 v.kind)
-  | .inductInfo v =>
-    let b := (ByteArray.empty.push 5) ++ encodeConstantValCanonV1 v.cnst
-    let b := pushU64LE (pushU64LE b v.numParams.toUInt64) v.numIndices.toUInt64
+    pure (b ++ encodeNameArrayCanonV1 v.all)
+  | .thmInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let vb ← encodeExprCanonV1Checked v.value
+    pure ((ByteArray.empty.push 2) ++ cvb ++ vb ++ encodeNameArrayCanonV1 v.all)
+  | .opaqueInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let vb ← encodeExprCanonV1Checked v.value
+    let b := (ByteArray.empty.push 3) ++ cvb ++ vb
+    pure (pushBoolByte b v.isUnsafe ++ encodeNameArrayCanonV1 v.all)
+  | .quotInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    pure (((ByteArray.empty.push 4) ++ cvb).push (encodeQuotKindV1 v.kind))
+  | .inductInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let b := (ByteArray.empty.push 5) ++ cvb
+    let b := pushNatLEB128 (pushNatLEB128 b v.numParams) v.numIndices
     let b := b ++ encodeNameArrayCanonV1 v.all ++ encodeNameArrayCanonV1 v.ctors
-    let b := pushU64LE b v.numNested.toUInt64
-    pushBoolByte (pushBoolByte (pushBoolByte b v.isRec) v.isUnsafe) v.isReflexive
-  | .ctorInfo v =>
-    let b := (ByteArray.empty.push 6) ++ encodeConstantValCanonV1 v.cnst ++ encodeNameCanonV1 v.induct
-    let b := pushU64LE (pushU64LE (pushU64LE b v.cidx.toUInt64) v.numParams.toUInt64) v.numFields.toUInt64
-    pushBoolByte b v.isUnsafe
-  | .recInfo v =>
-    let b := (ByteArray.empty.push 7) ++ encodeConstantValCanonV1 v.cnst ++ encodeNameArrayCanonV1 v.all
-    let b := pushU64LE (pushU64LE (pushU64LE (pushU64LE b v.numParams.toUInt64) v.numIndices.toUInt64)
-      v.numMotives.toUInt64) v.numMinors.toUInt64
-    let b := pushU64LE b v.rules.size.toUInt64
-    let b := v.rules.foldl (fun acc r =>
-      acc ++ encodeNameCanonV1 r.ctor ++ pushU64LE ByteArray.empty r.nfields.toUInt64 ++ encodeExprCanonV1 r.rhs) b
-    pushBoolByte (pushBoolByte b v.k) v.isUnsafe
+    let b := pushNatLEB128 b v.numNested
+    pure (pushBoolByte (pushBoolByte (pushBoolByte b v.isRec) v.isUnsafe) v.isReflexive)
+  | .ctorInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let b := (ByteArray.empty.push 6) ++ cvb ++ encodeNameCanonV1 v.induct
+    let b := pushNatLEB128 (pushNatLEB128 (pushNatLEB128 b v.cidx) v.numParams) v.numFields
+    pure (pushBoolByte b v.isUnsafe)
+  | .recInfo v => do
+    let cvb ← encodeConstantValCanonV1Checked v.cnst
+    let b := (ByteArray.empty.push 7) ++ cvb ++ encodeNameArrayCanonV1 v.all
+    let b := pushNatLEB128 (pushNatLEB128 (pushNatLEB128 (pushNatLEB128 b v.numParams) v.numIndices)
+      v.numMotives) v.numMinors
+    let mut b := pushNatLEB128 b v.rules.size
+    for r in v.rules do
+      let rb ← encodeExprCanonV1Checked r.rhs
+      b := b ++ encodeNameCanonV1 r.ctor ++ pushNatLEB128 ByteArray.empty r.nfields ++ rb
+    pure (pushBoolByte (pushBoolByte b v.k) v.isUnsafe)
+
+def encodeConstInfoCanonV1 (ci : Ix.ConstantInfo) : ByteArray :=
+  match encodeConstInfoCanonV1Checked ci with
+  | .ok bs => bs
+  | .error _ => ByteArray.empty.push 0xFF
+
+def constTypeDigestV1Checked (ty : Ix.Expr) : Except String AddressV1 := do
+  let bs ← encodeExprCanonV1Checked ty
+  pure (hashDomain "ix/elab/type/v1\x00" bs)
+
+def constPayloadDigestV1Checked (ci : Ix.ConstantInfo) : Except String AddressV1 := do
+  let bs ← encodeConstInfoCanonV1Checked ci
+  pure (hashDomain "ix/elab/const/v1" bs)
 
 def constTypeDigestV1 (ty : Ix.Expr) : AddressV1 :=
   hashDomain "ix/elab/type/v1\x00" (encodeExprCanonV1 ty)
@@ -564,31 +679,43 @@ def encodeFixity : FixityKind → UInt8
 def encodeFNameCanon : FName → ByteArray
   | .anon => ByteArray.empty.push 0
   | .str pre s => pushLenBytes ((encodeFNameCanon pre).push 1) (Sym.toByteArray s)
-  | .num pre n => pushU64LE ((encodeFNameCanon pre).push 2) n.toUInt64
+  | .num pre n => pushNatLEB128 ((encodeFNameCanon pre).push 2) n
 
-def encodeStxCanonAux : Nat → Stx → ByteArray
-  | 0, _ => ByteArray.empty.push 0xFF
+def encodeStxCanonAux? : Nat → Stx → Option ByteArray
+  | 0, _ => none
   | fuel + 1, stx =>
     match stx with
-    | .missing => ByteArray.empty.push 0
-    | .atom _ v => pushLenBytes (ByteArray.empty.push 1) (Sym.toByteArray v)
+    | .missing => some (ByteArray.empty.push 0)
+    | .atom _ v => some (pushLenBytes (ByteArray.empty.push 1) (Sym.toByteArray v))
     | .ident _ rawVal id =>
-      pushLenBytes (ByteArray.empty.push 2) (Sym.toByteArray rawVal) ++ encodeFNameCanon id
-    | .node _ kind args =>
-      (ByteArray.empty.push 3) ++ encodeFNameCanon kind ++ encodeStxCanonAux fuel args
-    | .snil => ByteArray.empty.push 4
-    | .scons h t => (ByteArray.empty.push 5) ++ encodeStxCanonAux fuel h ++ encodeStxCanonAux fuel t
+      some (pushLenBytes (ByteArray.empty.push 2) (Sym.toByteArray rawVal) ++ encodeFNameCanon id)
+    | .node _ kind args => do
+      let ab ← encodeStxCanonAux? fuel args
+      pure ((ByteArray.empty.push 3) ++ encodeFNameCanon kind ++ ab)
+    | .snil => some (ByteArray.empty.push 4)
+    | .scons h t => do
+      let hb ← encodeStxCanonAux? fuel h
+      let tb ← encodeStxCanonAux? fuel t
+      pure ((ByteArray.empty.push 5) ++ hb ++ tb)
+
+def encodeStxCanonAux (fuel : Nat) (stx : Stx) : ByteArray :=
+  (encodeStxCanonAux? fuel stx).getD (ByteArray.empty.push 0xFF)
+
+def encodeStxCanonChecked (stx : Stx) : Except String ByteArray :=
+  match encodeStxCanonAux? 4096 stx with
+  | some bs => .ok bs
+  | none => .error "Pollack Defense 2: syntax tree exceeded maximum depth 4096 (fail closed)"
 
 def encodeStxCanon (stx : Stx) : ByteArray :=
   encodeStxCanonAux 4096 stx
 
 def encodeNotationItemCanon : NotationItem → ByteArray
   | .sym tok => pushLenBytes (ByteArray.empty.push 0) (Sym.toByteArray tok)
-  | .var nm prec => pushU64LE ((ByteArray.empty.push 1) ++ encodeFNameCanon nm) prec.toUInt64
+  | .var nm prec => pushNatLEB128 ((ByteArray.empty.push 1) ++ encodeFNameCanon nm) prec
 
 def encodeNotationRuleCanon (r : NotationRule) : ByteArray :=
-  let b := pushU64LE (encodeFNameCanon r.ruleName) r.prec.toUInt64
-  let b := pushU64LE b r.items.length.toUInt64
+  let b := pushNatLEB128 (encodeFNameCanon r.ruleName) r.prec
+  let b := pushNatLEB128 b r.items.length
   let b := r.items.foldl (fun acc it => acc ++ encodeNotationItemCanon it) b
   b ++ encodeStxCanon r.rhs
 
@@ -617,8 +744,8 @@ def authParserEntryDigest (e : AuthParserEntryV1) : AddressV1 :=
   let b := ByteArray.empty.push e.layer.toU8
   let b := pushLenBytes b (Sym.toByteArray e.symbol)
   let b := match e.kind with
-    | .operator fx prec => pushU64LE ((b.push 0).push (encodeFixity fx)) prec.toUInt64
-    | .notation prec    => pushU64LE (b.push 1) prec.toUInt64
+    | .operator fx prec => pushNatLEB128 ((b.push 0).push (encodeFixity fx)) prec
+    | .notation prec    => pushNatLEB128 (b.push 1) prec
     | .macro            => b.push 2
   let b := match e.targetFn with
     | none    => b.push 0
@@ -630,11 +757,7 @@ def authParserEntryDigest (e : AuthParserEntryV1) : AddressV1 :=
 
 def layerEntriesRoot (layer : ParserLayer) (entries : List AuthParserEntryV1) : AddressV1 :=
   let digests := (entries.filter (·.layer == layer)).toArray.map authParserEntryDigest
-  if digests.isEmpty then zeroAddressV1
-  else
-    match merkleRootCanonicalV1 digests with
-    | some r => r
-    | none   => zeroAddressV1
+  orderedMerkleRootV1 digests
 
 def authParserEnvDigest (spec : AuthParserSpecV1) : AddressV1 :=
   let gRoot := layerEntriesRoot .globalLayer spec.entries
@@ -643,8 +766,9 @@ def authParserEnvDigest (spec : AuthParserSpecV1) : AddressV1 :=
   hashDomain "ix/elab/penv/v1\x00" (gRoot.hash ++ sRoot.hash ++ lRoot.hash)
 
 /-- Verify `spec` against `expectedRoot` (enforcing UTF-8/bidi/invisible safety on every
-    symbol, `targetFn`, and notation item) AND deterministically reconstruct `IxParserEnv`
-    starting strictly from `defaultParserEnv` (never trusting any prover-supplied `globalEnv`!). -/
+    symbol, `targetFn`, and notation item, plus depth-checked canonical syntax encoding) AND
+    deterministically reconstruct `IxParserEnv` starting strictly from `defaultParserEnv`
+    (never trusting any prover-supplied `globalEnv`!). -/
 def verifyAndReconstructParserEnv (spec : AuthParserSpecV1) (expectedRoot : AddressV1) :
     Except String IxParserEnv := do
   for e in spec.entries do
@@ -656,6 +780,7 @@ def verifyAndReconstructParserEnv (spec : AuthParserSpecV1) (expectedRoot : Addr
       unless Sym.validateUtf8SourceSafe tf.toSym do
         throw "Pollack Defense 2: banned UTF-8/bidi/invisible character in parser entry targetFn"
     if let some nr := e.notationRule? then
+      let _ ← encodeStxCanonChecked nr.rhs
       unless Sym.validateUtf8SourceSafe nr.ruleName.toSym do
         throw "Pollack Defense 2: banned UTF-8/bidi/invisible character in notation rule name"
       for it in nr.items do
@@ -853,39 +978,59 @@ def peelInstanceBinders : Nat → Ix.Expr → Nat → Nat × Ix.Expr
     | .forallE _ _ body _ _ => peelInstanceBinders fuel body (n + 1)
     | other => (n, other)
 
+/-- All Lean 4 coercion classes recognized by Pollack Defense 3. -/
+def coercionClassNames : Array String :=
+  #["Coe", "CoeTC", "CoeT", "CoeHTCT", "CoeHead", "CoeTail", "CoeOut", "CoeFun", "CoeSort"]
+
+def isCoercionClassName (clsNm : String) : Bool :=
+  coercionClassNames.contains clsNm
+
 /-- Conservative/sound structural pattern unifiability check: returns `false` ONLY when
     `pat` (with `nBinders` universally quantified binder De Bruijn variables `0 .. nBinders-1`)
     is provably non-unifiable with `goal` (e.g. disjoint constant heads like `Nat` vs `Int`).
-    Returns `true` on any binder variable, metavariable, or matching structure, so a genuine
-    higher-priority instance can NEVER be falsely dismissed! -/
+    Returns `true` on any binder variable, higher-order pattern head, metavariable, `letE`,
+    or matching structure, so a genuine higher-priority instance can NEVER be falsely dismissed! -/
 def exprPatternCouldMatchAux : Nat → Nat → Ix.Expr → Ix.Expr → Bool
   | 0, _, _, _ => true
   | fuel + 1, nBinders, pat, goal =>
-    match stripMData pat, stripMData goal with
-    | .bvar k _, _ => if k < nBinders then true else false
-    | .mvar .., _ => true
-    | _, .mvar .. => true
-    | .const n1 _ _, .const n2 _ _ => n1 == n2
-    | .app f1 a1 _, .app f2 a2 _ =>
-      exprPatternCouldMatchAux fuel nBinders f1 f2 &&
-      exprPatternCouldMatchAux fuel nBinders a1 a2
-    | .sort .., .sort .. => true
-    | .lit l1 _, .lit l2 _ => l1 == l2
-    | .fvar n1 _, .fvar n2 _ => n1 == n2
-    | .lam _ t1 b1 _ _, .lam _ t2 b2 _ _ =>
-      exprPatternCouldMatchAux fuel nBinders t1 t2 &&
-      exprPatternCouldMatchAux fuel (nBinders + 1) b1 b2
-    | .forallE _ t1 b1 _ _, .forallE _ t2 b2 _ _ =>
-      exprPatternCouldMatchAux fuel nBinders t1 t2 &&
-      exprPatternCouldMatchAux fuel (nBinders + 1) b1 b2
-    | .proj ty1 i1 s1 _, .proj ty2 i2 s2 _ =>
-      ty1 == ty2 && i1 == i2 && exprPatternCouldMatchAux fuel nBinders s1 s2
-    | _, _ => false
+    let pat' := stripMData pat
+    let goal' := stripMData goal
+    let patHoHead : Bool := match getAppFn pat' with
+      | .bvar k _ => decide (k < nBinders)
+      | .mvar .. => true
+      | _ => false
+    if patHoHead then true
+    else
+      match pat', goal' with
+      | .bvar k _, _ => if k < nBinders then true else false
+      | _, .bvar .. => true
+      | .mvar .., _ => true
+      | _, .mvar .. => true
+      | .letE .., _ => true
+      | _, .letE .. => true
+      | .const n1 _ _, .const n2 _ _ => n1 == n2
+      | .app f1 a1 _, .app f2 a2 _ =>
+        exprPatternCouldMatchAux fuel nBinders f1 f2 &&
+        exprPatternCouldMatchAux fuel nBinders a1 a2
+      | .sort .., .sort .. => true
+      | .lit l1 _, .lit l2 _ => l1 == l2
+      | .fvar n1 _, .fvar n2 _ => n1 == n2
+      | .lam _ t1 b1 _ _, .lam _ t2 b2 _ _ =>
+        exprPatternCouldMatchAux fuel nBinders t1 t2 &&
+        exprPatternCouldMatchAux fuel (nBinders + 1) b1 b2
+      | .forallE _ t1 b1 _ _, .forallE _ t2 b2 _ _ =>
+        exprPatternCouldMatchAux fuel nBinders t1 t2 &&
+        exprPatternCouldMatchAux fuel (nBinders + 1) b1 b2
+      | .proj ty1 i1 s1 _, .proj ty2 i2 s2 _ =>
+        ty1 == ty2 && i1 == i2 && exprPatternCouldMatchAux fuel nBinders s1 s2
+      | _, _ => false
 
 /-- Returns `true` if a higher-priority instance of type `instTy` could unify with `goalTy`. -/
 def instTypeCouldMatchGoal (instTy goalTy : Ix.Expr) : Bool :=
   let (nBinders, retTy) := peelInstanceBinders 128 instTy 0
-  exprPatternCouldMatchAux 256 nBinders retTy goalTy
+  match stripMData retTy with
+  | .forallE .. => true -- binder peeling hit fuel: conservatively assume could match
+  | _ => exprPatternCouldMatchAux 256 nBinders retTy goalTy
 
 /-- One opened higher-priority TC/coercion entry in the contiguous prefix `[firstClassIdx, chosenIdx)`
     of sorted `tcRoot`, carrying its authenticated `instType` (`constTypeDigestV1 == entry.typeDigest`)
@@ -921,7 +1066,7 @@ structure TcSelectionWitness where
 
 def verifyTcSelectionWitness (tcRoot : AddressV1) (tcCount : Nat)
     (w : TcSelectionWitness) : Except String Unit := do
-  if w.isCoercion && !w.chosen.key.className.startsWith "Coe" then
+  if w.isCoercion && !isCoercionClassName w.chosen.key.className then
     throw s!"Pollack Defense 3: coercion witness has non-coercion class '{w.chosen.key.className}'"
   unless verifyTcInclusion tcRoot tcCount w.chosen w.chosenPath do
     throw s!"Pollack Defense 3: selected instance/coe '{w.chosen.key.instName}' failed MerkleV1 inclusion"
@@ -962,7 +1107,8 @@ def verifyTcSelectionWitness (tcRoot : AddressV1) (tcCount : Nat)
         let prevH := w.higherPrefix[j - 1]!
         unless tcBucketKeyCmp prevH.entry.key h.entry.key == .lt do
           throw s!"Pollack Defense 3: higher-priority prefix is not strictly sorted at index {j}"
-      unless constTypeDigestV1 h.instType == h.entry.typeDigest do
+      let hTypeDig ← constTypeDigestV1Checked h.instType
+      unless hTypeDig == h.entry.typeDigest do
         throw s!"Pollack Defense 3: authenticated typeDigest mismatch for higher-priority candidate '{h.entry.key.instName}'"
       if instTypeCouldMatchGoal h.instType goalTy then
         throw s!"Pollack Defense 3: higher-priority instance '{h.entry.key.instName}' (prio {h.entry.key.priority}) matches goal type and shadows '{w.chosen.key.instName}'"
@@ -977,11 +1123,11 @@ theorem verifyTcSelectionWitness_rejects_empty_prefix_without_boundary
     ∃ err, verifyTcSelectionWitness tcRoot tcCount
       { chosen, chosenPath, leftBoundary? := none, higherPrefix := #[], goalType?, isCoercion } = .error err := by
   unfold verifyTcSelectionWitness
-  by_cases hcoe : (isCoercion && !chosen.key.className.startsWith "Coe") = true
+  by_cases hcoe : (isCoercion && !isCoercionClassName chosen.key.className) = true
   · simp only [hcoe, ↓reduceIte, pure, Except.pure, bind, Except.bind]
     exact ⟨_, rfl⟩
-  · have hcoeF : (isCoercion && !chosen.key.className.startsWith "Coe") = false := by
-      cases h : (isCoercion && !chosen.key.className.startsWith "Coe")
+  · have hcoeF : (isCoercion && !isCoercionClassName chosen.key.className) = false := by
+      cases h : (isCoercion && !isCoercionClassName chosen.key.className)
       · rfl
       · exact False.elim (hcoe h)
     by_cases hinc : verifyTcInclusion tcRoot tcCount chosen chosenPath = true
@@ -1064,6 +1210,19 @@ def addUniqueTcQuery (qs : Array ElaboratedTcQuery) (q : ElaboratedTcQuery) :
   else
     qs.push q
 
+/-- Coercion projection metadata: `(className, instanceArgIndex)` for every Lean 4 coercion class. -/
+def coercionProjInfo? (fnName : Ix.Name) : Option (String × Nat) :=
+  if fnName == Name.mkStr2 "Coe" "coe" then some ("Coe", 2)
+  else if fnName == Name.mkStr2 "CoeTC" "coe" then some ("CoeTC", 2)
+  else if fnName == Name.mkStr2 "CoeT" "coe" then some ("CoeT", 3)
+  else if fnName == Name.mkStr2 "CoeHTCT" "coe" then some ("CoeHTCT", 2)
+  else if fnName == Name.mkStr2 "CoeHead" "coe" then some ("CoeHead", 2)
+  else if fnName == Name.mkStr2 "CoeTail" "coe" then some ("CoeTail", 2)
+  else if fnName == Name.mkStr2 "CoeOut" "coe" then some ("CoeOut", 2)
+  else if fnName == Name.mkStr2 "CoeFun" "coe" then some ("CoeFun", 2)
+  else if fnName == Name.mkStr2 "CoeSort" "coe" then some ("CoeSort", 2)
+  else none
+
 /-- Extract external TC/coercion resolutions from an application spine `(fn, args)`. -/
 def extractAppSpineTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
     (fn : Ix.Expr) (args : Array Ix.Expr) (acc : Array ElaboratedTcQuery) :
@@ -1071,20 +1230,23 @@ def extractAppSpineTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
   match stripMData fn with
   | .const fnName fnLvls _ =>
     let accCoe :=
-      if fnName == Name.mkStr2 "Coe" "coe" && args.size ≥ 3 then
-        match getAppFn (stripMData args[2]!) with
-        | .const instNm _ _ =>
-          if !modIdx.declByName.contains instNm then
-            let goalTy := Expr.mkAppN (Expr.mkConst (Name.simple "Coe") fnLvls) #[args[0]!, args[1]!]
-            addUniqueTcQuery acc {
-              className := "Coe"
-              chosenInstName := Name.toStringTotal instNm
-              goalType? := some goalTy
-              isCoercion := true
-            }
-          else acc
-        | _ => acc
-      else acc
+      match coercionProjInfo? fnName with
+      | some (clsName, instIdx) =>
+        if hIdx : instIdx < args.size then
+          match getAppFn (stripMData (args[instIdx]'hIdx)) with
+          | .const instNm _ _ =>
+            if !modIdx.declByName.contains instNm then
+              let goalTy := Expr.mkAppN (Expr.mkConst (Name.simple clsName) fnLvls) (args.extract 0 instIdx)
+              addUniqueTcQuery acc {
+                className := clsName
+                chosenInstName := Name.toStringTotal instNm
+                goalType? := some goalTy
+                isCoercion := true
+              }
+            else acc
+          | _ => acc
+        else acc
+      | none => acc
     match elabEnv.find? fnName with
     | none => accCoe
     | some ci =>
@@ -1111,7 +1273,7 @@ def extractAppSpineTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
                       className := clsNm
                       chosenInstName := Name.toStringTotal instNm
                       goalType? := some dom
-                      isCoercion := (clsNm == "Coe")
+                      isCoercion := isCoercionClassName clsNm
                     }
                   else curAcc
                 | _ => curAcc
@@ -1123,63 +1285,106 @@ def extractAppSpineTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
       go 0 ty0 accCoe
   | _ => acc
 
-/-- Walk an elaborated `Ix.Expr` to extract ALL external TC/coercion resolutions. -/
+/-- Walk an elaborated `Ix.Expr` to extract ALL external TC/coercion resolutions.
+    Fails closed (`Except.error`) on fuel exhaustion so deeply nested expressions can
+    never silently evade Defense 3! -/
 def walkExprTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
-    (importedTcNames : NameSet) : Nat → Ix.Expr → Array ElaboratedTcQuery → Array ElaboratedTcQuery
-  | 0, _, acc => acc
-  | fuel + 1, e, acc =>
+    (importedTcNames : NameSet) : Nat → Ix.Expr → Array ElaboratedTcQuery →
+    Except String (Array ElaboratedTcQuery)
+  | 0, _, _ => throw "Pollack Defense 3: expression traversal fuel exhausted (fail closed)"
+  | fuel + 1, e, acc => do
     match e with
     | .const nm _ _ =>
       if importedTcNames.contains nm && !modIdx.declByName.contains nm then
         let alreadyCovered := acc.any (·.chosenInstName == Name.toStringTotal nm)
-        if alreadyCovered then acc
+        if alreadyCovered then pure acc
         else
           let clsNm := match elabEnv.find? nm with
             | some ci => extractReturnClassName (Expr.ConstantInfo.getCnstPure ci).type
             | none => ""
-          addUniqueTcQuery acc {
+          pure (addUniqueTcQuery acc {
             className := clsNm
             chosenInstName := Name.toStringTotal nm
             goalType? := none
-            isCoercion := (clsNm == "Coe")
-          }
-      else acc
+            isCoercion := isCoercionClassName clsNm
+          })
+      else pure acc
     | .app .. =>
       let (fn, args) := getAppFnArgs e
       let acc1 := extractAppSpineTcQueries elabEnv modIdx fn args acc
-      let acc2 := walkExprTcQueries elabEnv modIdx importedTcNames fuel fn acc1
-      args.foldl (fun a arg => walkExprTcQueries elabEnv modIdx importedTcNames fuel arg a) acc2
+      let acc2 ← walkExprTcQueries elabEnv modIdx importedTcNames fuel fn acc1
+      args.foldlM (fun a arg => walkExprTcQueries elabEnv modIdx importedTcNames fuel arg a) acc2
     | .lam _ ty body _ _ | .forallE _ ty body _ _ =>
-      let acc1 := walkExprTcQueries elabEnv modIdx importedTcNames fuel ty acc
+      let acc1 ← walkExprTcQueries elabEnv modIdx importedTcNames fuel ty acc
       walkExprTcQueries elabEnv modIdx importedTcNames fuel body acc1
     | .letE _ ty val body _ _ =>
-      let acc1 := walkExprTcQueries elabEnv modIdx importedTcNames fuel ty acc
-      let acc2 := walkExprTcQueries elabEnv modIdx importedTcNames fuel val acc1
+      let acc1 ← walkExprTcQueries elabEnv modIdx importedTcNames fuel ty acc
+      let acc2 ← walkExprTcQueries elabEnv modIdx importedTcNames fuel val acc1
       walkExprTcQueries elabEnv modIdx importedTcNames fuel body acc2
     | .proj _ _ s _ | .mdata _ s _ =>
       walkExprTcQueries elabEnv modIdx importedTcNames fuel s acc
-    | _ => acc
+    | _ => pure acc
+
+/-- Walk a single `ConstantInfo`'s type and value/rules/recursor bodies for Defense 3 TC queries. -/
+def walkConstInfoTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
+    (importedTcNames : NameSet) (ci : Ix.ConstantInfo)
+    (acc : Array ElaboratedTcQuery) : Except String (Array ElaboratedTcQuery) := do
+  let cnst := Expr.ConstantInfo.getCnstPure ci
+  let mut cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 cnst.type acc
+  match ci with
+  | .defnInfo d => cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 d.value cur
+  | .thmInfo t  => cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 t.value cur
+  | .opaqueInfo o => cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 o.value cur
+  | .axiomInfo _ => pure () -- `cnst.type` walked above
+  | .recInfo rv =>
+    for rule in rv.rules do
+      cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 rule.rhs cur
+  | .inductInfo iv =>
+    for ctorNm in iv.ctors do
+      if let some cci := elabEnv.find? ctorNm then
+        cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 (Expr.ConstantInfo.getCnstPure cci).type cur
+    for auxSuffix in #["rec", "recOn", "casesOn"] do
+      let auxNm := Name.mkStr iv.cnst.name auxSuffix
+      if let some aci := elabEnv.find? auxNm then
+        let acnst := Expr.ConstantInfo.getCnstPure aci
+        cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 acnst.type cur
+        match aci with
+        | .recInfo rv =>
+          for rule in rv.rules do
+            cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 rule.rhs cur
+        | .defnInfo dv =>
+          cur ← walkExprTcQueries elabEnv modIdx importedTcNames 1024 dv.value cur
+        | _ => pure ()
+  | .ctorInfo _ | .quotInfo _ => pure ()
+  pure cur
 
 /-- Extract every external TC/coercion resolution performed across all declarations of `modIdx`
-    in the elaborated environment `elabEnv` (`P0-2.4`). -/
+    (including `.axiomInfo`, `.recInfo`, `.inductInfo` constructors & recursors) in `elabEnv`
+    (`P0-2.4`). Fails closed on expression traversal fuel exhaustion. -/
 def extractElaboratedTcQueries (elabEnv : IxElabEnv) (modIdx : ModuleIndex)
-    (importedTcNames : NameSet) : Array ElaboratedTcQuery := Id.run do
+    (importedTcNames : NameSet) : Except String (Array ElaboratedTcQuery) := do
   let mut acc : Array ElaboratedTcQuery := #[]
+  let mut visited : NameSet := NameSet.empty
   for decl in modIdx.decls do
+    visited := visited.insert decl.fullName
     match elabEnv.find? decl.fullName with
     | none => pure ()
     | some ci =>
-      let cnst := Expr.ConstantInfo.getCnstPure ci
-      acc := walkExprTcQueries elabEnv modIdx importedTcNames 1024 cnst.type acc
-      match ci with
-      | .defnInfo d => acc := walkExprTcQueries elabEnv modIdx importedTcNames 1024 d.value acc
-      | .thmInfo t  => acc := walkExprTcQueries elabEnv modIdx importedTcNames 1024 t.value acc
-      | .opaqueInfo o => acc := walkExprTcQueries elabEnv modIdx importedTcNames 1024 o.value acc
-      | .inductInfo iv =>
-        for ctorNm in iv.ctors do
-          if let some cci := elabEnv.find? ctorNm then
-            acc := walkExprTcQueries elabEnv modIdx importedTcNames 1024 (Expr.ConstantInfo.getCnstPure cci).type acc
-      | _ => pure ()
+      acc ← walkConstInfoTcQueries elabEnv modIdx importedTcNames ci acc
+      if let .inductInfo iv := ci then
+        for ctorNm in iv.ctors do visited := visited.insert ctorNm
+        for auxSuffix in #["rec", "recOn", "casesOn"] do
+          visited := visited.insert (Name.mkStr iv.cnst.name auxSuffix)
+        -- Also walk any generated structure/class projections or derived members under `decl.fullName`.
+        for nm in elabEnv.constOrder do
+          if !visited.contains nm then
+            match nm with
+            | .str pre _ _ =>
+              if pre == decl.fullName then
+                visited := visited.insert nm
+                if let some subCi := elabEnv.find? nm then
+                  acc ← walkConstInfoTcQueries elabEnv modIdx importedTcNames subCi acc
+            | _ => pure ()
   pure acc
 
 /-! ## Section 6: `ImportManifestV1` & `RoleTableV6` (`E8 0C`) Binding -/
@@ -1233,52 +1438,71 @@ def validateManifestV1 (m : ImportManifestV1) (expectedImportsAddr : AddressV1) 
 
 /-! ## Section 7: All 5 Pollack Defenses -/
 
+def isLeanIdChar (c : Char) : Bool :=
+  c.isAlphanum || c == '_' || c == '\'' || c.val ≥ 128
+
 /-- Strip Lean `-- ...` line comments and nested `/- ... -/` block comments (replacing
-    them with spaces) so comment-interleaved directives such as
-    `set_option /-c-/ autoImplicit true` CANNOT bypass Defense 1 (`P1-2.2`)! -/
+    them with spaces), while faithfully respecting `"..."` string literals AND `'...'`
+    character literals (including `\'`, `\"`, `\\`, `\xHH`, `\uHHHH` escapes) so `'"'`
+    CANNOT flip `inStr := true` and hide `set_option /-c-/ autoImplicit true` (`P1-2.2`)! -/
 def stripLeanComments (src : String) : String :=
-  let rec go : Nat → List Char → Nat → Bool → Bool → List Char → List Char
-    | 0, _, _, _, _, revAcc => revAcc.reverse
-    | _, [], _, _, _, revAcc => revAcc.reverse
-    | fuel + 1, c :: rest, blockDepth, inLine, inStr, revAcc =>
+  let rec go : Nat → List Char → Nat → Bool → Bool → Bool → List Char → List Char
+    | 0, _, _, _, _, _, revAcc => revAcc.reverse
+    | _, [], _, _, _, _, revAcc => revAcc.reverse
+    | fuel + 1, c :: rest, blockDepth, inLine, inStr, prevId, revAcc =>
       if inLine then
-        if c == '\n' then go fuel rest 0 false false ('\n' :: revAcc)
-        else go fuel rest 0 true false revAcc
+        if c == '\n' then go fuel rest 0 false false false ('\n' :: revAcc)
+        else go fuel rest 0 true false false revAcc
       else if blockDepth > 0 then
         if c == '/' then
           match rest with
-          | '-' :: r2 => go fuel r2 (blockDepth + 1) false false revAcc
-          | _ => go fuel rest blockDepth false false revAcc
+          | '-' :: r2 => go fuel r2 (blockDepth + 1) false false false revAcc
+          | _ => go fuel rest blockDepth false false false revAcc
         else if c == '-' then
           match rest with
-          | '/' :: r2 => go fuel r2 (blockDepth - 1) false false (' ' :: revAcc)
-          | _ => go fuel rest blockDepth false false revAcc
+          | '/' :: r2 => go fuel r2 (blockDepth - 1) false false false (' ' :: revAcc)
+          | _ => go fuel rest blockDepth false false false revAcc
         else
-          go fuel rest blockDepth false false revAcc
+          go fuel rest blockDepth false false false revAcc
       else if inStr then
         if c == '\\' then
           match rest with
-          | c2 :: r2 => go fuel r2 0 false true (c2 :: '\\' :: revAcc)
+          | c2 :: r2 => go fuel r2 0 false true false (c2 :: '\\' :: revAcc)
           | [] => ('\\' :: revAcc).reverse
         else if c == '"' then
-          go fuel rest 0 false false ('"' :: revAcc)
+          go fuel rest 0 false false false ('"' :: revAcc)
         else
-          go fuel rest 0 false true (c :: revAcc)
+          go fuel rest 0 false true false (c :: revAcc)
       else
         if c == '"' then
-          go fuel rest 0 false true ('"' :: revAcc)
+          go fuel rest 0 false true false ('"' :: revAcc)
+        else if c == '\'' && !prevId then
+          match rest with
+          | '\\' :: 'x' :: h1 :: h2 :: '\'' :: r2 =>
+            go fuel r2 0 false false false ('\'' :: h2 :: h1 :: 'x' :: '\\' :: '\'' :: revAcc)
+          | '\\' :: 'u' :: h1 :: h2 :: h3 :: h4 :: '\'' :: r2 =>
+            go fuel r2 0 false false false ('\'' :: h4 :: h3 :: h2 :: h1 :: 'u' :: '\\' :: '\'' :: revAcc)
+          | '\\' :: c2 :: '\'' :: r2 =>
+            go fuel r2 0 false false false ('\'' :: c2 :: '\\' :: '\'' :: revAcc)
+          | c1 :: '\'' :: r2 =>
+            if c1 != '\\' && c1 != '\'' && c1 != '\n' then
+              go fuel r2 0 false false false ('\'' :: c1 :: '\'' :: revAcc)
+            else
+              go fuel rest 0 false false false ('\'' :: revAcc)
+          | _ =>
+            go fuel rest 0 false false false ('\'' :: revAcc)
         else if c == '-' then
           match rest with
-          | '-' :: r2 => go fuel r2 0 true false (' ' :: revAcc)
-          | _ => go fuel rest 0 false false (c :: revAcc)
+          | '-' :: r2 => go fuel r2 0 true false false (' ' :: revAcc)
+          | _ => go fuel rest 0 false false false (c :: revAcc)
         else if c == '/' then
           match rest with
-          | '-' :: r2 => go fuel r2 1 false false (' ' :: revAcc)
-          | _ => go fuel rest 0 false false (c :: revAcc)
+          | '-' :: r2 => go fuel r2 1 false false false (' ' :: revAcc)
+          | _ => go fuel rest 0 false false false (c :: revAcc)
         else
-          go fuel rest 0 false false (c :: revAcc)
+          go fuel rest 0 false false (isLeanIdChar c) (c :: revAcc)
   let cs := src.toList
-  String.ofList (go (cs.length + 1) cs 0 false false [])
+  String.ofList (go (cs.length + 1) cs 0 false false false [])
 
 /-- Strict comment-aware check for banned `set_option autoImplicit / relaxedAutoImplicit` (`P1-2.2`). -/
 def checkNoBannedAutoImplicitOptionStrict (src : String) : Except String Unit := do
@@ -1421,31 +1645,192 @@ def checkMatchSyntaxNoOverlap (indCtors : Array Ix.Name) (alts : Array Stx) : Ex
         seenCtors := seenCtors.push ctorHead
   pure ()
 
+/-- True iff `stx` is a simple pattern binder (wildcard `_` or unqualified non-constructor
+    bare identifier), rejecting nested constructors, literals, parenthesized patterns, and
+    unrecognized syntax. -/
+def isSimpleMatchBinderPat (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (stx : Stx) : Bool :=
+  if Syntax.isOfKind stx SyntaxKind.holeTerm || Syntax.getAtomVal stx == "_" then
+    true
+  else
+    match stx with
+    | .ident _ _ idF =>
+      let id := FName.toIxName idF
+      match id with
+      | .str (.anonymous _) _ _ =>
+        let resolved := resolveIdentInScopeMap scope modIdx elabEnv.consts id
+        !elabEnv.isCtor resolved && !modIdx.isModuleCtor resolved
+      | _ => false
+    | _ => false
+
+/-- Validate a single match pattern syntax node (rejecting nested non-var/wildcard constructor
+    sub-patterns, non-zero numeric literals, and unrecognized pattern syntax). -/
+def validatePatternAtomSyntax (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (pat : Stx) : Except String Unit := do
+  if isSimpleMatchBinderPat scope modIdx elabEnv pat then
+    pure ()
+  else if Syntax.isOfKind pat SyntaxKind.anonCtor then
+    let pElems := Syntax.getArgs (Syntax.getArg pat 1)
+    for elem in pElems do
+      unless isSimpleMatchBinderPat scope modIdx elabEnv elem do
+        throw "Pollack Defense 4: nested or non-variable sub-pattern inside anonymous constructor ⟨...⟩ is forbidden (fail closed)"
+  else
+    let (_, argStxs) := flattenAppSyntax 256 pat []
+    match decodeConstructorPattern scope modIdx elabEnv pat with
+    | some (ctorName, varNames) =>
+      let some (.ctorInfo cval) := elabEnv.find? ctorName
+        | throw s!"Pollack Defense 4: unknown constructor '{ctorName}' in surface match"
+      for arg in argStxs do
+        unless isSimpleMatchBinderPat scope modIdx elabEnv arg do
+          throw s!"Pollack Defense 4: nested or non-variable constructor sub-pattern in '{ctorName}' is forbidden (fail closed)"
+      unless varNames.size == cval.numFields do
+        throw s!"Pollack Defense 4: constructor '{ctorName}' expects {cval.numFields} field binder(s), got {varNames.size}"
+    | none =>
+      throw "Pollack Defense 4: unrecognized or non-variable match pattern syntax (fail closed)"
+
+/-- Extract the head inductive type name from a type syntax node when resolvable in `elabEnv`. -/
+def resolveHeadInductiveFromTypeStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (tyStx : Stx) : Option Ix.Name :=
+  let (headStx, _) := flattenAppSyntax 64 tyStx []
+  match headStx with
+  | .ident _ _ idF =>
+    let resolved := resolveIdentInScopeMap scope modIdx elabEnv.consts (FName.toIxName idF)
+    match elabEnv.find? resolved with
+    | some (.inductInfo _) => some resolved
+    | _ => none
+  | _ => none
+
+/-- Extract the head inductive type name from an `Ix.Expr` when resolvable in `elabEnv`. -/
+def resolveHeadInductiveFromExpr (elabEnv : IxElabEnv) (ty : Ix.Expr) : Option Ix.Name :=
+  match getAppFn (stripMData ty) with
+  | .const nm _ _ =>
+    match elabEnv.find? nm with
+    | some (.inductInfo _) => some nm
+    | _ => none
+  | _ => none
+
+/-- Collect `(varName, inductiveName)` mappings from a declaration's parameter binders and
+    its elaborated `.forallE` telescope. -/
+def collectDeclVarInds (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (decl : ModuleDecl) : List (Ix.Name × Ix.Name) := Id.run do
+  let mut acc : List (Ix.Name × Ix.Name) := []
+  let paramGroups := (Syntax.getArgs (Syntax.getArg decl.stx 4)).toList.map decodeBinderNode
+  for g in paramGroups do
+    if let some ts := g.typeStx? then
+      if let some indNm := resolveHeadInductiveFromTypeStx scope modIdx elabEnv ts then
+        for nm in g.names do
+          acc := (nm, indNm) :: acc
+  if let some ci := elabEnv.find? decl.fullName then
+    let rec walkForall : Nat → Ix.Expr → List (Ix.Name × Ix.Name) → List (Ix.Name × Ix.Name)
+      | 0, _, a => a
+      | fuel + 1, e, a =>
+        match stripMData e with
+        | .forallE nm dom body _ _ =>
+          let a' := match resolveHeadInductiveFromExpr elabEnv dom with
+            | some indNm => (nm, indNm) :: a
+            | none => a
+          walkForall fuel body a'
+        | _ => a
+    acc := walkForall 64 (Expr.ConstantInfo.getCnstPure ci).type acc
+  acc
+
+/-- Infer the inductive type of a match discriminant syntax node when statically known from
+    local binder annotations, type ascriptions `(v : T)`, or constant return types. -/
+def inferDiscrInductiveNameAux? (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (varInds : List (Ix.Name × Ix.Name)) : Nat → Stx → Option Ix.Name
+  | 0, _ => none
+  | fuel + 1, discrStx =>
+    if Syntax.isOfKind discrStx SyntaxKind.typeAscription then
+      resolveHeadInductiveFromTypeStx scope modIdx elabEnv (Syntax.getArg discrStx 3)
+    else if Syntax.isOfKind discrStx SyntaxKind.parenTerm then
+      inferDiscrInductiveNameAux? scope modIdx elabEnv varInds fuel (Syntax.getArg discrStx 1)
+    else
+      let (headStx, _) := flattenAppSyntax 64 discrStx []
+      match headStx with
+      | .ident _ _ idF =>
+        let id := FName.toIxName idF
+        match varInds.find? (fun p => p.1 == id) with
+        | some (_, indNm) => some indNm
+        | none =>
+          let resolved := resolveIdentInScopeMap scope modIdx elabEnv.consts id
+          match elabEnv.find? resolved with
+          | some ci =>
+            let (_, retTy) := peelInstanceBinders 128 (Expr.ConstantInfo.getCnstPure ci).type 0
+            resolveHeadInductiveFromExpr elabEnv retTy
+          | none => none
+      | _ => none
+
+def inferDiscrInductiveName? (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (elabEnv : IxElabEnv) (varInds : List (Ix.Name × Ix.Name)) (discrStx : Stx) :
+    Option Ix.Name :=
+  inferDiscrInductiveNameAux? scope modIdx elabEnv varInds 64 discrStx
+
 /-- Check one list of parsed `matchAlt`s directly against `elabEnv` for Defense 4 (`P0-2.5`):
-    enforces zero unreachable arms after catch-all, zero duplicate constructor arms,
-    exact constructor field arity, single-inductive consistency, AND exhaustiveness! -/
+    - inspects ALL pattern discriminants (fails closed on empty or multi-discriminant matches
+      or pattern/discriminant count mismatch),
+    - rejects nested/non-variable constructor sub-patterns fail-closed,
+    - rejects unrecognized syntax fail-closed (NEVER sets `sawCatchAll := true` on unknown syntax!),
+    - verifies single-constructor inductive and exact field arity before accepting `anonCtor`,
+    - enforces zero unreachable arms after catch-all, zero duplicate constructor arms,
+      exact constructor field arity, single-inductive consistency, AND exhaustiveness! -/
 def checkParsedMatchAltsDefense4 (scope : ScopeSnapshot) (modIdx : ModuleIndex)
-    (elabEnv : IxElabEnv) (alts : Array Stx) : Except String Unit := do
+    (elabEnv : IxElabEnv) (alts : Array Stx)
+    (expectedDiscrCount? : Option Nat := none)
+    (expectedIndName? : Option Ix.Name := none) : Except String Unit := do
   if alts.isEmpty then
     throw "Pollack Defense 4: empty match expression is non-exhaustive"
-  let mut indName? : Option Ix.Name := none
+  let mut indName? : Option Ix.Name := expectedIndName?
   let mut covered : Array Ix.Name := #[]
   let mut sawCatchAll := false
   let mut sawAnonCtor := false
+  let mut expectedPats? : Option Nat := expectedDiscrCount?
   for alt in alts do
+    let pats := Syntax.getArgs (Syntax.getArg alt 1)
+    if pats.isEmpty then
+      throw "Pollack Defense 4: match arm has empty pattern list"
+    match expectedPats? with
+    | none => expectedPats? := some pats.size
+    | some n =>
+      unless pats.size == n do
+        throw s!"Pollack Defense 4: match arm has {pats.size} pattern(s), expected {n}"
+    if pats.size > 1 then
+      -- Inspect ALL pattern discriminants and fail closed (single-discriminant elaborator).
+      for p in pats do
+        validatePatternAtomSyntax scope modIdx elabEnv p
+      throw s!"Pollack Defense 4: multi-discriminant match ({pats.size} patterns) is unsupported (fail closed)"
     if sawCatchAll || sawAnonCtor then
       throw "Pollack Defense 4: unreachable/overlapping match arm after wildcard/catch-all"
-    let pats := Syntax.getArgs (Syntax.getArg alt 1)
-    let pat0 := pats.getD 0 .missing
+    let pat0 := pats[0]!
     if Syntax.isOfKind pat0 SyntaxKind.holeTerm || Syntax.getAtomVal pat0 == "_" then
       sawCatchAll := true
     else if Syntax.isOfKind pat0 SyntaxKind.anonCtor then
+      let pElems := Syntax.getArgs (Syntax.getArg pat0 1)
+      for elem in pElems do
+        unless isSimpleMatchBinderPat scope modIdx elabEnv elem do
+          throw "Pollack Defense 4: nested or non-variable sub-pattern inside anonymous constructor ⟨...⟩ is forbidden (fail closed)"
+      let some indName := indName?
+        | throw "Pollack Defense 4: anonymous constructor pattern ⟨...⟩ requires a known single-constructor inductive type (fail closed)"
+      let some (.inductInfo ival) := elabEnv.find? indName
+        | throw s!"Pollack Defense 4: unknown inductive '{indName}' for anonymous constructor pattern ⟨...⟩"
+      unless ival.ctors.size == 1 do
+        throw s!"Pollack Defense 4: anonymous constructor pattern ⟨...⟩ forbidden on multi-constructor inductive '{indName}' ({ival.ctors.size} constructors)"
+      if !covered.isEmpty then
+        throw s!"Pollack Defense 4: overlapping anonymous constructor arm on single-constructor inductive '{indName}'"
+      let ctorName := ival.ctors[0]!
+      let some (.ctorInfo cval) := elabEnv.find? ctorName
+        | throw s!"Pollack Defense 4: missing constructor '{ctorName}' for '{indName}'"
+      unless pElems.size == cval.numFields do
+        throw s!"Pollack Defense 4: anonymous constructor ⟨...⟩ on '{indName}' expects {cval.numFields} field(s), got {pElems.size}"
       sawAnonCtor := true
     else
+      let (_, argStxs) := flattenAppSyntax 256 pat0 []
       match decodeConstructorPattern scope modIdx elabEnv pat0 with
       | some (ctorName, varNames) =>
         let some (.ctorInfo cval) := elabEnv.find? ctorName
           | throw s!"Pollack Defense 4: unknown constructor '{ctorName}' in surface match"
+        for arg in argStxs do
+          unless isSimpleMatchBinderPat scope modIdx elabEnv arg do
+            throw s!"Pollack Defense 4: nested or non-variable constructor sub-pattern in '{ctorName}' is forbidden (fail closed)"
         match indName? with
         | none => indName? := some cval.induct
         | some prevInd =>
@@ -1457,15 +1842,12 @@ def checkParsedMatchAltsDefense4 (scope : ScopeSnapshot) (modIdx : ModuleIndex)
           throw s!"Pollack Defense 4: constructor '{ctorName}' expects {cval.numFields} field binder(s), got {varNames.size}"
         covered := covered.push ctorName
       | none =>
-        -- Bare non-constructor identifier acts as a catch-all variable pattern.
-        match pat0 with
-        | .ident .. => sawCatchAll := true
-        | _ =>
-          if Syntax.isOfKind pat0 SyntaxKind.numLit then
-            -- Non-zero numeric literal pattern does NOT cover all cases by itself.
-            pure ()
-          else
-            sawCatchAll := true
+        -- ONLY a simple unqualified non-constructor identifier acts as a catch-all variable pattern.
+        -- Unrecognized syntax (and non-zero numeric literals) MUST fail closed!
+        if isSimpleMatchBinderPat scope modIdx elabEnv pat0 then
+          sawCatchAll := true
+        else
+          throw "Pollack Defense 4: unrecognized or unsupported match pattern syntax (fail closed)"
   if !sawCatchAll && !sawAnonCtor then
     match indName? with
     | some indName =>
@@ -1479,25 +1861,61 @@ def checkParsedMatchAltsDefense4 (scope : ScopeSnapshot) (modIdx : ModuleIndex)
   pure ()
 
 def checkStxDefense4Aux (scope : ScopeSnapshot) (modIdx : ModuleIndex)
-    (elabEnv : IxElabEnv) : Nat → Stx → Except String Unit
-  | 0, _ => pure ()
+    (elabEnv : IxElabEnv) (varInds : List (Ix.Name × Ix.Name) := []) :
+    Nat → Stx → Except String Unit
+  | 0, _ => throw "Pollack Defense 4: syntax traversal fuel exhausted (fail closed)"
   | fuel + 1, stx => do
     match stx with
     | .node _ kF args =>
       let k := FName.toIxName kF
       if k == SyntaxKind.matchTerm then
+        let discrs := Syntax.getArgs (args.getD 1 .missing)
+        if discrs.isEmpty then
+          throw "Pollack Defense 4: match expression has empty discriminant list"
         let alts := Syntax.getArgs (args.getD 3 .missing)
-        checkParsedMatchAltsDefense4 scope modIdx elabEnv alts
+        let expInd? :=
+          if discrs.size == 1 then
+            inferDiscrInductiveName? scope modIdx elabEnv varInds discrs[0]!
+          else none
+        checkParsedMatchAltsDefense4 scope modIdx elabEnv alts (some discrs.size) expInd?
+        checkStxDefense4Aux scope modIdx elabEnv varInds fuel args
       else if k == SyntaxKind.defDecl || k == SyntaxKind.theoremDecl || k == SyntaxKind.abbrevDecl then
         let bodyOrAlts := args.getD 7 .missing
         let altChildren := Syntax.getArgs bodyOrAlts
         if let some c0 := altChildren[0]? then
           if Syntax.isOfKind c0 SyntaxKind.matchAlt then
-            checkParsedMatchAltsDefense4 scope modIdx elabEnv altChildren
-      checkStxDefense4Aux scope modIdx elabEnv fuel args
+            let expInd? := match varInds.head? with
+              | some (_, indNm) => some indNm
+              | none => none
+            checkParsedMatchAltsDefense4 scope modIdx elabEnv altChildren none expInd?
+        checkStxDefense4Aux scope modIdx elabEnv varInds fuel args
+      else if k == SyntaxKind.funTerm then
+        let mut nextVarInds := varInds
+        for b in Syntax.getArgs (args.getD 1 .missing) do
+          let g := decodeBinderNode b
+          if let some ts := g.typeStx? then
+            if let some indNm := resolveHeadInductiveFromTypeStx scope modIdx elabEnv ts then
+              for nm in g.names do
+                nextVarInds := (nm, indNm) :: nextVarInds
+        checkStxDefense4Aux scope modIdx elabEnv nextVarInds fuel args
+      else if k == SyntaxKind.letTerm || k == SyntaxKind.letBorrowTerm || k == SyntaxKind.letRecTerm then
+        let isLong := k != SyntaxKind.letTerm
+        let idStx := if isLong then args.getD 3 .missing else args.getD 2 .missing
+        let optTy := if isLong then args.getD 5 .missing else args.getD 4 .missing
+        let letId := Syntax.getId idStx
+        let nextVarInds :=
+          if !Name.isAnonymous letId then
+            let tyStx := Syntax.getArg optTy 2
+            match resolveHeadInductiveFromTypeStx scope modIdx elabEnv tyStx with
+            | some indNm => (letId, indNm) :: varInds
+            | none => varInds
+          else varInds
+        checkStxDefense4Aux scope modIdx elabEnv nextVarInds fuel args
+      else
+        checkStxDefense4Aux scope modIdx elabEnv varInds fuel args
     | .scons h t =>
-      checkStxDefense4Aux scope modIdx elabEnv fuel h
-      checkStxDefense4Aux scope modIdx elabEnv fuel t
+      checkStxDefense4Aux scope modIdx elabEnv varInds fuel h
+      checkStxDefense4Aux scope modIdx elabEnv varInds fuel t
     | _ => pure ()
 
 /-- Non-bypassable Defense 4 (`P0-2.5`): automatically extracts and verifies EVERY `match`
@@ -1507,7 +1925,8 @@ def checkDefense4ModuleSyntax (elabEnv : IxElabEnv) (modStx : Stx) : Except Stri
   | .error e => throw s!"Pollack Defense 4: failed indexing module syntax: {e}"
   | .ok modIdx =>
     for decl in modIdx.decls do
-      checkStxDefense4Aux decl.scope modIdx elabEnv (Stx.totalNodes decl.stx + 16) decl.stx
+      let varInds := collectDeclVarInds decl.scope modIdx elabEnv decl
+      checkStxDefense4Aux decl.scope modIdx elabEnv varInds (Stx.totalNodes decl.stx + 16) decl.stx
   pure ()
 
 /-- Banned inert/unsound axiom names (Pollack Defense 5). -/
@@ -1622,13 +2041,16 @@ def checkConstInfoDefense5Safe (ci : Ix.ConstantInfo) : Except String Unit := do
 
 /-- Deterministically reconstruct `(baseEnv, knownNames, importedTcNames)` SOLELY from
     Merkle-verified `symInclusions` against `manifest.dirRoot` (`P0-2.3`).
-    NEVER trusts any caller-supplied `baseEnv` or `knownNames`! -/
+    NEVER trusts any caller-supplied `baseEnv` or `knownNames`, and ONLY inserts `nm` into
+    `knownNames` when `inc.constInfo? = some ci` is actually verified and installed into
+    `baseEnv` (preventing Defense 1 auto-implicit bypass via missing `constInfo?`!). -/
 def reconstructBaseEnvFromInclusions (manifest : ImportManifestV1)
     (incs : Array VerifiedSymInclusion) : Except String (IxElabEnv × NameSet × NameSet) := do
   let mut baseEnv : IxElabEnv := IxElabEnv.empty
   let mut knownNames : NameSet := NameSet.empty
   let mut importedTcNames : NameSet := NameSet.empty
   let mut seenLeafIdxs : Array Nat := #[]
+  let mut seenSymNames : NameSet := NameSet.empty
   for inc in incs do
     unless Sym.validateUtf8SourceSafe (Sym.ofString inc.entry.fullName) do
       throw s!"Pollack Defense 2: banned UTF-8/bidi/invisible character in imported symbol name '{inc.entry.fullName}'"
@@ -1641,9 +2063,9 @@ def reconstructBaseEnvFromInclusions (manifest : ImportManifestV1)
       throw s!"VerifyElabV1 (P0-2.3): duplicate symInclusion leaf index {leafIdx} ('{inc.entry.fullName}')"
     seenLeafIdxs := seenLeafIdxs.push leafIdx
     let nm := nameOfDottedString inc.entry.fullName
-    if knownNames.contains nm then
+    if seenSymNames.contains nm then
       throw s!"VerifyElabV1 (P0-2.3): duplicate imported symbol '{inc.entry.fullName}'"
-    knownNames := knownNames.insert nm
+    seenSymNames := seenSymNames.insert nm
     if inc.entry.attrs.isInstance || inc.entry.attrs.isCoe then
       importedTcNames := importedTcNames.insert nm
     if let some ci := inc.constInfo? then
@@ -1654,11 +2076,14 @@ def reconstructBaseEnvFromInclusions (manifest : ImportManifestV1)
         throw s!"VerifyElabV1 (P0-2.3): ConstantInfo kind mismatch for '{inc.entry.fullName}'"
       unless cnst.levelParams.size == inc.entry.lvlParamCount do
         throw s!"VerifyElabV1 (P0-2.3): ConstantInfo levelParamCount mismatch for '{inc.entry.fullName}'"
-      unless constTypeDigestV1 cnst.type == inc.entry.typeDigest do
+      let tyDig ← constTypeDigestV1Checked cnst.type
+      unless tyDig == inc.entry.typeDigest do
         throw s!"VerifyElabV1 (P0-2.3): ConstantInfo typeDigest mismatch for '{inc.entry.fullName}' (forged type rejected!)"
-      unless constPayloadDigestV1 ci == inc.entry.addr do
+      let payDig ← constPayloadDigestV1Checked ci
+      unless payDig == inc.entry.addr do
         throw s!"VerifyElabV1 (P0-2.3): ConstantInfo payload digest mismatch for '{inc.entry.fullName}' (forged body/definition rejected!)"
       checkConstInfoDefense5Safe ci
+      knownNames := knownNames.insert nm
       baseEnv := baseEnv.addConst ci
       if inc.entry.attrs.isInstance then
         let clsStr := extractReturnClassName cnst.type

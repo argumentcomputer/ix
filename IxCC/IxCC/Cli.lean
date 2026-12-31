@@ -145,10 +145,10 @@ def usage : String :=
     "      [--exe FILE [--no-embed-cert] [--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--stdin] [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [-o OUT.o] [--stats]",
-    "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--root NAME|ADDR|NAME=ADDR]...",
-    "      [--cert FILE] [--certified|--grounded|--uncertified|--replay-only]",
-    "      [--stack BYTES] [--region BYTES] [--expect-target ADDR] [--expect-env ADDR]",
-    "      [--allow-unpinned] [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--stats] [--ixon]",
+    "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--certified|--grounded|--uncertified|--replay-only]",
+    "      [--expect-target ADDR] [--expect-env ADDR] [--allow-unpinned]",
+    "      [--isa base|modern|avx512] [--extern-ffi FILE.ixffi]... [--stats] [--ixon]",
+    "      [--replay-only only: --root NAME|ADDR|NAME=ADDR... --cert FILE --stack BYTES --region BYTES]",
     "backend: trap-free arbitrary-precision counted-cells (--nat-cells is an idempotent alias);",
     "      certified validated LIR SSA optimization is enabled by default (--no-opt to disable).",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
@@ -170,7 +170,8 @@ def usage : String :=
     "      --grounded, --emit-cert, --cert, --stream, and verify-exe).",
     "  ixcc thread-exe --obj WORKER.o -o OUT.elf [--root NAME] [--arity 2..5] [--reduce sum|xor]",
     "      [--threads 1..64] [--stack BYTES] [--region BYTES] [--shared-input FILE]",
-    "  ixcc thread-exe verify OUT.elf [--stats]",
+    "      (shell-structure only: checks ThreadShell ELF/PHDR invariants; worker .o payload is uncertified)",
+    "  ixcc thread-exe verify OUT.elf [--stats] (ELF shell-structure only; no .ix.cert checked)",
     "outputs (-o, --exe, --emit-cert) are written together once everything is computed;",
     "      a failed run writes none and leaves pre-existing files untouched.",
     "kernel limits: --max-records N --max-blobs N --max-total-bytes N --max-record-bytes N",
@@ -400,6 +401,13 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if !o.externFfi.isEmpty && (o.effectiveCertLevel == .replayOnly || o.cert.isSome) then
     throw "--extern-ffi is not supported on verify-exe --replay-only or --cert \
       (replay-only verification checks the zero-extern core)"
+  if !o.roots.isEmpty && o.effectiveCertLevel == .grounded then
+    throw "--root applies only to verify-exe --replay-only (for Mode 0x03 or Mode 0x04 \
+      executables, root selection is embedded in .ix.cert; pin the target with \
+      --expect-target ADDR)"
+  if (o.layoutGiven || o.layout != {}) && o.effectiveCertLevel == .grounded then
+    throw "--stack and --region apply only to verify-exe --replay-only (for Mode 0x03 or \
+      Mode 0x04 executables, stack and region sizes are embedded in .ix.cert)"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
       !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.ixosFuel || o.ixosSlab ||
       o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
@@ -1042,10 +1050,19 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
               message := "trailer does not carry a counted-cells certificate" }
 
 /-- Verify a self-contained Mode `0x03` grounded counted-cells executable (either plain-argv or
-`--stdin`, dispatched automatically from `payload.isStdin`). Passes `extEq? := none` (hints come
-from the embedded Mode `0x03` trailer rather than `--equations`). -/
+`--stdin`, dispatched automatically from `payload.isStdin`). Hints come from the embedded Mode
+`0x03` trailer (`extEq? := none`; `--equations` is rejected at parse time), and `--root`,
+`--stack`, and `--region` fail closed rather than being silently ignored. -/
 private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (exeBytes : ByteArray) (tRead : Nat) : ExceptT Failure IO Plan := do
+  if !o.roots.isEmpty then
+    failure .usage (cliErr "cli.args"
+      "--root is not supported on Mode 0x03 executables (root selection is embedded in .ix.cert; \
+        pin the target with --expect-target ADDR)")
+  if o.layoutGiven || o.layout != {} then
+    failure .usage (cliErr "cli.args"
+      "--stack and --region are not supported on Mode 0x03 executables (stack and region sizes \
+        are embedded in .ix.cert)")
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)
@@ -1121,9 +1138,19 @@ private def verifyMode03Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   return { stdout := out }
 
 /-- Verify a self-contained Mode `0x04` grounded counted-cells executable carrying structured
-`IsaTarget` and `requiredFeatures`. -/
+`IsaTarget` and `requiredFeatures`. Hints come from the embedded Mode `0x04` trailer
+(`extEq? := none`; `--equations` is rejected at parse time), and `--root`, `--stack`, and
+`--region` fail closed rather than being silently ignored. -/
 private def verifyMode04Plan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     (exeBytes : ByteArray) (tRead : Nat) : ExceptT Failure IO Plan := do
+  if !o.roots.isEmpty then
+    failure .usage (cliErr "cli.args"
+      "--root is not supported on Mode 0x04 executables (root selection is embedded in .ix.cert; \
+        pin the target with --expect-target ADDR)")
+  if o.layoutGiven || o.layout != {} then
+    failure .usage (cliErr "cli.args"
+      "--stack and --region are not supported on Mode 0x04 executables (stack and region sizes \
+        are embedded in .ix.cert)")
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)

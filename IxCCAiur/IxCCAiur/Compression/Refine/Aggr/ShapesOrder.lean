@@ -1,20 +1,22 @@
 import IxCCAiur.Compression.Refine.Aggr.ShapesRead
 import IxCCAiur.Compression.Refine.Aggr.ShapesMeta
 
-/-! # The order of addresses (`Refine.Aggregation`)
+/-! # The order of 64-byte `B2M16` addresses (`Refine.Aggregation`)
 
-`Aggregation::aggr_address_order(a, b)` compares two addresses as eight big-endian 32-bit words
-(`aggr_pack_be4`), word by word: at the first word that differs, `0` if `a`'s is smaller
-(`UInt32::less_than_fields`) and `2` otherwise; `1` when all eight agree. It is the mirror's
-`aggrAddressOrder` (`address_order_refines`).
+`Aggregation::aggr_address_order(a, b)` compares two 64-byte `B2M16::Address64Ref` addresses as
+sixteen big-endian 32-bit words (`aggr_pack_be4`) via two calls to `Aggregation::aggr_order_8w`:
+first the high 32 bytes (`av[0..31]` vs `bv[0..31]`), and if all eight agree (`lo = 1`), the low
+32 bytes (`av[32..63]` vs `bv[32..63]`). At the first word that differs it returns `0` if `a`'s
+word is smaller (`UInt32::less_than_fields`) and `2` otherwise; `1` when all sixteen agree
+(`aggrAddressOrder64`, `address_order_refines`).
 
-The function has seventeen evaluation paths, one per word at which the comparison stops and
-per answer. `consume_obs` processes a path's callee derivations one at a time, so that a single
-script closes all of them. -/
+`aggr_order_8w` has seventeen evaluation paths, one per word at which the comparison stops and
+per answer; `#obs_path_lemmas` proves `order_8w_refines` across all seventeen paths, and
+`address_order_refines` composes the two calls directly via `ObsFn.function_inv`. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
--- One script closes all seventeen paths; a simp lemma is used on some of them only.
+-- One script closes all seventeen paths of `aggr_order_8w`; a simp lemma is used on some only.
 set_option linter.unusedSimpArgs false
 
 namespace Refine.Aggregation
@@ -22,8 +24,11 @@ namespace Refine.Aggregation
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire AggregatePure
 open MultiStark (F)
+open MultiStarkSource.Aggregate (source)
 open MultiStarkSource.Aggregate.Obs
 open MultiStarkSource.Aggregate.Leaf (byteV)
+open Refine.Aggr.B2M16 (Addr64 addr64V RepAddr64 projectValue_addr64V)
+open IxVM.Refinement.Ingress (ok_inj obs_find_head obs_find_tail)
 
 /-! ## The words -/
 
@@ -142,44 +147,272 @@ theorem one_eq_ite_iff (c : Prop) [Decidable c] : ((1 : F) = if c then 1 else 0)
 theorem ite_eq_one_iff (c : Prop) [Decidable c] : ((if c then 1 else 0 : F) = 1) ↔ c := by
   split_ifs with hc <;> simp [hc]
 
-#obs_path_lemmas «Aggregation::aggr_address_order».Path addressOrderPath
+/-! ## 8-word big-endian ordering (`Aggregation::aggr_order_8w`) -/
+
+/-- Pack four bytes as a big-endian `UInt32`. -/
+def packBe4U32 (a b c d : UInt8) : UInt32 :=
+  UInt32.ofNat (packBe4 a.toNat b.toNat c.toNat d.toNat)
+
+theorem packBe4U32_toNat (a b c d : UInt8) :
+    (packBe4U32 a b c d).toNat = packBe4 a.toNat b.toNat c.toNat d.toNat := by
+  unfold packBe4U32
+  exact Nat.mod_eq_of_lt (packBe4_lt a b c d)
+
+theorem u32_val (x : UInt32) : ((x.toNat : Nat) : F).val = x.toNat :=
+  ZMod.val_natCast_of_lt (lt_of_lt_of_le x.toNat_lt (by decide))
+
+theorem u32_sub_eq_zero (x y : UInt32) :
+    ((x.toNat : Nat) : F) - ((y.toNat : Nat) : F) = 0 ↔ x.toNat = y.toNat := by
+  rw [sub_eq_zero]
+  constructor
+  · exact natCast_inj (lt_of_lt_of_le x.toNat_lt (by decide))
+      (lt_of_lt_of_le y.toNat_lt (by decide))
+  · intro hc; rw [hc]
+
+/-- Eight 32-bit words as a deployed `[Field; 8]` tuple. -/
+def words8V (w : Fin 8 → UInt32) : SourceValue F :=
+  .tuple [natV (w 0).toNat, natV (w 1).toNat, natV (w 2).toNat, natV (w 3).toNat,
+          natV (w 4).toNat, natV (w 5).toNat, natV (w 6).toNat, natV (w 7).toNat]
+
+/-- Lexicographic order of eight 32-bit words (`0` = `<`, `1` = `=`, `2` = `>`). -/
+def order8w (a b : Fin 8 → UInt32) : Nat :=
+  ordStep (a 0).toNat (b 0).toNat
+    (ordStep (a 1).toNat (b 1).toNat
+    (ordStep (a 2).toNat (b 2).toNat
+    (ordStep (a 3).toNat (b 3).toNat
+    (ordStep (a 4).toNat (b 4).toNat
+    (ordStep (a 5).toNat (b 5).toNat
+    (ordStep (a 6).toNat (b 6).toNat
+    (ordStep (a 7).toNat (b 7).toNat 1)))))))
+
+theorem ordStep_le_two {x y k : Nat} (hk : k ≤ 2) : ordStep x y k ≤ 2 := by
+  unfold ordStep; split_ifs <;> omega
+
+theorem order8w_le (a b : Fin 8 → UInt32) : order8w a b ≤ 2 := by
+  unfold order8w
+  repeat' first | apply ordStep_le_two | decide
+
+#obs_path_lemmas «Aggregation::aggr_order_8w».Path order8wPath
   (fun (x y : SourceValue F) (h : Heap F) (r : SourceValue F) (h' : Heap F)
       (_ : List (Call F)) =>
-    ∀ d e : DigestBytes, RepAddr h d x → RepAddr h e y →
-      r = natV (aggrAddressOrder d e) ∧ h' = h) by
+    ∀ aw bw : Fin 8 → UInt32, x = words8V aw → y = words8V bw →
+      r = natV (order8w aw bw) ∧ h' = h) by
   intros
-  rename_i d e hx hy
-  obtain ⟨a, rfl, ha⟩ := hx
-  obtain ⟨b, rfl, hb⟩ := hy
-  have la := IxVM.Refinement.Lib.load_addr ha
-  have lb := IxVM.Refinement.Lib.load_addr hb
-  obtain rfl := la _ (by assumption)
-  obtain rfl := lb _ (by assumption)
-  clear la lb ha hb
+  rename_i aw bw hx hy
+  subst hx hy
+  simp only [words8V, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
+    pure, Except.pure, Except.ok.injEq] at *
   subst_vars
-  simp (config := { maxSteps := 4000000 }) only [projectValue, IxVM.Refinement.Lib.addrCell,
-    List.getElem?_cons_succ,
-    List.getElem?_cons_zero, pure, Except.pure, Except.ok.injEq] at *
-  subst_vars
-  repeat consume_obs "Aggregation::aggr_pack_be4" with obtain ⟨rfl, rfl⟩ := pack_be4_refines hcur
   repeat consume_obs "UInt32::less_than_fields" with
     obtain ⟨_, _, e1, e2, -, -, e3, rfl⟩ := less_than_fields_refines hcur
     simp only [Value.field.injEq] at e1 e2
     subst e1 e2
   simp only [evalBinOp, Except.ok.injEq] at *
   subst_vars
-  simp only [Value.field.injEq, ne_eq, packBe4_sub_eq_zero, packBe4_val, one_eq_ite_iff,
+  simp only [Value.field.injEq, ne_eq, u32_sub_eq_zero, u32_val, one_eq_ite_iff,
     ite_eq_one_iff] at *
-  rw [aggrAddressOrder_addrDB]
+  unfold order8w
   simp only [ordStep, *, ↓reduceIte, not_false_eq_true, and_true, Nat.cast_zero, Nat.cast_one,
     Nat.cast_ofNat]
 
-/-- **`Aggregation::aggr_address_order`** on represented addresses is the mirror's
-`aggrAddressOrder`; no allocation. -/
+/-- **`Aggregation::aggr_order_8w`** compares two 8-word big-endian arrays (`order8w`); no
+allocation. -/
+theorem order_8w_refines {aw bw : Fin 8 → UInt32} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ob : ObsFn W "Aggregation::aggr_order_8w" [words8V aw, words8V bw] h r h' cs) :
+    r = natV (order8w aw bw) ∧ h' = h :=
+  order8wPath.all (words8V aw) (words8V bw) h r h' cs («Aggregation::aggr_order_8w».obs ob)
+    aw bw rfl rfl
+
+/-! ## 64-byte `B2M16` address ordering (`Aggregation::aggr_address_order`) -/
+
+/-- The eight big-endian 32-bit words starting at byte offset `off` (`0` or `32`) of a 64-byte
+`B2M16` address. -/
+def addr64HalfWords (a : Addr64) (off : Nat) (hoff : off + 32 ≤ 64) : Fin 8 → UInt32 :=
+  fun i => packBe4U32
+    (a[off + 4 * i.val]'(by omega))
+    (a[off + 4 * i.val + 1]'(by omega))
+    (a[off + 4 * i.val + 2]'(by omega))
+    (a[off + 4 * i.val + 3]'(by omega))
+
+/-- Lexicographic big-endian ordering on 64-byte `B2M16` addresses (`0` = `<`, `1` = `=`,
+`2` = `>`), matching `Aggregation::aggr_address_order`. -/
+def aggrAddressOrder64 (a b : Addr64) : Nat :=
+  let lo := order8w (addr64HalfWords a 0 (by decide)) (addr64HalfWords b 0 (by decide))
+  if lo = 1 then order8w (addr64HalfWords a 32 (by decide)) (addr64HalfWords b 32 (by decide))
+  else lo
+
+theorem aggrAddressOrder64_le (a b : Addr64) : aggrAddressOrder64 a b ≤ 2 := by
+  unfold aggrAddressOrder64
+  dsimp only
+  split_ifs <;> exact order8w_le _ _
+
+local macro "find_loc_ord" : tactic =>
+  `(tactic| first | rfl | repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
+
+private theorem obsVar_ord {locals : Environment F Nat} {name : String} {v r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)}
+    (hl : locals.find? (·.1 == name) = some (name, v))
+    (d : ObsExpr W [] locals (.var name) h r h' cs) : r = v ∧ h' = h := by
+  obtain ⟨l, rfl, rfl⟩ := d.var_inv
+  exact ⟨(Prod.mk.inj (Option.some.inj (l.symm.trans hl))).2, rfl⟩
+
+private theorem obsIdxAddr64_ord {locals : Environment F Nat} {name : String} {a : Addr64}
+    {i : Nat} (hi : i < 64) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hl : locals.find? (·.1 == name) = some (name, addr64V a))
+    (d : ObsExpr W [] locals (.index (.var name) i) h r h' cs) :
+    r = byteV a[i] ∧ h' = h := by
+  obtain ⟨_, dv, hpr⟩ := d.index_inv
+  obtain ⟨rfl, rfl⟩ := obsVar_ord hl dv
+  exact ⟨(ok_inj ((projectValue_addr64V a i hi).symm.trans hpr)).symm, rfl⟩
+
+private theorem obsPackBe4_ord {locals : Environment F Nat} {name : String} {a : Addr64}
+    {k : Nat} (hk : k + 3 < 64) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hl : locals.find? (·.1 == name) = some (name, addr64V a))
+    (d : ObsExpr W [] locals
+      (.call "Aggregation::aggr_pack_be4" (some [])
+        [.index (.var name) k, .index (.var name) (k + 1),
+         .index (.var name) (k + 2), .index (.var name) (k + 3)]) h r h' cs) :
+    r = natV (packBe4U32 (a[k]'(by omega)) (a[k + 1]'(by omega))
+      (a[k + 2]'(by omega)) (a[k + 3]'(by omega))).toNat ∧ h' = h := by
+  obtain ⟨_, _, _, _, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨_, _, _, _, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsIdxAddr64_ord (by omega) hl d0
+  obtain ⟨rfl, rfl⟩ := obsIdxAddr64_ord (by omega) hl d1
+  obtain ⟨rfl, rfl⟩ := obsIdxAddr64_ord (by omega) hl d2
+  obtain ⟨rfl, rfl⟩ := obsIdxAddr64_ord (by omega) hl d3
+  obtain ⟨hr, hh⟩ := pack_be4_refines evf
+  rw [packBe4U32_toNat]
+  exact ⟨hr, hh⟩
+
+private theorem obsArray8PackBe4_ord {locals : Environment F Nat} {name : String} {a : Addr64}
+    {off : Nat} (hoff : off + 32 ≤ 64) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hl : locals.find? (·.1 == name) = some (name, addr64V a))
+    (d : ObsExpr W [] locals
+      (.array
+        [.call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) off, .index (.var name) (off + 1),
+           .index (.var name) (off + 2), .index (.var name) (off + 3)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 4), .index (.var name) (off + 5),
+           .index (.var name) (off + 6), .index (.var name) (off + 7)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 8), .index (.var name) (off + 9),
+           .index (.var name) (off + 10), .index (.var name) (off + 11)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 12), .index (.var name) (off + 13),
+           .index (.var name) (off + 14), .index (.var name) (off + 15)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 16), .index (.var name) (off + 17),
+           .index (.var name) (off + 18), .index (.var name) (off + 19)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 20), .index (.var name) (off + 21),
+           .index (.var name) (off + 22), .index (.var name) (off + 23)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 24), .index (.var name) (off + 25),
+           .index (.var name) (off + 26), .index (.var name) (off + 27)],
+         .call "Aggregation::aggr_pack_be4" (some [])
+          [.index (.var name) (off + 28), .index (.var name) (off + 29),
+           .index (.var name) (off + 30), .index (.var name) (off + 31)]]) h r h' cs) :
+    r = words8V (addr64HalfWords a off hoff) ∧ h' = h := by
+  obtain ⟨vs, items, rfl⟩ := d.array_inv
+  obtain ⟨_, _, _, _, _, rfl, e0, i1, -⟩ := items.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e1, i2, -⟩ := i1.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e2, i3, -⟩ := i2.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e3, i4, -⟩ := i3.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e4, i5, -⟩ := i4.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e5, i6, -⟩ := i5.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e6, i7, -⟩ := i6.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, e7, i8, -⟩ := i7.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := i8.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off) (by omega) hl e0
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 4) (by omega) hl e1
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 8) (by omega) hl e2
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 12) (by omega) hl e3
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 16) (by omega) hl e4
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 20) (by omega) hl e5
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 24) (by omega) hl e6
+  obtain ⟨rfl, rfl⟩ := obsPackBe4_ord (k := off + 28) (by omega) hl e7
+  exact ⟨rfl, rfl⟩
+
+/-- **`Aggregation::aggr_address_order`** on represented 64-byte `B2M16` addresses is
+`aggrAddressOrder64`; no allocation. -/
 theorem address_order_refines {x y r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    {d e : DigestBytes} (hx : RepAddr h d x) (hy : RepAddr h e y)
+    {a b : Addr64} (hx : RepAddr64 h a x) (hy : RepAddr64 h b y)
     (ob : ObsFn W "Aggregation::aggr_address_order" [x, y] h r h' cs) :
-    r = natV (aggrAddressOrder d e) ∧ h' = h :=
-  addressOrderPath.all x y h r h' cs («Aggregation::aggr_address_order».obs ob) d e hx hy
+    r = natV (aggrAddressOrder64 a b) ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := source)
+    MultiStarkSource.Aggregate.Aggregation.aggr_address_order.lookup
+    (by simp [MultiStarkSource.Aggregate.Aggregation.aggr_address_order,
+      ControlLower.hasControl]) ob
+  simp only [MultiStarkSource.Aggregate.Aggregation.aggr_address_order] at d0
+  obtain ⟨_, _, _, _, _, dl1, mt1, d1, -⟩ := d0.letValue_inv
+  obtain rfl := matchPattern_bind_inv mt1
+  obtain ⟨_, dv1, ld1⟩ := dl1.load_inv
+  obtain ⟨rfl, rfl⟩ := obsVar_ord (by find_loc_ord) dv1
+  obtain rfl := ok_inj (hx.load.symm.trans ld1)
+  obtain ⟨_, _, _, _, _, dl2, mt2, d2, -⟩ := d1.letValue_inv
+  obtain rfl := matchPattern_bind_inv mt2
+  obtain ⟨_, dv2, ld2⟩ := dl2.load_inv
+  obtain ⟨rfl, rfl⟩ := obsVar_ord (by find_loc_ord) dv2
+  obtain rfl := ok_inj (hy.load.symm.trans ld2)
+  obtain ⟨vlo, _, _, _, _, dlo, mt3, d3, -⟩ := d2.letValue_inv
+  obtain rfl := matchPattern_bind_inv mt3
+  obtain ⟨_, _, _, _, argsLo, evLo, -⟩ := dlo.call_inv
+  rw [instanceName_plain_some] at evLo
+  obtain ⟨_, _, _, _, _, rfl, eaLo, aLo1, -⟩ := argsLo.cons_inv
+  obtain ⟨_, _, _, _, _, rfl, ebLo, aLo2, -⟩ := aLo1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := aLo2.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsArray8PackBe4_ord (off := 0) (by decide) (by find_loc_ord) eaLo
+  obtain ⟨rfl, rfl⟩ := obsArray8PackBe4_ord (off := 0) (by decide) (by find_loc_ord) ebLo
+  obtain ⟨rfl, rfl⟩ := order_8w_refines evLo
+  obtain ⟨sv, _, _, _, _, _, dsc, sel, dbr, -⟩ := d3.matchValue_inv
+  obtain ⟨rfl, rfl⟩ := obsVar_ord (by find_loc_ord) dsc
+  rcases selectArm_cons_inv sel with ⟨mt, rfl⟩ | ⟨nm, sel2⟩
+  · simp only [matchPattern_literal] at mt
+    split at mt
+    · rename_i heq
+      cases mt
+      have hlo1 : order8w (addr64HalfWords a 0 (by decide)) (addr64HalfWords b 0 (by decide)) = 1 :=
+        natCast_inj (lt_of_le_of_lt (order8w_le _ _) (by decide)) (show (1 : Nat) < p by decide)
+          (by simpa using heq.symm)
+      obtain ⟨_, _, _, _, argsHi, evHi, -⟩ := dbr.call_inv
+      rw [instanceName_plain_some] at evHi
+      obtain ⟨_, _, _, _, _, rfl, eaHi, aHi1, -⟩ := argsHi.cons_inv
+      obtain ⟨_, _, _, _, _, rfl, ebHi, aHi2, -⟩ := aHi1.cons_inv
+      obtain ⟨rfl, rfl, rfl⟩ := aHi2.nil_inv
+      obtain ⟨rfl, rfl⟩ := obsArray8PackBe4_ord (off := 32) (by decide) (by find_loc_ord) eaHi
+      obtain ⟨rfl, rfl⟩ := obsArray8PackBe4_ord (off := 32) (by decide) (by find_loc_ord) ebHi
+      obtain ⟨hr, hh⟩ := order_8w_refines evHi
+      exact ⟨by simp only [aggrAddressOrder64, hlo1, ↓reduceIte, hr], hh⟩
+    · cases mt
+  · simp only [matchPattern_literal] at nm
+    split at nm
+    · cases nm
+    · rename_i hne
+      rcases selectArm_cons_inv sel2 with ⟨mt2, rfl⟩ | ⟨nm2, -⟩
+      · simp only [matchPattern_wildcard, Except.ok.injEq, Option.some.injEq] at mt2
+        subst mt2
+        obtain ⟨hr, hh⟩ := obsVar_ord (by find_loc_ord) dbr
+        have hloNe1 :
+            order8w (addr64HalfWords a 0 (by decide)) (addr64HalfWords b 0 (by decide)) ≠ 1 := by
+          intro h1
+          apply hne
+          simp [h1]
+        exact ⟨by simp only [aggrAddressOrder64, hloNe1, ↓reduceIte, hr], hh⟩
+      · simp [matchPattern_wildcard] at nm2
+
+/-- info: 'Refine.Aggregation.order_8w_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms order_8w_refines
+
+/-- info: 'Refine.Aggregation.address_order_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms address_order_refines
 
 end Refine.Aggregation

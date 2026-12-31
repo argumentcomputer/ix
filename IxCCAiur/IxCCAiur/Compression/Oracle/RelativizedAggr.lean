@@ -90,8 +90,8 @@ retains the single-claim predicate `(aggrOnlyClaim (readClaims ...).val).ok = 1`
   rejection-sampling (`Qtot^2 / 2^257`) and collision (`1 / 2^256 * Qtot * (Qtot - 1) / 2`) bounds
   directly in the right-hand side under `OracleGateBadEventsRomCovered`.
 * **Generic `ix_aggr^O` side conditions:** `RefineG.Transcript.SampleBoundG G 64 cs`
-  (rejection-sampling fuel bound), `NoKeyCollision` (plain-BLAKE3 collision escape on child key
-  bytes against `setupVkA kA k` and `setupVkV kV k`), `AllowedBlobPins` (binding the 80-byte
+  (rejection-sampling fuel bound), `NoKeyCollision` (`B2M16` collision escape on child key
+  bytes against `setupVkA kA k` and `setupVkV kV k`), `AllowedBlobPins` (binding the 144-byte
   allowed blob to those two keys), `KeyFamilyOk` (including `tensorKeyOk sys 3 = true`,
   `decodeKey`, `keyChecksPinnedImported`, `toPinnedSystem`, `keyOk`, and `keyHasUnsegmentedRom`),
   `c.1.size < 2 ^ 40` and `c.2.2.size < 2 ^ 40` (challenger-buffer stream-size bounds),
@@ -705,7 +705,7 @@ theorem ixAggr_oracleGate_pcd_logged_bits_123_explicit_badEvents_closed
 Zero `hChildWeak`, zero `hAccepted`, zero `ExtClaimsSmall`, zero `ChildKnowledgeAfter`, purely
 deterministic `OracleGateStructExtract`, and explicit adaptive byte-ROM failure probability terms
 `Qtot^2 / 2^257 + 1 / 2^256 * Qtot * (Qtot - 1) / 2` charged on the right-hand side for
-`SampleBoundG` and plain-BLAKE3 collisions under `OracleGateBadEventsRomCovered`. -/
+`SampleBoundG` and `B2M16` collisions under `OracleGateBadEventsRomCovered`. -/
 theorem ixAggr_oracleGate_pcd_bits_123_rom_charged_closed
     {vkA vkV : ByteArray} {kA kV : Key}
     {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
@@ -1835,7 +1835,7 @@ theorem generic_aggr_fidelity_capstone_of_oracleGate_closed.{u}
         _root_.Aggr.InorderDischarged subj asm leaves rootS rootA →
         (∀ x, ¬ rootA x) →
         (∀ lf ∈ leaves, ∀ s, subj lf s →
-          IxCCAiur.IxVM.WireLift.digestWordsOfAddress s ∈ (entryOf lf).r.seeds) →
+          IxCCAiur.IxVM.WireLift.addr64OfAddress s ∈ (entryOf lf).r.seeds) →
         (∀ lf ∈ leaves, ∀ X₀,
           IxCCAiur.Compression.Refine.AggrFidelity.AggrStateValid Ix.Kernel.VSet.{u}
             (leaves.map (fun x => (entryOf x).r)) X₀ →

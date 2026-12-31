@@ -42,8 +42,8 @@ and no depth, branching-factor, or tree-size loss in the soundness error).
      `fixed_aggr_relativizedAfter_fromCompiled_adapter`: connect
      `WireBridge.FixedAggrLink.fixedAggrLink_of_rootChecks` (the 8-conjunct `root-checks`
      Boolean) and `fixedAggrLink_fromCompiled` directly into the fixed-key capstone.
-3. **80-byte `allowed` blob alignment, `ClaimMeaning` bridge, & backend non-mixing:**
-   - `allowedParamsOfStatic` and `staticPolicy_encodeAllowed`: prove that every 80-byte
+3. **144-byte `allowed` blob alignment, `ClaimMeaning` bridge, & backend non-mixing:**
+   - `allowedParamsOfStatic` and `staticPolicy_encodeAllowed`: prove that every 144-byte
      `StaticPolicy` blob equals `Ix.Cert.Aggr.encodeAllowed rootAllowed` byte-for-byte and
      round-trips through `Ix.Cert.Aggr.decodeAllowed`.
    - `allowedTreeOfTreeRel` and `allowedTree_of_fixedNodeAt`: lift extracted `TreeRel` and
@@ -54,7 +54,7 @@ and no depth, branching-factor, or tree-size loss in the soundness error).
      `Ix.Cert.Aggr.aggr_no_mixed_backends_of_distinct_leaves` to show that every `kind = 1` node
      carries `encodeAllowed rootAllowed` and every `kind = 0` leaf is pinned to
      `rootAllowed.ixvmVkDigest` (ruling out mixed IxVM-A / IxVM-C trees), or return a concrete
-     `Blake3.Pure.hash` collision.
+     `Address.b2m16Pure` collision.
    - `fixedTraversal_aggrClaimMeaning_of_joinTree` and
      `fixedTraversal_condExtension_of_joinTree{,_closed}`: lift `FixedTraversalRel` join trees
      into `Ix.Cert.Aggr.AggrClaimMeaning` across all 11 `Aggr.ValidatorMode`s.
@@ -65,7 +65,7 @@ and no depth, branching-factor, or tree-size loss in the soundness error).
      `fixed_aggr_relativizedAfter_tree19_linked_sound_logged_bits_123`: combine `twoKeyEntryWeakM_relativized_pcd_afterSetup{,_logged}_bits_123`
      with `FixedTraversalRel.extract_tree_rel`,
      `fixedTraversal_aggrDerivation19_sound_deterministic` (and `_linked`), and
-     `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`, keeping `Collision` and `NoZeroMerkleOn`
+     `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`, keeping `Collision64` and `NoZeroMerkleOn`
      escapes explicit.
    - `fixed_aggr_relativizedAfter_vset_no_False_bits_123`,
      `fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_bits_123` (and `_logged` twins), and
@@ -121,7 +121,7 @@ open Cryptix.CertiFRI.P3.Wire (Key PinnedBatch decodeKey encodeKey encodeKey_of_
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes keyOk keyHasUnsegmentedRom)
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
+open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor callableIndexFast)
 open Ix.Cert.ProgramBridge
   (CompiledCertOf buildFromCompiled formalKeyOfCertOf rootChecksOfB certBytecodeOf retainedOkB)
@@ -145,16 +145,21 @@ open Ix.Cert.Aggr.RelativizedRomSetup
    twoKeyEntryWeakM_relativized_pcd_afterSetup_logged_bits_123)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open StarkWire (ByteList Digest32Words)
-open WireBridge (ofBytes digest8OfWords packDigest8_blake3Pure_eq)
-open Refine.Range (Collision)
+open WireBridge (ofBytes digest8OfWords)
+open Refine.Range (Collision64)
 open Refine.Lenient (SampleBound)
-open Refine.Aggr (keyDigest wordsV)
+open Refine.Aggr (wordsV)
+open Refine.Aggr.B2M16
+  (Addr64 RepAddr64 AllowedParams64 allowedV64 allowedA64 b2m16Addr b2m16KeyDigest
+   b2m16Prefix32_of_addr_eq b2m16Addr_eq_b2m16Pure addr64OfList_toList_eq_take)
 open Refine.Aggr.FixedAllowed (params indexAt)
 open Refine.Aggr.FixedChildBridge (LeafChildGates)
 open Refine.Aggr.FixedTraversal (StaticPolicy)
-open Refine.Aggr.FixedPairRel (NoZeroMerkleOn)
+open Refine.Aggr.FixedPairRel
+  (baOf NoZeroMerkleOn canonicalAggrDecodersOn64 canonicalAggrDecodersOn64_commitments
+   canonicalAggrDecodersOn64_wireStmts)
 open Refine.Aggr.FixedTraversalRel
-  (baOf StaticPolicyRel NodeStepRel StepMapRel TreeClosedRel TreeRel TreeRelValid
+  (StaticPolicyRel NodeStepRel StepMapRel TreeClosedRel TreeRel TreeRelValid
    TreeSummaryRel TreeSummaryValidRel IsCheckEnvJoinTree AggrSem BatchClaimTy FixedLeafProps
    stmtSubjects stmtAssumptions extract_tree_rel fixedTraversal_checkEnv_joinTree
    fixedTraversal_cut_compose_of_joinTree fixedTraversal_cut_compose_of_joinTree_closed
@@ -1285,20 +1290,26 @@ theorem fixed_aggr_relativizedAfter_fromCompiled_adapter
     fixed_aggr_relativizedAfter_pcd_bits_123 P hchkA hsA linkA hchkV hsV s₀ calls hRel
       TreeFails d hNF adv hQ root hW⟩
 
-/-! ## Section 3: 80-Byte `allowed` Alignment, `ClaimMeaning` Bridge, & Backend Non-Mixing -/
+/-! ## Section 3: 144-Byte `allowed` Alignment, `ClaimMeaning` Bridge, & Backend Non-Mixing -/
+
+private theorem address_b2m16Pure_size (b : ByteArray) :
+    (_root_.Address.b2m16Pure b).hash.size = 64 := by
+  have h := congrArg List.length (b2m16Addr_eq_b2m16Pure b)
+  rw [Vector.length_toList, Array.length_toList] at h
+  exact h.symm
 
 /-- Canonical `Ix.Cert.Aggr.AllowedParams` record associated with pinned leaf and aggregator
 verifying-key bytes `(kb, vkA)` and entrypoint indices `(idxV, idxA)`. -/
 def allowedParamsOfStatic (kb vkA : ByteArray) (idxV idxA : Nat) : Ix.Cert.Aggr.AllowedParams where
-  ixvmVkDigest := _root_.Address.blake3Pure kb
+  ixvmVkDigest := _root_.Address.b2m16Pure kb
   verifyIdx := UInt64.ofNat idxV
-  selfVkDigest := _root_.Address.blake3Pure vkA
+  selfVkDigest := _root_.Address.b2m16Pure vkA
   aggrIdx := UInt64.ofNat idxA
 
-/-- Every `allowedParamsOfStatic` record is well-formed (both BLAKE3 digests have size 32). -/
+/-- Every `allowedParamsOfStatic` record is well-formed (both `B2M16` digests have size 64). -/
 theorem allowedParamsOfStatic_wellFormed (kb vkA : ByteArray) (idxV idxA : Nat) :
     (allowedParamsOfStatic kb vkA idxV idxA).WellFormed :=
-  ⟨address_blake3Pure_size kb, address_blake3Pure_size vkA⟩
+  ⟨address_b2m16Pure_size kb, address_b2m16Pure_size vkA⟩
 
 private theorem baOf_size (bs : List UInt8) : (baOf bs).size = bs.length := by
   simp [baOf, ByteArray.size]
@@ -1323,38 +1334,17 @@ private theorem baOf_extract_eq (bs : List UInt8) (lo hi : Nat) :
         rw [List.length_take, List.length_drop, ← baOf_size]; omega)
       rw [List.getElem_take, List.getElem_drop])
 
-private theorem packDigest8_addrWords (xs : List UInt8) :
-    packDigest8 ⟨baOf xs⟩ = digest8OfWords (Refine.Aggr.addrWords xs) := by
-  funext i
-  have hget : ∀ k, (baOf xs).data.getD k 0 = xs.getD k 0 := by
-    intro k
-    simp only [baOf, Array.getD, List.getD, List.size_toArray]
-    by_cases hk : k < xs.length
-    · simp [hk]
-    · simp [hk]
-  have hf : ∀ k, (⟨baOf xs⟩ : _root_.Address).hash.data.getD k 0 = xs.getD k 0 := hget
-  unfold packDigest8 digest8OfWords CompressWrapSpec.digest32WordsToList Refine.Aggr.addrWords
-  fin_cases i <;> simp [hf]
-
-private theorem baOf_eq_blake3_of_addrWords {xs : List UInt8} {b : ByteArray}
-    (hlen : xs.length = 32) (hb : b.size < 2 ^ 64)
-    (heq : Refine.Aggr.addrWords xs = keyDigest b.data.toList) :
-    baOf xs = (_root_.Address.blake3Pure b).hash := by
-  have hpack : packDigest8 ⟨baOf xs⟩ = packDigest8 (_root_.Address.blake3Pure b) := by
-    rw [packDigest8_addrWords xs, heq]
-    exact (packDigest8_blake3Pure_eq b hb).symm
-  exact congrArg _root_.Address.hash
-    (packDigest8_inj (by show (baOf xs).size = 32; rw [baOf_size, hlen])
-      (address_blake3Pure_size b) hpack)
-
-private theorem address_blake3Pure_baOf_eq_of_keyDigest {xs ys : List UInt8}
-    (hx : xs.length < 2 ^ 64) (hy : ys.length < 2 ^ 64)
-    (heq : keyDigest xs = keyDigest ys) :
-    _root_.Address.blake3Pure (baOf xs) = _root_.Address.blake3Pure (baOf ys) := by
-  refine packDigest8_inj (address_blake3Pure_size _) (address_blake3Pure_size _) ?_
-  rw [packDigest8_blake3Pure_eq (baOf xs) (by rwa [baOf_size]),
-    packDigest8_blake3Pure_eq (baOf ys) (by rwa [baOf_size])]
-  exact congrArg digest8OfWords heq
+private theorem baOf_eq_b2m16Pure_of_addr64 {xs : List UInt8} {b : ByteArray}
+    (hlen : xs.length = 64)
+    (heq : Refine.Aggr.B2M16.addr64OfList xs = b2m16Addr b.data.toList) :
+    baOf xs = (_root_.Address.b2m16Pure b).hash := by
+  have hlist : xs = (_root_.Address.b2m16Pure b).hash.data.toList := by
+    have ht := addr64OfList_toList_eq_take (l := xs) (by omega)
+    rw [List.take_of_length_le (by omega)] at ht
+    rw [← ht, heq, b2m16Addr_eq_b2m16Pure]
+  apply ByteArray.ext
+  apply Array.ext'
+  simpa [baOf] using hlist
 
 private theorem list_drop_eq_cons8 {bs : List UInt8} {off : Nat} (h : off + 8 ≤ bs.length) :
     bs.drop off =
@@ -1407,7 +1397,7 @@ private theorem readU64LE_baOf_eq_indexAt {bs : List UInt8} {off : Nat}
   simp only [Nat.add_zero]
   omega
 
-/-- Every 80-byte `StaticPolicy` allowed blob decodes to `allowedParamsOfStatic kb vkA idxV idxA`
+/-- Every 144-byte `StaticPolicy` allowed blob decodes to `allowedParamsOfStatic kb vkA idxV idxA`
 and equals `Ix.Cert.Aggr.encodeAllowed (allowedParamsOfStatic kb vkA idxV idxA)` byte-for-byte. -/
 theorem staticPolicy_encodeAllowed {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {rootA rootV : Digest}
@@ -1420,21 +1410,21 @@ theorem staticPolicy_encodeAllowed {s : Generic.Source Fp} {kb vkA : ByteArray}
     idxV < 2 ^ 64 ∧ idxA < 2 ^ 64 := by
   intro rootAllowed
   have hlen := P.blobLen
-  have hsz : (baOf blob).size = 80 := by rw [baOf_size, hlen]
-  have hpinV' : Refine.Aggr.addrWords (blob.take 32) = keyDigest kb.data.toList := P.pinV
-  have hpinA' : Refine.Aggr.addrWords ((blob.drop 40).take 32) = keyDigest vkA.data.toList := P.pinA
-  have hix : (baOf blob).extract 0 32 = (_root_.Address.blake3Pure kb).hash := by
+  have hsz : (baOf blob).size = 144 := by rw [baOf_size, hlen]
+  have hpinV' : Refine.Aggr.B2M16.addr64OfList (blob.take 64) = b2m16Addr kb.data.toList :=
+    P.pinV
+  have hpinA' : Refine.Aggr.B2M16.addr64OfList ((blob.drop 72).take 64) = b2m16Addr vkA.data.toList :=
+    P.pinA
+  have hix : (baOf blob).extract 0 64 = (_root_.Address.b2m16Pure kb).hash := by
     rw [baOf_extract_eq, List.drop_zero]
-    exact baOf_eq_blake3_of_addrWords (by rw [List.length_take]; omega)
-      (lt_trans P.kbSize (by decide)) hpinV'
-  have hself : (baOf blob).extract 40 72 = (_root_.Address.blake3Pure vkA).hash := by
+    exact baOf_eq_b2m16Pure_of_addr64 (by rw [List.length_take]; omega) hpinV'
+  have hself : (baOf blob).extract 72 136 = (_root_.Address.b2m16Pure vkA).hash := by
     rw [baOf_extract_eq]
-    exact baOf_eq_blake3_of_addrWords (by rw [List.length_take, List.length_drop]; omega)
-      (lt_trans P.vkASize (by decide)) hpinA'
-  obtain ⟨hvLt, hvEq⟩ := readU64LE_baOf_eq_indexAt (bs := blob) (off := 32) (by omega)
-  obtain ⟨haLt, haEq⟩ := readU64LE_baOf_eq_indexAt (bs := blob) (off := 72) (by omega)
-  have hidxV' : indexAt blob 32 = idxV := P.idxV_eq
-  have hidxA' : indexAt blob 72 = idxA := P.idxA_eq
+    exact baOf_eq_b2m16Pure_of_addr64 (by rw [List.length_take, List.length_drop]; omega) hpinA'
+  obtain ⟨hvLt, hvEq⟩ := readU64LE_baOf_eq_indexAt (bs := blob) (off := 64) (by omega)
+  obtain ⟨haLt, haEq⟩ := readU64LE_baOf_eq_indexAt (bs := blob) (off := 136) (by omega)
+  have hidxV' : indexAt blob 64 = idxV := by simpa only [params] using P.idxV_eq
+  have hidxA' : indexAt blob 136 = idxA := by simpa only [params] using P.idxA_eq
   rw [hidxV'] at hvLt hvEq
   rw [hidxA'] at haLt haEq
   have hdec : Ix.Cert.Aggr.decodeAllowed (baOf blob) = some rootAllowed := by
@@ -1446,55 +1436,55 @@ theorem staticPolicy_encodeAllowed {s : Generic.Source Fp} {kb vkA : ByteArray}
   exact ⟨hdec, henc, hwf, hvLt, haLt⟩
 
 /-- Lift a collision-free `FixedTraversalRel.TreeRel` into an `Ix.Cert.Aggr.AllowedAggrTree`,
-recording each leaf's actual `Address.blake3Pure node.1` and stamping every recursive node with
+recording each leaf's actual `Address.b2m16Pure node.1` and stamping every recursive node with
 `encodeAllowed rootAllowed`. -/
 def allowedTreeOfTreeRel (rootAllowed : Ix.Cert.Aggr.AllowedParams) :
     ∀ {od : Digest32Words}, TreeRel od → Ix.Cert.Aggr.AllowedAggrTree
-  | _, .ixvmLeaf _ node => .leaf (_root_.Address.blake3Pure node.1)
-  | _, .rangeRoot _ node => .leaf (_root_.Address.blake3Pure node.1)
+  | _, .ixvmLeaf _ node => .leaf (_root_.Address.b2m16Pure node.1)
+  | _, .rangeRoot _ node => .leaf (_root_.Address.b2m16Pure node.1)
   | _, .wrap _ sub =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b [allowedTreeOfTreeRel rootAllowed sub]
+    .node (_root_.Address.b2m16Pure b) b [allowedTreeOfTreeRel rootAllowed sub]
   | _, .pairFlat _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .pairStructural _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .dischargeBinding _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .crossBinding _ _ _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .catalogJoin _ _ _ _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .dynamicLinkNoBridge _ _ _ =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b []
+    .node (_root_.Address.b2m16Pure b) b []
   | _, .dynamicLinkBridge _ _ _ _ _ tB =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b [allowedTreeOfTreeRel rootAllowed tB]
+    .node (_root_.Address.b2m16Pure b) b [allowedTreeOfTreeRel rootAllowed tB]
   | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
   | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL tR =>
     let b := Ix.Cert.Aggr.encodeAllowed rootAllowed
-    .node (_root_.Address.blake3Pure b) b
+    .node (_root_.Address.b2m16Pure b) b
       [allowedTreeOfTreeRel rootAllowed tL, allowedTreeOfTreeRel rootAllowed tR]
 
 /-- `allowedTreeOfTreeRel` preserves the exact left-to-right leaf VK digest list of `t.leaves`. -/
 theorem allowedTreeOfTreeRel_leafVkDigests (rootAllowed : Ix.Cert.Aggr.AllowedParams) :
     ∀ {od : Digest32Words} (t : TreeRel od),
       (allowedTreeOfTreeRel rootAllowed t).leafVkDigests =
-        t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1)
+        t.leaves.map (fun lf => _root_.Address.b2m16Pure lf.2.1)
   | _, .ixvmLeaf _ _ => rfl
   | _, .rangeRoot _ _ => rfl
   | _, .wrap _ sub => by
@@ -1605,7 +1595,7 @@ private theorem validChild_leaf {d ix vk : _root_.Address} (h : vk = ix) :
 private theorem validChild_node {rootAllowed : Ix.Cert.Aggr.AllowedParams}
     {b : ByteArray} {d : _root_.Address}
     (hdec : Ix.Cert.Aggr.decodeAllowed b = some rootAllowed)
-    (hbd : _root_.Address.blake3Pure b = d)
+    (hbd : _root_.Address.b2m16Pure b = d)
     {cs : List Ix.Cert.Aggr.AllowedAggrTree}
     (hcs : Ix.Cert.Aggr.AllowedAggrTree.ValidChildren d rootAllowed.ixvmVkDigest cs) :
     Ix.Cert.Aggr.AllowedAggrTree.ValidChildren d rootAllowed.ixvmVkDigest [.node d b cs] := by
@@ -1615,7 +1605,7 @@ private theorem validChild_node {rootAllowed : Ix.Cert.Aggr.AllowedParams}
 private theorem validChild_node_pair {rootAllowed : Ix.Cert.Aggr.AllowedParams}
     {b : ByteArray} {d : _root_.Address}
     (hdec : Ix.Cert.Aggr.decodeAllowed b = some rootAllowed)
-    (hbd : _root_.Address.blake3Pure b = d)
+    (hbd : _root_.Address.b2m16Pure b = d)
     {a c : Ix.Cert.Aggr.AllowedAggrTree}
     (ha : Ix.Cert.Aggr.AllowedAggrTree.ValidChildren d rootAllowed.ixvmVkDigest [a])
     (hc : Ix.Cert.Aggr.AllowedAggrTree.ValidChildren d rootAllowed.ixvmVkDigest [c]) :
@@ -1625,9 +1615,9 @@ private theorem validChild_node_pair {rootAllowed : Ix.Cert.Aggr.AllowedParams}
 private theorem allowedTreeOfTreeRel_validChild {rootAllowed : Ix.Cert.Aggr.AllowedParams}
     (hdec : Ix.Cert.Aggr.decodeAllowed (Ix.Cert.Aggr.encodeAllowed rootAllowed) = some rootAllowed) :
     ∀ {od : Digest32Words} (t : TreeRel od),
-      (∀ lf ∈ t.leaves, _root_.Address.blake3Pure lf.2.1 = rootAllowed.ixvmVkDigest) →
+      (∀ lf ∈ t.leaves, _root_.Address.b2m16Pure lf.2.1 = rootAllowed.ixvmVkDigest) →
       Ix.Cert.Aggr.AllowedAggrTree.ValidChildren
-        (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+        (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
         rootAllowed.ixvmVkDigest [allowedTreeOfTreeRel rootAllowed t]
   | _, .ixvmLeaf od node, h => by
     simp only [allowedTreeOfTreeRel]
@@ -1699,10 +1689,10 @@ theorem allowedTreeOfTreeRel_nonMixing {kb vkA : ByteArray} {kA kV : Key} {idxV 
     let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
     let tA := allowedTreeOfTreeRel rootAllowed t
     let wrapped := Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
       (Ix.Cert.Aggr.encodeAllowed rootAllowed) [tA]
     wrapped.Valid ∧
-    tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1) ∧
+    tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.b2m16Pure lf.2.1) ∧
     (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
     (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
     Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped := by
@@ -1722,7 +1712,7 @@ theorem allowedTreeOfTreeRel_nonMixing {kb vkA : ByteArray} {kA kV : Key} {idxV 
   rw [hfind] at hout'
   exact ⟨hvalid, allowedTreeOfTreeRel_leafVkDigests rootAllowed t, hout'.1, hout'.2, hout⟩
 
-private theorem decodeAllowed_of_len80 {bs : List UInt8} (h : bs.length = 80) :
+private theorem decodeAllowed_of_len144 {bs : List UInt8} (h : bs.length = 144) :
     ∃ p : Ix.Cert.Aggr.AllowedParams, Ix.Cert.Aggr.decodeAllowed (baOf bs) = some p := by
   unfold Ix.Cert.Aggr.decodeAllowed
   simp [baOf_size, h]
@@ -1741,7 +1731,7 @@ private theorem fixedWeakSelector_read_obs {s : Generic.Source Fp} {kb vkA : Byt
     (hclaim : BoundClaim idxA m ad od) :
     step.ad = ad ∧ step.od = od ∧
     ∃ (blob' : List UInt8) (slots : List (Bool × Digest32Words)),
-      blob'.length = 80 ∧ ad = keyDigest blob' ∧
+      blob'.length = 144 ∧ ad = b2m16KeyDigest blob' ∧
       List.Forall₂ (fun sl c => SlotChildSpec kb (params blob') ad sl.1 sl.2 c)
         slots ((fixedWeakSelectorM (sysV := sysV) (TV := TV) P hchkA hsA linkA).children l m) := by
   let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P hchkA hsA linkA
@@ -1750,7 +1740,7 @@ private theorem fixedWeakSelector_read_obs {s : Generic.Source Fp} {kb vkA : Byt
   obtain ⟨rfl, rfl⟩ := BoundClaim.unique hcl' hclaim
   rcases hcase with ⟨_, _, ⟨_, st', hst', had, hod, _, _, _, hch⟩ | ⟨_, hnone, _⟩⟩ | ⟨_, hnone, _⟩
   · cases Option.some.inj (hread.symm.trans hst')
-    obtain ⟨_, blob', _, _, _, slots, hlen, hdig, _, _, _, _, _, _, _, _, hrel⟩ := hch
+    obtain ⟨_, blob', _, _, _, _, _, slots, hlen, hdig, _, _, _, _, _, _, _, _, _, _, hrel⟩ := hch
     exact ⟨had, hod, blob', slots, hlen, hdig, hrel⟩
   · rw [hread] at hnone; cases hnone
   · rw [hread] at hnone; cases hnone
@@ -1767,7 +1757,7 @@ private theorem findAllowedCollision_node_eq {b : ByteArray} {d : _root_.Address
 private theorem findAllowedCollision_node_collision {b₁ b₂ : ByteArray} {d : _root_.Address}
     {ts : List Ix.Cert.Aggr.AllowedAggrTree}
     (hne : b₂ ≠ b₁)
-    (hhash : (Blake3.Pure.hash b₂).val = (Blake3.Pure.hash b₁).val) :
+    (hhash : _root_.Address.b2m16Pure b₂ = _root_.Address.b2m16Pure b₁) :
     Ix.Cert.Aggr.findAllowedCollision b₁ (.node d b₂ ts) = some (b₁, b₂) := by
   rw [Ix.Cert.Aggr.findAllowedCollision]
   split
@@ -1784,12 +1774,13 @@ private theorem nodeAt_cons_eq_some {X : Type} {Y : X → Type} {Node : Type}
   | some c => simp only [hc] at h; exact ⟨c, rfl, h⟩
 
 /-- Concrete `AllowedAggrTree` built directly from the `fixedWeakSelectorM.children` tree up to
-depth `d` under a root carrying `BoundClaim idxA n₀ (keyDigest blob) od₀`. Whenever
-`findAllowedCollision (encodeAllowed rootAllowed)` returns `none`, every expanded `kind = 1` node
-uses `encodeAllowed rootAllowed` and every non-root reachable node at depth `≤ d` is either a
-`kind = 0` leaf with `m.1 = kb` (so `Address.blake3Pure m.1 = rootAllowed.ixvmVkDigest`), or a
-`kind = 1` recursive node with `keyDigest m.1.data.toList = keyDigest vkA.data.toList` (so
-`m.1 = vkA` up to a 2-element BLAKE3 collision) and `BoundClaim idxA m (keyDigest blob) _`. -/
+depth `d` under a root carrying `BoundClaim idxA n₀ (b2m16KeyDigest blob) od₀`. Whenever
+`findAllowedCollision (encodeAllowed rootAllowed)` returns `none`, either a 144-byte allowed blob
+exhibits a 2-element 32-byte-prefix `B2M16` collision (`Collision64`), or every expanded
+`kind = 1` node uses `encodeAllowed rootAllowed` and every non-root reachable node at depth `≤ d`
+is either a `kind = 0` leaf with `m.1 = kb` (so `Address.b2m16Pure m.1 = rootAllowed.ixvmVkDigest`),
+or a `kind = 1` recursive node with `b2m16Addr m.1.data.toList = b2m16Addr vkA.data.toList` (so
+`m.1 = vkA` up to a 2-element `B2M16` collision) and `BoundClaim idxA m (b2m16KeyDigest blob) _`. -/
 theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
     {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
@@ -1801,25 +1792,27 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
     (l : Log ByteAns) :
     let sel := fixedWeakSelectorM (sysV := sysV) (TV := TV) P hchkA hsA linkA
     let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
-    let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+    let rootDig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
     ∀ (d : ℕ) (n₀ : ByteNode) (od₀ : Digest32Words),
-      BoundClaim idxA n₀ (keyDigest blob) od₀ →
+      BoundClaim idxA n₀ (b2m16KeyDigest blob) od₀ →
       ∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
         let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
         tA.Valid ∧
         Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed tA ∧
         (Ix.Cert.Aggr.findAllowedCollision (Ix.Cert.Aggr.encodeAllowed rootAllowed) tA = none →
+          (∃ blob' : List UInt8, blob'.length = 144 ∧
+            Collision64 [ofBytes blob', ofBytes blob]) ∨
           ∀ (p : List ℕ) (m : ByteNode), 0 < p.length → p.length ≤ d →
             nodeAt sel.children l n₀ p = some m →
-            (m.1 = kb ∧ _root_.Address.blake3Pure m.1 = rootAllowed.ixvmVkDigest) ∨
-            (∃ cd, BoundClaim idxA m (keyDigest blob) cd ∧
-              (m.1 = vkA ∨ Collision [ofBytes m.1.data.toList, ofBytes vkA.data.toList]))) := by
+            (m.1 = kb ∧ _root_.Address.b2m16Pure m.1 = rootAllowed.ixvmVkDigest) ∨
+            (∃ cd, BoundClaim idxA m (b2m16KeyDigest blob) cd ∧
+              (m.1 = vkA ∨ Collision64 [ofBytes m.1.data.toList, ofBytes vkA.data.toList]))) := by
   intro sel rootAllowed rootDig
   have hpol := staticPolicy_encodeAllowed P
   have hwf := hpol.2.2.1
   have henc := hpol.2.1
   have hdec := hpol.1
-  have hdigEq : _root_.Address.blake3Pure (baOf blob) = rootDig := by rw [← henc]
+  have hdigEq : _root_.Address.b2m16Pure (baOf blob) = rootDig := by rw [← henc]
   intro d
   induction d with
   | zero =>
@@ -1827,7 +1820,7 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
     refine ⟨baOf blob, [], ⟨rootAllowed, hdec, hdigEq, trivial⟩,
       Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl
         ⟨rootAllowed, hdec, hdigEq, trivial⟩,
-      fun _ _ _ hpos hle _ => by omega⟩
+      fun _ => .inr fun _ _ hpos hle _ => by omega⟩
   | succ d ih =>
     intro n₀ od₀ hcl₀
     cases hread : sel.read l n₀ with
@@ -1836,7 +1829,8 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
       refine ⟨baOf blob, [], ⟨rootAllowed, hdec, hdigEq, trivial⟩,
         Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl
           ⟨rootAllowed, hdec, hdigEq, trivial⟩, ?_⟩
-      intro _ p m hpos _ hnat
+      intro _
+      refine .inr fun p m hpos _ hnat => ?_
       cases p with
       | nil => simp at hpos
       | cons i rest =>
@@ -1845,31 +1839,29 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
     | some step =>
       obtain ⟨_, _, blob', slots, hlen', hdig', hrel⟩ :=
         fixedWeakSelector_read_obs P hchkA hsA linkA hread hcl₀
-      have hdig'Eq : _root_.Address.blake3Pure (baOf blob') = rootDig :=
-        (address_blake3Pure_baOf_eq_of_keyDigest (by omega) (by rw [P.blobLen]; decide)
-          hdig'.symm).trans hdigEq
       by_cases hbeq : blob' = blob
       · subst blob'
         have buildList : ∀ (sls : List (Bool × Digest32Words)) (cs : List ByteNode),
-            List.Forall₂ (fun sl c => SlotChildSpec kb (params blob) (keyDigest blob) sl.1 sl.2 c)
+            List.Forall₂ (fun sl c => SlotChildSpec kb (params blob) (b2m16KeyDigest blob) sl.1 sl.2 c)
               sls cs →
             ∃ ts : List Ix.Cert.Aggr.AllowedAggrTree,
               Ix.Cert.Aggr.AllowedAggrTree.ValidChildren rootDig rootAllowed.ixvmVkDigest ts ∧
               (Ix.Cert.Aggr.findAllowedCollisionList (Ix.Cert.Aggr.encodeAllowed rootAllowed) ts =
                   none →
+                (∃ b' : List UInt8, b'.length = 144 ∧ Collision64 [ofBytes b', ofBytes blob]) ∨
                 ∀ c ∈ cs,
-                  (c.1 = kb ∧ _root_.Address.blake3Pure c.1 = rootAllowed.ixvmVkDigest ∧
+                  (c.1 = kb ∧ _root_.Address.b2m16Pure c.1 = rootAllowed.ixvmVkDigest ∧
                     ∀ p m, nodeAt sel.children l c p = some m → m = c) ∨
-                  (∃ cd, BoundClaim idxA c (keyDigest blob) cd ∧
-                    (c.1 = vkA ∨ Collision [ofBytes c.1.data.toList, ofBytes vkA.data.toList]) ∧
+                  (∃ cd, BoundClaim idxA c (b2m16KeyDigest blob) cd ∧
+                    (c.1 = vkA ∨ Collision64 [ofBytes c.1.data.toList, ofBytes vkA.data.toList]) ∧
                     ∀ p m, 0 < p.length → p.length ≤ d → nodeAt sel.children l c p = some m →
-                      (m.1 = kb ∧ _root_.Address.blake3Pure m.1 = rootAllowed.ixvmVkDigest) ∨
-                      (∃ cd', BoundClaim idxA m (keyDigest blob) cd' ∧
+                      (m.1 = kb ∧ _root_.Address.b2m16Pure m.1 = rootAllowed.ixvmVkDigest) ∨
+                      (∃ cd', BoundClaim idxA m (b2m16KeyDigest blob) cd' ∧
                         (m.1 = vkA ∨
-                          Collision [ofBytes m.1.data.toList, ofBytes vkA.data.toList])))) := by
+                          Collision64 [ofBytes m.1.data.toList, ofBytes vkA.data.toList])))) := by
           intro sls cs hfa
           induction hfa with
-          | nil => exact ⟨[], trivial, fun _ _ h => by cases h⟩
+          | nil => exact ⟨[], trivial, fun _ => .inr fun _ h => by cases h⟩
           | @cons sl c sls cs hsl _ ihr =>
             obtain ⟨ts, htsV, htsNone⟩ := ihr
             cases hrec : sl.1 with
@@ -1882,48 +1874,56 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
                   (hkb.trans (encodeKey_of_decodeKey P.decV).symm)
               have hleafNil : sel.children l c = [] :=
                 sel.children_of_not_aggr l c (fun hA => by cases hA.symm.trans hvm)
-              refine ⟨.leaf (_root_.Address.blake3Pure c.1) :: ts,
+              refine ⟨.leaf (_root_.Address.b2m16Pure c.1) :: ts,
                 ⟨by rw [hkb]; rfl, htsV⟩, ?_⟩
-              intro hf c' hc'
+              intro hf
               simp only [Ix.Cert.Aggr.findAllowedCollisionList,
                 Ix.Cert.Aggr.findAllowedCollision] at hf
-              rcases List.mem_cons.mp hc' with rfl | hrest
-              · refine .inl ⟨hkb, by rw [hkb]; rfl, fun p m hp => ?_⟩
-                cases p with
-                | nil => simp only [nodeAt, Option.some.injEq] at hp; exact hp.symm
-                | cons i _ =>
-                  obtain ⟨_, hc0, _⟩ := nodeAt_cons_eq_some hp
-                  simp [hleafNil] at hc0
-              · exact htsNone hf c' hrest
+              rcases htsNone hf with hcol | hrestAll
+              · exact .inl hcol
+              · refine .inr fun c' hc' => ?_
+                rcases List.mem_cons.mp hc' with rfl | hrest
+                · refine .inl ⟨hkb, by rw [hkb]; rfl, fun p m hp => ?_⟩
+                  cases p with
+                  | nil => simp only [nodeAt, Option.some.injEq] at hp; exact hp.symm
+                  | cons i _ =>
+                    obtain ⟨_, hc0, _⟩ := nodeAt_cons_eq_some hp
+                    simp [hleafNil] at hc0
+                · exact hrestAll c' hrest
             | true =>
               have hbody := hsl.2
               simp only [hrec, ↓reduceIte] at hbody
-              have hclC : BoundClaim idxA c (keyDigest blob) sl.2 := P.idxA_eq ▸ hbody.2.2.1
-              have hkdC : keyDigest c.1.data.toList = keyDigest vkA.data.toList :=
-                hbody.1.trans P.pinA
+              have hclC : BoundClaim idxA c (b2m16KeyDigest blob) sl.2 := P.idxA_eq ▸ hbody.2.2.1
+              have hkdC : b2m16KeyDigest c.1.data.toList = b2m16KeyDigest vkA.data.toList :=
+                congrArg StarkWire.packDigest (b2m16Prefix32_of_addr_eq (hbody.1.trans P.pinA))
               have hkeyC : c.1 = vkA ∨
-                  Collision [ofBytes c.1.data.toList, ofBytes vkA.data.toList] := by
+                  Collision64 [ofBytes c.1.data.toList, ofBytes vkA.data.toList] := by
                 rcases Refine.Aggr.FixedTraversal.align_bytes hkdC with hcol | he
                 · exact .inr hcol
                 · exact .inl (ByteArray.ext (Array.ext' he))
               obtain ⟨cb, ckids, hcv, _, hcNone⟩ := ih c sl.2 hclC
               refine ⟨.node rootDig cb ckids :: ts, ⟨rfl, hcv, htsV⟩, ?_⟩
-              intro hf c' hc'
+              intro hf
               unfold Ix.Cert.Aggr.findAllowedCollisionList at hf
               cases hf1 : Ix.Cert.Aggr.findAllowedCollision
                   (Ix.Cert.Aggr.encodeAllowed rootAllowed) (.node rootDig cb ckids) with
               | some _ => rw [hf1] at hf; cases hf
               | none =>
                 rw [hf1] at hf
-                rcases List.mem_cons.mp hc' with rfl | hrest
-                · exact .inr ⟨sl.2, hclC, hkeyC, hcNone hf1⟩
-                · exact htsNone hf c' hrest
+                rcases hcNone hf1 with hcol | hsubC
+                · exact .inl hcol
+                · rcases htsNone hf with hcol | hrestAll
+                  · exact .inl hcol
+                  · refine .inr fun c' hc' => ?_
+                    rcases List.mem_cons.mp hc' with rfl | hrest
+                    · exact .inr ⟨sl.2, hclC, hkeyC, hsubC⟩
+                    · exact hrestAll c' hrest
         obtain ⟨ts, htsV, htsNone⟩ := buildList slots (sel.children l n₀) hrel
         have hvalid : (Ix.Cert.Aggr.AllowedAggrTree.node rootDig (baOf blob) ts).Valid :=
           ⟨rootAllowed, hdec, hdigEq, htsV⟩
         refine ⟨baOf blob, ts, hvalid,
           Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl hvalid, ?_⟩
-        intro hf p m hpos hle hnat
+        intro hf
         have henc' : Ix.Cert.Aggr.encodeAllowed rootAllowed = baOf blob := henc
         have hfList : Ix.Cert.Aggr.findAllowedCollisionList
             (Ix.Cert.Aggr.encodeAllowed rootAllowed) ts = none := by
@@ -1932,80 +1932,89 @@ theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
           rw [henc'] at hf
           rw [findAllowedCollision_node_eq] at hf
           rwa [henc']
-        cases p with
-        | nil => simp at hpos
-        | cons i rest =>
-          obtain ⟨c, hcGet, hrest⟩ := nodeAt_cons_eq_some hnat
-          have hcMem : c ∈ sel.children l n₀ := List.mem_of_getElem? hcGet
-          rcases htsNone hfList c hcMem with
-            ⟨hkb, hdigV, honly⟩ | ⟨cd, hclC, hkeyC, hsub⟩
-          · obtain rfl := honly rest m hrest
-            exact .inl ⟨hkb, hdigV⟩
-          · cases rest with
-            | nil =>
-              simp only [nodeAt, Option.some.injEq] at hrest
-              subst hrest
-              exact .inr ⟨cd, hclC, hkeyC⟩
-            | cons j rest' =>
-              exact hsub (j :: rest') m (by simp)
-                (by simp only [List.length_cons] at hle ⊢; omega) hrest
-      · obtain ⟨p', hp'⟩ := decodeAllowed_of_len80 hlen'
-        have hvalid : (Ix.Cert.Aggr.AllowedAggrTree.node rootDig (baOf blob') []).Valid :=
-          ⟨p', hp', hdig'Eq, trivial⟩
-        have hneBA : baOf blob' ≠ Ix.Cert.Aggr.encodeAllowed rootAllowed := by
-          intro h
-          rw [henc] at h
-          exact hbeq (by simpa [baOf] using congrArg (fun x => x.data.toList) h)
-        have hhashEq : (Blake3.Pure.hash (baOf blob')).val =
-            (Blake3.Pure.hash (Ix.Cert.Aggr.encodeAllowed rootAllowed)).val :=
-          congrArg _root_.Address.hash hdig'Eq
-        refine ⟨baOf blob', [], hvalid,
-          Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl hvalid, ?_⟩
-        intro hf
-        change Ix.Cert.Aggr.findAllowedCollision (Ix.Cert.Aggr.encodeAllowed rootAllowed)
-          (.node rootDig (baOf blob') []) = none at hf
-        rw [findAllowedCollision_node_collision hneBA hhashEq] at hf
-        cases hf
+        rcases htsNone hfList with hcol | hcsAll
+        · exact .inl hcol
+        · refine .inr fun p m hpos hle hnat => ?_
+          cases p with
+          | nil => simp at hpos
+          | cons i rest =>
+            obtain ⟨c, hcGet, hrest⟩ := nodeAt_cons_eq_some hnat
+            have hcMem : c ∈ sel.children l n₀ := List.mem_of_getElem? hcGet
+            rcases hcsAll c hcMem with
+              ⟨hkb, hdigV, honly⟩ | ⟨cd, hclC, hkeyC, hsub⟩
+            · obtain rfl := honly rest m hrest
+              exact .inl ⟨hkb, hdigV⟩
+            · cases rest with
+              | nil =>
+                simp only [nodeAt, Option.some.injEq] at hrest
+                subst hrest
+                exact .inr ⟨cd, hclC, hkeyC⟩
+              | cons j rest' =>
+                exact hsub (j :: rest') m (by simp)
+                  (by simp only [List.length_cons] at hle ⊢; omega) hrest
+      · by_cases hfull : _root_.Address.b2m16Pure (baOf blob') = rootDig
+        · obtain ⟨p', hp'⟩ := decodeAllowed_of_len144 hlen'
+          have hvalid : (Ix.Cert.Aggr.AllowedAggrTree.node rootDig (baOf blob') []).Valid :=
+            ⟨p', hp', hfull, trivial⟩
+          have hneBA : baOf blob' ≠ Ix.Cert.Aggr.encodeAllowed rootAllowed := by
+            intro h
+            rw [henc] at h
+            exact hbeq (by simpa [baOf] using congrArg (fun x => x.data.toList) h)
+          refine ⟨baOf blob', [], hvalid,
+            Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl hvalid, ?_⟩
+          intro hf
+          change Ix.Cert.Aggr.findAllowedCollision (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+            (.node rootDig (baOf blob') []) = none at hf
+          rw [findAllowedCollision_node_collision hneBA hfull] at hf
+          cases hf
+        · have hcol : Collision64 [ofBytes blob', ofBytes blob] := by
+            rcases Refine.Aggr.FixedTraversal.align_bytes hdig'.symm with hc | he
+            · exact hc
+            · exact absurd he hbeq
+          refine ⟨baOf blob, [], ⟨rootAllowed, hdec, hdigEq, trivial⟩,
+            Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed hwf rfl
+              ⟨rootAllowed, hdec, hdigEq, trivial⟩,
+            fun _ => .inl ⟨blob', hlen', hcol⟩⟩
 
 /-- **Backend non-mixing from distinct leaves** (reusing
 `Ix.Cert.Aggr.aggr_no_mixed_backends_of_distinct_leaves`): in any valid `AllowedAggrTree` rooted at
 `encodeAllowed rootAllowed` containing two distinct leaf verifying-key digests `vk₁ ≠ vk₂`
 (e.g. an IxVM-A leaf and an IxVM-C leaf), `findAllowedCollision` returns a concrete
-`Blake3.Pure.hash` collision pair. -/
+`Address.b2m16Pure` collision pair. -/
 theorem fixed_aggr_no_mixed_distinct_backends
     {kb vkA : ByteArray} {idxV idxA : Nat}
     {rootBlob : ByteArray} {children : List Ix.Cert.Aggr.AllowedAggrTree}
     (hValid : (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed
         (allowedParamsOfStatic kb vkA idxV idxA)))
       rootBlob children).Valid)
     {vk₁ vk₂ : _root_.Address}
     (hMem₁ : vk₁ ∈ (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed
         (allowedParamsOfStatic kb vkA idxV idxA)))
       rootBlob children).leafVkDigests)
     (hMem₂ : vk₂ ∈ (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed
         (allowedParamsOfStatic kb vkA idxV idxA)))
       rootBlob children).leafVkDigests)
     (hNe : vk₁ ≠ vk₂) :
     match Ix.Cert.Aggr.findAllowedCollision
         (Ix.Cert.Aggr.encodeAllowed (allowedParamsOfStatic kb vkA idxV idxA))
-        (.node (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed
+        (.node (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed
           (allowedParamsOfStatic kb vkA idxV idxA))) rootBlob children) with
     | none => False
     | some (b₁, b₂) =>
         Ix.Cert.Aggr.IsBlake3Collision b₁ b₂ ∧
         b₁ = Ix.Cert.Aggr.encodeAllowed (allowedParamsOfStatic kb vkA idxV idxA) ∧
         b₂ ∈ (Ix.Cert.Aggr.AllowedAggrTree.node
-          (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed
+          (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed
             (allowedParamsOfStatic kb vkA idxV idxA))) rootBlob children).allowedBlobs :=
   Ix.Cert.Aggr.aggr_no_mixed_backends_of_distinct_leaves
     (allowedParamsOfStatic_wellFormed kb vkA idxV idxA) rfl hValid hMem₁ hMem₂ hNe
 
 /-- Failure event for `fixed_aggr_relativizedAfter_no_mixed_backends`: either some node reachable
 at depth `≤ d` in `sel.children` fails `RelativizedValid` (or leaf/inner `AcceptedSound`), or
-the root carries `BoundClaim idxA n₀ (keyDigest blob) od₀` yet fails to yield a valid
+the root carries `BoundClaim idxA n₀ (b2m16KeyDigest blob) od₀` yet fails to yield a valid
 `AllowedAggrTree` satisfying `Ix.Cert.Aggr.AllowedNonMixingOutcome` (and leaf/recursive key
 homogeneity at depth `≤ d` whenever `findAllowedCollision = none`). -/
 def FixedNonMixingFails {s : Generic.Source Fp} {kb vkA : ByteArray}
@@ -2023,9 +2032,9 @@ def FixedNonMixingFails {s : Generic.Source Fp} {kb vkA : ByteArray}
   let Rk := twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
     (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV idxA sel.children (calls k)
   let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
-  let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+  let rootDig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
   (∃ p n, p.length ≤ d ∧ nodeAt ch l n₀ p = some n ∧ ¬ RelativizedValid Rk l n) ∨
-  (∃ od₀, BoundClaim idxA n₀ (keyDigest blob) od₀ ∧
+  (∃ od₀, BoundClaim idxA n₀ (b2m16KeyDigest blob) od₀ ∧
     ¬ ∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
       let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
       tA.Valid ∧
@@ -2034,11 +2043,13 @@ def FixedNonMixingFails {s : Generic.Source Fp} {kb vkA : ByteArray}
         (∀ b ∈ tA.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
         (∀ vk ∈ tA.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
         (∀ vk₁ vk₂, vk₁ ∈ tA.leafVkDigests → vk₂ ∈ tA.leafVkDigests → vk₁ = vk₂) ∧
-        (∀ (p : List ℕ) (m : ByteNode), 0 < p.length → p.length ≤ d →
-          nodeAt sel.children l n₀ p = some m →
-          (m.1 = kb ∧ _root_.Address.blake3Pure m.1 = rootAllowed.ixvmVkDigest) ∨
-          (∃ cd, BoundClaim idxA m (keyDigest blob) cd ∧
-            (m.1 = vkA ∨ Collision [ofBytes m.1.data.toList, ofBytes vkA.data.toList])))))
+        ((∃ blob' : List UInt8, blob'.length = 144 ∧
+            Collision64 [ofBytes blob', ofBytes blob]) ∨
+          ∀ (p : List ℕ) (m : ByteNode), 0 < p.length → p.length ≤ d →
+            nodeAt sel.children l n₀ p = some m →
+            (m.1 = kb ∧ _root_.Address.b2m16Pure m.1 = rootAllowed.ixvmVkDigest) ∨
+            (∃ cd, BoundClaim idxA m (b2m16KeyDigest blob) cd ∧
+              (m.1 = vkA ∨ Collision64 [ofBytes m.1.data.toList, ofBytes vkA.data.toList])))))
 
 private theorem not_fixedNonMixingFails_of_valid {s : Generic.Source Fp} {kb vkA : ByteArray}
     {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
@@ -2072,11 +2083,11 @@ private theorem not_fixedNonMixingFails_of_valid {s : Generic.Source Fp} {kb vkA
 
 /-- **123-bit post-setup relativized-ROM backend non-mixing capstone** (oracle-consistent form):
 outside probability `((NS + Q) + V.queries + max (W true) (W false)) / 2^123 + 1 / 2^256`, every
-reachable node up to depth `d` is `RelativizedValid` and every root carrying `keyDigest blob`
+reachable node up to depth `d` is `RelativizedValid` and every root carrying `b2m16KeyDigest blob`
 determines a valid `AllowedAggrTree` satisfying `Ix.Cert.Aggr.AllowedNonMixingOutcome` (so either
 every `kind = 1` node uses `encodeAllowed rootAllowed`, every `kind = 0` leaf uses
 `rootAllowed.ixvmVkDigest`, and no two leaves carry distinct backend VK digests such as IxVM-A
-and IxVM-C, or `findAllowedCollision` returns a concrete `Blake3.Pure.hash` collision). -/
+and IxVM-C, or `findAllowedCollision` returns a concrete `Address.b2m16Pure` collision). -/
 theorem fixed_aggr_relativizedAfter_no_mixed_backends
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
     {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
@@ -2206,24 +2217,24 @@ theorem fixedTraversal_aggrClaimMeaning_of_joinTree {Env : Type u}
     {sum : TreeSummaryRel s} {od : Digest32Words}
     (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
     (t : TreeRel od)
-    (hvt : TreeRelValid kb ixvmTbl (params blob) (keyDigest blob) t)
+    (hvt : TreeRelValid kb ixvmTbl (params blob) (b2m16KeyDigest blob) t)
     (hpre : AggregateSpec.PreimagesIn t.preimages sum.preimages)
     (hce : IsCheckEnvJoinTree t)
-    (nc : ¬ Collision sum.hashed)
+    (nc : ¬ Collision64 sum.hashed)
     (hnoZero : NoZeroMerkleOn sum.preimages)
     (hLeaves : ∀ lf ∈ t.checkEnvLeaves,
-      let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+      let dec := canonicalAggrDecodersOn64 sum.preimages
       Ix.Cert.Aggr.AggrClaimMeaning sem mode Ax (stmtSubjects dec lf.1) (stmtAssumptions dec lf.1)
         EvalA Linked) :
-    let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+    let dec := canonicalAggrDecodersOn64 sum.preimages
     Ix.Cert.Aggr.AggrClaimMeaning sem mode Ax (stmtSubjects dec od) (stmtAssumptions dec od)
       EvalA Linked := by
-  have hB := hvSum.blake3BindingOn nc hnoZero
-  let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+  have hB := hvSum.b2m16BindingOn nc hnoZero
+  let dec := canonicalAggrDecodersOn64 sum.preimages
   let jt := fixedTraversal_checkEnv_joinTree hvSum t hvt hpre hce nc hnoZero
   have hlf : jt.leaves = t.checkEnvLeaves :=
-    t.toJoinTree_leaves dec (AggregateSpec.canonicalAggrDecodersOn_commitments hB)
-      (AggregateSpec.canonicalAggrDecodersOn_wireStmts hB) hvt hpre hce
+    t.toJoinTree_leaves dec (canonicalAggrDecodersOn64_commitments hB)
+      (canonicalAggrDecodersOn64_wireStmts hB) hvt hpre hce
   exact aggrClaimMeaning_of_joinTree jt (fun lf h => hLeaves lf (hlf ▸ h))
 
 /-- Tree-order cut composition for `Ix.Cert.Aggr.CondExtension` via
@@ -2238,16 +2249,16 @@ theorem fixedTraversal_condExtension_of_joinTree {Env : Type u}
     {sum : TreeSummaryRel s} {od : Digest32Words}
     (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
     (t : TreeRel od)
-    (hvt : TreeRelValid kb ixvmTbl (params blob) (keyDigest blob) t)
+    (hvt : TreeRelValid kb ixvmTbl (params blob) (b2m16KeyDigest blob) t)
     (hpre : AggregateSpec.PreimagesIn t.preimages sum.preimages)
     (hce : IsCheckEnvJoinTree t)
-    (nc : ¬ Collision sum.hashed)
+    (nc : ¬ Collision64 sum.hashed)
     (hnoZero : NoZeroMerkleOn sum.preimages)
     (hLeaves : ∀ lf ∈ t.checkEnvLeaves,
-      let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+      let dec := canonicalAggrDecodersOn64 sum.preimages
       Ix.Cert.Aggr.CondExtension sem b Ax (stmtSubjects dec lf.1) (stmtAssumptions dec lf.1)
         EvalA Linked) :
-    let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+    let dec := canonicalAggrDecodersOn64 sum.preimages
     Ix.Cert.Aggr.CondExtension sem b Ax (stmtSubjects dec od) (stmtAssumptions dec od)
       EvalA Linked :=
   fixedTraversal_cut_compose_of_joinTree
@@ -2272,18 +2283,18 @@ theorem fixedTraversal_condExtension_of_joinTree_closed {Env : Type u}
     {sum : TreeSummaryRel s} {od : Digest32Words}
     (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
     (t : TreeRel od)
-    (hvt : TreeRelValid kb ixvmTbl (params blob) (keyDigest blob) t)
+    (hvt : TreeRelValid kb ixvmTbl (params blob) (b2m16KeyDigest blob) t)
     (hpre : AggregateSpec.PreimagesIn t.preimages sum.preimages)
     (hce : IsCheckEnvJoinTree t)
-    (nc : ¬ Collision sum.hashed)
+    (nc : ¬ Collision64 sum.hashed)
     (hnoZero : NoZeroMerkleOn sum.preimages)
-    (hEmpty : ∀ x, ¬ stmtAssumptions (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od x)
+    (hEmpty : ∀ x, ¬ stmtAssumptions (canonicalAggrDecodersOn64 sum.preimages) od x)
     (hLeaves : ∀ lf ∈ t.checkEnvLeaves,
-      let dec := AggregateSpec.canonicalAggrDecodersOn sum.preimages
+      let dec := canonicalAggrDecodersOn64 sum.preimages
       Ix.Cert.Aggr.CondExtension sem b Ax (stmtSubjects dec lf.1) (stmtAssumptions dec lf.1)
         EvalA Linked) :
     Ix.Cert.Aggr.CondExtension sem b Ax
-      (stmtSubjects (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od)
+      (stmtSubjects (canonicalAggrDecodersOn64 sum.preimages) od)
       (fun _ => False) EvalA Linked :=
   fixedTraversal_cut_compose_of_joinTree_closed
     (Holds := fun S A => Ix.Cert.Aggr.CondExtension sem b Ax S A EvalA Linked)
@@ -2314,7 +2325,7 @@ def FixedTree19Outcome {s : Generic.Source Fp} {kb vkA : ByteArray}
     (l : Log ByteAns) (n₀ : ByteNode) (od : Digest32Words) : Prop :=
   let readRel := fixedWeakReadRel (sysV := sysV) (TV := TV) P hchkA hsA linkA l
   let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
-  let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+  let rootDig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
   (∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
     let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
     tA.Valid ∧ Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed tA) ∧
@@ -2324,27 +2335,27 @@ def FixedTree19Outcome {s : Generic.Source Fp} {kb vkA : ByteArray}
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)) ∧
     (∃ st, readRel n₀ = some st ∧ st.cs ∈ sum.traces) ∧
-    (Collision sum.hashed ∨
+    (Collision64 sum.hashed ∨
       ¬ NoZeroMerkleOn sum.preimages ∨
       (TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum ∧
         ∃ t : TreeRel od,
-          TreeRelValid kb tbl (params blob) (keyDigest blob) t ∧
+          TreeRelValid kb tbl (params blob) (b2m16KeyDigest blob) t ∧
           t.preimages = sum.preimages ∧
           t.leaves = sum.leaves ∧
           (let tA := allowedTreeOfTreeRel rootAllowed t
            let wrapped := Ix.Cert.Aggr.AllowedAggrTree.node rootDig
              (Ix.Cert.Aggr.encodeAllowed rootAllowed) [tA]
-           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1) ∧
+           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.b2m16Pure lf.2.1) ∧
            (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
            (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
            Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped) ∧
           (FixedLeafProps sem kb kA kV idxV sum.preimages
-                (AggregateSpec.canonicalAggrDecodersOn sum.preimages) →
+                (canonicalAggrDecodersOn64 sum.preimages) →
             t.EvalPreimagesIn sum.preimages →
             ∀ {mode : _root_.Aggr.ValidatorMode _root_.Address}
               {S Ax : _root_.Address → Prop},
               mode.isBindingDischarged = true →
-              (AggregateSpec.canonicalAggrDecodersOn sum.preimages).stmtOfDigest od =
+              (canonicalAggrDecodersOn64 sum.preimages).stmtOfDigest od =
                 .checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False) →
               ∀ x, S x → Valid mode.bindingOf Ax x)))
 
@@ -2423,7 +2434,7 @@ private theorem not_fixedTree19Fails_of_valid {s : Generic.Source Fp} {kb vkA : 
   · exact hnv (hleaf l n (hall p n hp hn) hV)
   · exact hni (hinner l n (hall p n hp hn) hnV)
   · obtain ⟨sum, htr, hroot, hres⟩ := extract_tree_rel P hclosed
-    have hcl₀ : BoundClaim idxA n₀ (keyDigest blob) od := by
+    have hcl₀ : BoundClaim idxA n₀ (b2m16KeyDigest blob) od := by
       cases d with
       | zero => exact False.elim hclosed
       | succ _ =>
@@ -2440,7 +2451,7 @@ private theorem not_fixedTree19Fails_of_valid {s : Generic.Source Fp} {kb vkA : 
     · rcases hres with hcol | ⟨hvSum, t, hvt, hpre, hlfEq⟩
       · exact .inl hcol
       · by_cases hnz : NoZeroMerkleOn sum.preimages
-        · by_cases nc : Collision sum.hashed
+        · by_cases nc : Collision64 sum.hashed
           · exact .inl nc
           · refine .inr (.inr ⟨hvSum, t, hvt, hpre, hlfEq, ?_, ?_⟩)
             · have hnm := allowedTreeOfTreeRel_nonMixing (kb := kb) (vkA := vkA) (idxA := idxA) t
@@ -2588,7 +2599,7 @@ def FixedTree19LinkedOutcome {s : Generic.Source Fp} {kb vkA : ByteArray}
     (l : Log ByteAns) (n₀ : ByteNode) (od : Digest32Words) : Prop :=
   let readRel := fixedWeakReadRel (sysV := sysV) (TV := TV) P hchkA hsA linkA l
   let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
-  let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+  let rootDig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
   (∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
     let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
     tA.Valid ∧ Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed tA) ∧
@@ -2598,26 +2609,26 @@ def FixedTree19LinkedOutcome {s : Generic.Source Fp} {kb vkA : ByteArray}
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)) ∧
     (∃ st, readRel n₀ = some st ∧ st.cs ∈ sum.traces) ∧
-    (Collision sum.hashed ∨
+    (Collision64 sum.hashed ∨
       ¬ NoZeroMerkleOn sum.preimages ∨
       (TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum ∧
         ∃ t : TreeRel od,
-          TreeRelValid kb tbl (params blob) (keyDigest blob) t ∧
+          TreeRelValid kb tbl (params blob) (b2m16KeyDigest blob) t ∧
           t.preimages = sum.preimages ∧
           t.leaves = sum.leaves ∧
           (let tA := allowedTreeOfTreeRel rootAllowed t
            let wrapped := Ix.Cert.Aggr.AllowedAggrTree.node rootDig
              (Ix.Cert.Aggr.encodeAllowed rootAllowed) [tA]
-           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1) ∧
+           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.b2m16Pure lf.2.1) ∧
            (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
            (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
            Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped) ∧
           (FixedLeafProps sem kb kA kV idxV sum.preimages
-                (AggregateSpec.canonicalAggrDecodersOn sum.preimages) →
+                (canonicalAggrDecodersOn64 sum.preimages) →
             t.EvalPreimagesIn sum.preimages →
             ∀ {b : _root_.Address} {S Ax : _root_.Address → Prop}
               {Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop},
-              (AggregateSpec.canonicalAggrDecodersOn sum.preimages).stmtOfDigest od =
+              (canonicalAggrDecodersOn64 sum.preimages).stmtOfDigest od =
                 .checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked →
               ∀ x, S x → Valid b Ax Linked x)))
 
@@ -2698,7 +2709,7 @@ private theorem not_fixedTree19LinkedFails_of_valid {s : Generic.Source Fp} {kb 
   · exact hnv (hleaf l n (hall p n hp hn) hV)
   · exact hni (hinner l n (hall p n hp hn) hnV)
   · obtain ⟨sum, htr, hroot, hres⟩ := extract_tree_rel P hclosed
-    have hcl₀ : BoundClaim idxA n₀ (keyDigest blob) od := by
+    have hcl₀ : BoundClaim idxA n₀ (b2m16KeyDigest blob) od := by
       cases d with
       | zero => exact False.elim hclosed
       | succ _ =>
@@ -2715,7 +2726,7 @@ private theorem not_fixedTree19LinkedFails_of_valid {s : Generic.Source Fp} {kb 
     · rcases hres with hcol | ⟨hvSum, t, hvt, hpre, hlfEq⟩
       · exact .inl hcol
       · by_cases hnz : NoZeroMerkleOn sum.preimages
-        · by_cases nc : Collision sum.hashed
+        · by_cases nc : Collision64 sum.hashed
           · exact .inl nc
           · refine .inr (.inr ⟨hvSum, t, hvt, hpre, hlfEq, ?_, ?_⟩)
             · have hnm := allowedTreeOfTreeRel_nonMixing (kb := kb) (vkA := vkA) (idxA := idxA) t
@@ -3318,15 +3329,15 @@ witness (`allowedNonMixing_nonVacuity_witness`), and the `ClaimSemantics` pair-c
 binding-discharge witness (`finsetClaimSemantics_pair_and_discharge_witness`). -/
 theorem relativizedAfter_and_nonMixing_nonvacuous (d : ℕ) :
     (let p : Ix.Cert.Aggr.AllowedParams :=
-      { ixvmVkDigest := ⟨⟨Array.replicate 32 1⟩⟩
+      { ixvmVkDigest := ⟨⟨Array.replicate 64 1⟩⟩
         verifyIdx := 7
-        selfVkDigest := ⟨⟨Array.replicate 32 2⟩⟩
+        selfVkDigest := ⟨⟨Array.replicate 64 2⟩⟩
         aggrIdx := 13 }
      let blob := Ix.Cert.Aggr.encodeAllowed p
-     let dig := _root_.Address.blake3Pure blob
+     let dig := _root_.Address.b2m16Pure blob
      let t := Ix.Cert.Aggr.AllowedAggrTree.node dig blob
        [.leaf p.ixvmVkDigest, Ix.Cert.Aggr.AllowedAggrTree.node dig blob [.leaf p.ixvmVkDigest]]
-     p.WellFormed ∧ blob.size = 80 ∧ t.Valid ∧
+     p.WellFormed ∧ blob.size = 144 ∧ t.Valid ∧
        Ix.Cert.Aggr.findAllowedCollision blob t = none ∧
        Ix.Cert.Aggr.AllowedNonMixingOutcome p t) ∧
     (∃ X : Finset Nat,
@@ -3374,39 +3385,39 @@ theorem relativizedAfter_and_nonMixing_nonvacuous (d : ℕ) :
 
 /-- **Negative control (mixed IxVM-A and IxVM-C leaves):** for any well-formed `rootAllowed` and
 any valid `AllowedAggrTree` rooted at `encodeAllowed rootAllowed`, having both an IxVM-A leaf
-digest and a distinct IxVM-C leaf digest without `findAllowedCollision` returning a `Blake3.Pure`
+digest and a distinct IxVM-C leaf digest without `findAllowedCollision` returning a `Address.b2m16Pure`
 collision is impossible. -/
 theorem not_mixed_ixvmA_ixvmC_without_collision
     {rootAllowed : Ix.Cert.Aggr.AllowedParams} (hWf : rootAllowed.WellFormed)
     {rootBlob : ByteArray} {children : List Ix.Cert.Aggr.AllowedAggrTree}
     (hValid : (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
       rootBlob children).Valid)
     {vkIxvmA vkIxvmC : _root_.Address} (hDistinct : vkIxvmA ≠ vkIxvmC)
     (hMemA : vkIxvmA ∈ (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
       rootBlob children).leafVkDigests)
     (hMemC : vkIxvmC ∈ (Ix.Cert.Aggr.AllowedAggrTree.node
-      (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+      (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
       rootBlob children).leafVkDigests)
     (hNoCol : Ix.Cert.Aggr.findAllowedCollision (Ix.Cert.Aggr.encodeAllowed rootAllowed)
-      (.node (_root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
+      (.node (_root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed))
         rootBlob children) = none) : False := by
   have h := Ix.Cert.Aggr.aggr_no_mixed_backends_of_distinct_leaves hWf rfl hValid hMemA hMemC
     hDistinct
   simp only [hNoCol] at h
 
 /-- Concrete non-vacuous negative control instantiating `not_mixed_ixvmA_ixvmC_without_collision`
-on explicit distinct 32-byte IxVM-A and IxVM-C verifying-key digests. -/
+on explicit distinct 64-byte IxVM-A and IxVM-C verifying-key digests. -/
 theorem not_mixed_ixvmA_ixvmC_concrete :
-    let vkIxvmA : _root_.Address := ⟨⟨Array.replicate 32 1⟩⟩
-    let vkIxvmC : _root_.Address := ⟨⟨Array.replicate 32 3⟩⟩
+    let vkIxvmA : _root_.Address := ⟨⟨Array.replicate 64 1⟩⟩
+    let vkIxvmC : _root_.Address := ⟨⟨Array.replicate 64 3⟩⟩
     let rootAllowed : Ix.Cert.Aggr.AllowedParams :=
       { ixvmVkDigest := vkIxvmA
         verifyIdx := 7
-        selfVkDigest := ⟨⟨Array.replicate 32 2⟩⟩
+        selfVkDigest := ⟨⟨Array.replicate 64 2⟩⟩
         aggrIdx := 13 }
-    let dig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+    let dig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
     vkIxvmA ≠ vkIxvmC ∧
     ∀ (rootBlob : ByteArray) (children : List Ix.Cert.Aggr.AllowedAggrTree),
       let t := Ix.Cert.Aggr.AllowedAggrTree.node dig rootBlob children
@@ -3474,7 +3485,7 @@ def FixedTreeFidelityOutcome
   letI := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   let readRel := fixedWeakReadRel (sysV := sysV) (TV := TV) P hchkA hsA linkA l
   let rootAllowed := allowedParamsOfStatic kb vkA idxV idxA
-  let rootDig := _root_.Address.blake3Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
+  let rootDig := _root_.Address.b2m16Pure (Ix.Cert.Aggr.encodeAllowed rootAllowed)
   (∃ (rootBlob : ByteArray) (kids : List Ix.Cert.Aggr.AllowedAggrTree),
     let tA := Ix.Cert.Aggr.AllowedAggrTree.node rootDig rootBlob kids
     tA.Valid ∧ Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed tA) ∧
@@ -3484,17 +3495,17 @@ def FixedTreeFidelityOutcome
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
         (computesByteVerifier_fixedCheckWeakM (aiurProfile kV) kV (sysV.withFixedCommit default) TV)) ∧
     (∃ st, readRel n₀ = some st ∧ st.cs ∈ sum.traces) ∧
-    (Collision sum.hashed ∨
+    (Collision64 sum.hashed ∨
       ¬ NoZeroMerkleOn sum.preimages ∨
       (TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum ∧
         ∃ t : TreeRel od,
-          TreeRelValid kb tbl (params blob) (keyDigest blob) t ∧
+          TreeRelValid kb tbl (params blob) (b2m16KeyDigest blob) t ∧
           t.preimages = sum.preimages ∧
           t.leaves = sum.leaves ∧
           (let tA := allowedTreeOfTreeRel rootAllowed t
            let wrapped := Ix.Cert.Aggr.AllowedAggrTree.node rootDig
              (Ix.Cert.Aggr.encodeAllowed rootAllowed) [tA]
-           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.blake3Pure lf.2.1) ∧
+           tA.leafVkDigests = t.leaves.map (fun lf => _root_.Address.b2m16Pure lf.2.1) ∧
            (∀ b ∈ wrapped.allowedBlobs, b = Ix.Cert.Aggr.encodeAllowed rootAllowed) ∧
            (∀ vk ∈ wrapped.leafVkDigests, vk = rootAllowed.ixvmVkDigest) ∧
            Ix.Cert.Aggr.AllowedNonMixingOutcome rootAllowed wrapped) ∧
@@ -3502,11 +3513,11 @@ def FixedTreeFidelityOutcome
              (entryOf : (Digest32Words × ByteNode) → IxCCAiur.Compression.Refine.AggrFidelity.VerifiedLeafEntry)
              (_hBound : ∀ lf ∈ t.checkEnvLeaves,
                IxCCAiur.Compression.Refine.AggrFidelity.FixedLeafEntryBound kb idxV sum.preimages lf (entryOf lf))
-             (_hRootEmpty : ∀ x, ¬ stmtAssumptions (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od x)
+             (_hRootEmpty : ∀ x, ¬ stmtAssumptions (canonicalAggrDecodersOn64 sum.preimages) od x)
              (_hBaseStep : ∀ lf ∈ t.checkEnvLeaves, ∀ X₀,
                IxCCAiur.Compression.Refine.AggrFidelity.AggrStateValid Ix.Kernel.VSet.{u}
                  (t.checkEnvLeaves.map (fun x => (entryOf x).r)) X₀ →
-               (∀ a, stmtAssumptions (AggregateSpec.canonicalAggrDecodersOn sum.preimages) lf.1 a →
+               (∀ a, stmtAssumptions (canonicalAggrDecodersOn64 sum.preimages) lf.1 a →
                  IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv
                    (t.checkEnvLeaves.map (fun x => (entryOf x).r)) X₀ a) →
                IxCCAiur.IxVM.Fidelity.LeafBase Ix.Kernel.VSet.{u} (entryOf lf).r X₀),
@@ -3519,13 +3530,13 @@ def FixedTreeFidelityOutcome
             (∀ lf ∈ t.checkEnvLeaves,
               Ix.Kernel.EnvExtCoherent (entryOf lf).r.env X ∧
               IxCCAiur.IxVM.Fidelity.PublicFidelityFull (entryOf lf).r ∧
-              IxCCAiur.IxVM.blake3PureWords (entryOf lf).p.claim =
+              (IxCCAiur.IxVM.b2m16PureAddr64 (entryOf lf).p.claim).lo =
                 IxCCAiur.Compression.Refine.AggrFidelity.digestWordsOfDigest32Words lf.1 ∧
               IxCCAiur.IxVM.Wire.byteArrayOfByteList (entryOf lf).p.claim ∈ sum.preimages ∧
               (∀ ba ∈ sum.preimages,
-                StarkWire.packDigest (StarkWire.blake3HashBytes (AggregateSpec.byteArrayToByteList ba)) = lf.1 →
+                b2m16KeyDigest ba.data.toList = lf.1 →
                 ba = IxCCAiur.IxVM.Wire.byteArrayOfByteList (entryOf lf).p.claim)) ∧
-            (∀ subjAddr, stmtSubjects (AggregateSpec.canonicalAggrDecodersOn sum.preimages) od subjAddr →
+            (∀ subjAddr, stmtSubjects (canonicalAggrDecodersOn64 sum.preimages) od subjAddr →
               IxCCAiur.Compression.Refine.AggrFidelity.AddrStoredInEnv rs X subjAddr) ∧
             (∀ ci ∈ X.consts, ci.toConstantVal.type = .const Ix.Kernel.falseName [] → False) ∧
             (∀ ci ∈ X.consts, ci.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
@@ -3604,7 +3615,7 @@ private theorem not_fixedTreeFidelityFails_of_valid
   · exact hnv (hleaf l n (hall p n hp hn) hV)
   · exact hni (hinner l n (hall p n hp hn) hnV)
   · obtain ⟨sum, htr, hroot, hres⟩ := extract_tree_rel P hclosed
-    have hcl₀ : BoundClaim idxA n₀ (keyDigest blob) od := by
+    have hcl₀ : BoundClaim idxA n₀ (b2m16KeyDigest blob) od := by
       cases d with
       | zero => exact False.elim hclosed
       | succ _ =>
@@ -3621,7 +3632,7 @@ private theorem not_fixedTreeFidelityFails_of_valid
     · rcases hres with hcol | ⟨hvSum, t, hvt, hpre, hlfEq⟩
       · exact .inl hcol
       · by_cases hnz : NoZeroMerkleOn sum.preimages
-        · by_cases nc : Collision sum.hashed
+        · by_cases nc : Collision64 sum.hashed
           · exact .inl nc
           · refine .inr (.inr ⟨hvSum, t, hvt, hpre, hlfEq, ?_, ?_⟩)
             · have hnm := allowedTreeOfTreeRel_nonMixing (kb := kb) (vkA := vkA) (idxA := idxA) t

@@ -431,63 +431,133 @@ theorem linear_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
       · exact hfp
   | fused | chain | call | callRuntime | unwind => simp [X86.Encode.linearInstruction] at linear
 
-/-- Every typed block terminator preserves the frame of all non-writable bytes. -/
-theorem terminator_framePreserved (checked : X86.Checked) (machine : X86.Machine)
-    (terminator : X86.Terminator) :
-    FramePreserved machine.core.memory (X86.executeTerminator checked terminator machine).core.memory := by
-  cases terminator with
-  | branch producer args condition yes no _ =>
-    simp only [X86.executeTerminator]
-    cases hexec : producer.exec args machine.core {} with
-    | error fault => cases fault <;> exact FramePreserved.refl _
-    | ok result =>
-      obtain ⟨after, flags⟩ := result
-      have hfp := op_exec_framePreserved hexec
-      simp only
-      cases flags.test condition with
-      | none => exact FramePreserved.refl _
-      | some take =>
-        simp only [X86.Machine.goto]
-        split <;> split <;> exact hfp
-  | jump _ | tailCall _ | ret =>
-    simp only [X86.executeTerminator, X86.Machine.goto]
-    all_goals (repeat' split) <;> exact FramePreserved.refl _
+private theorem foldl_writeByte64_framePreserved {addr : Word} {v : X86.Avx2.Avx512.Vec512}
+    (xs : List (Fin 64)) (m : Memory)
+    (hallow : ∀ i : Fin 64, m.writable (addr + UInt64.ofNat i.val) = true) :
+    FramePreserved m
+      (xs.foldl (fun acc i => acc.writeByte (addr + UInt64.ofNat i.val)
+        (X86.Avx2.Avx512.lane8_512 v i)) m) := by
+  induction xs generalizing m with
+  | nil => exact FramePreserved.refl m
+  | cons i rest ih =>
+    have hstep : FramePreserved m
+        (m.writeByte (addr + UInt64.ofNat i.val) (X86.Avx2.Avx512.lane8_512 v i)) := by
+      refine ⟨rfl, rfl, fun a hwa => ?_⟩
+      simp only [Memory.writeByte]
+      split
+      · rename_i heq
+        have ha : a = addr + UInt64.ofNat i.val := beq_iff_eq.mp heq
+        rw [ha, hallow i] at hwa
+        cases hwa
+      · rfl
+    exact hstep.trans (ih _ hallow)
 
-/-- One step of the typed x86-64 stream machine (`CallFree`) preserves the frame
-of all non-writable bytes. -/
-theorem stream_step_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
-    (free : X86.Stream.CallFree checked.program) (machine : X86.Machine) :
-    FramePreserved machine.core.memory
-      (X86.step runtime checked machine).core.memory := by
-  cases running : machine.status with
-  | halted _ | trapped _ => simp [X86.step, running]
-  | running =>
-    cases found : checked.program.blocks[machine.pc.block.toNat]? with
-    | none => simp [X86.step, running, found, X86.Machine.trap]
-    | some block =>
-      cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
-      | some instruction =>
-        simpa [X86.step, running, found, foundInstruction] using
-          linear_framePreserved runtime checked machine instruction (free _ _ found _ _ foundInstruction)
-      | none =>
-        simp only [X86.step, running, found, foundInstruction]
-        split
-        · exact terminator_framePreserved checked machine block.terminator
-        · simp [X86.Machine.trap]
+private theorem write512?_framePreserved {m after : Memory} {a : Word} {v : X86.Avx2.Avx512.Vec512}
+    (h : X86.Avx2.Avx512.write512? m a v = .ok after) : FramePreserved m after := by
+  unfold X86.Avx2.Avx512.write512? at h
+  split at h
+  · rename_i hallowed
+    cases h
+    unfold X86.Avx2.Avx512.writeBytes64
+    exact foldl_writeByte64_framePreserved (List.finRange 64) m fun i =>
+      (Rt.Proof.rangeAllowed_iff m.writable a 64).mp hallowed i.val i.isLt
+  · cases h
 
-/-- Any multi-step run of the typed x86-64 stream machine (`CallFree`) preserves
-the frame of all non-writable bytes. -/
-theorem stream_run_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
-    (free : X86.Stream.CallFree checked.program) (fuel : Nat) (machine : X86.Machine) :
-    FramePreserved machine.core.memory
-      (X86.run runtime checked fuel machine).core.memory := by
-  induction fuel generalizing machine with
-  | zero => exact FramePreserved.refl _
-  | succ fuel ih =>
-    rw [X86.run_succ]
-    have first := stream_step_framePreserved runtime checked free machine
-    have rest := ih (X86.step runtime checked machine)
-    exact first.trans rest
+private theorem setZmm_memory (st : X86.Avx2.Avx512.Avx512State)
+    (r : X86.Avx2.Avx512.Zmm) (v : X86.Avx2.Avx512.Vec512) :
+    (st.setZmm r v).core.memory = st.core.memory := by
+  unfold X86.Avx2.Avx512.Avx512State.setZmm
+  cases r.toXmm? <;> rfl
+
+private theorem execAvx512Instr_framePreserved {i : X86.Avx2.Avx512.Avx512Instr}
+    {st st' : X86.Avx2.Avx512.Avx512State}
+    (h : X86.Avx2.Avx512.Avx512State.execInstr i st = .ok st') :
+    FramePreserved st.core.memory st'.core.memory := by
+  cases i with
+  | vmovdqu64Store addr src =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hw : X86.Avx2.Avx512.write512? st.core.memory (addr.eval st.core) (st.readZmm src) with
+    | error _ => rw [hw] at h; cases h
+    | ok m' => rw [hw] at h; cases h; exact write512?_framePreserved hw
+  | vmovdqa64Store addr src =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr] at h
+    split at h
+    · cases h
+    · simp only [bind, Except.bind, pure, Except.pure, Except.mapError] at h
+      cases hw : X86.Avx2.Avx512.write512? st.core.memory (addr.eval st.core) (st.readZmm src) with
+      | error _ => rw [hw] at h; cases h
+      | ok m' => rw [hw] at h; cases h; exact write512?_framePreserved hw
+  | vmovdqu64Load dst addr =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hr : X86.Avx2.Avx512.read512? st.core.memory (addr.eval st.core) with
+    | error _ => rw [hr] at h; cases h
+    | ok v => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | vmovdqa64Load dst addr =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr] at h
+    split at h
+    · cases h
+    · simp only [bind, Except.bind, pure, Except.pure, Except.mapError] at h
+      cases hr : X86.Avx2.Avx512.read512? st.core.memory (addr.eval st.core) with
+      | error _ => rw [hr] at h; cases h
+      | ok v => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | vpbroadcastqMem dst addr =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hr : X86.Avx2.Avx512.read64U? st.core.memory (addr.eval st.core) with
+    | error _ => rw [hr] at h; cases h
+    | ok w => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | vpbroadcastdMem dst addr =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hr : X86.Avx2.read32U? st.core.memory (addr.eval st.core) with
+    | error _ => rw [hr] at h; cases h
+    | ok w => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | vpbroadcastbMem dst addr =>
+    simp only [X86.Avx2.Avx512.Avx512State.execInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hr : X86.Avx2.read8U? st.core.memory (addr.eval st.core) with
+    | error _ => rw [hr] at h; cases h
+    | ok b => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | vzeroupper =>
+    cases h; exact FramePreserved.refl _
+  | _ =>
+    cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+
+private theorem execAvx512ExtInstr_framePreserved {i : X86.Avx2.Avx512.Ext.Avx512ExtInstr}
+    {st st' : X86.Avx2.Avx512.Avx512State}
+    (h : X86.Avx2.Avx512.Ext.execExtInstr i st = .ok st') :
+    FramePreserved st.core.memory st'.core.memory := by
+  cases i with
+  | vinserti64x2Mem dst s1 addr imm =>
+    simp only [X86.Avx2.Avx512.Ext.execExtInstr, bind, Except.bind, pure, Except.pure,
+      Except.mapError] at h
+    cases hr : st.core.memory.read128? (addr.eval st.core) with
+    | error _ => rw [hr] at h; cases h
+    | ok v128 => rw [hr] at h; cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+  | _ =>
+    cases h; rw [setZmm_memory]; exact FramePreserved.refl _
+
+private theorem executeAvx512_framePreserved {decoded : X86.ByteEval.DecodedAvx512}
+    {state next : X86.ByteEval.State}
+    (h : X86.ByteEval.executeAvx512 decoded state = .ok next) :
+    FramePreserved state.core.memory next.core.memory := by
+  unfold X86.ByteEval.executeAvx512 at h
+  dsimp only at h
+  cases decoded with
+  | core i len =>
+    dsimp only at h
+    cases hx : X86.Avx2.Avx512.Avx512State.execInstr i
+        ⟨state.core, X86.ByteEval.zmmOfCore state.core.zmms, state.rip, state.flags⟩ with
+    | error e => rw [hx] at h; cases e <;> cases h
+    | ok st' => rw [hx] at h; cases h; exact execAvx512Instr_framePreserved hx
+  | ext i len =>
+    dsimp only at h
+    cases hx : X86.Avx2.Avx512.Ext.execExtInstr i
+        ⟨state.core, X86.ByteEval.zmmOfCore state.core.zmms, state.rip, state.flags⟩ with
+    | error e => rw [hx] at h; cases e <;> cases h
+    | ok st' => rw [hx] at h; cases h; exact execAvx512ExtInstr_framePreserved hx
 
 /-- Executing one decoded byte-level x86-64 instruction (`ByteEval.execute`)
 preserves permissions and every non-writable byte. -/
@@ -535,11 +605,97 @@ theorem byteEval_step_framePreserved {text : ByteArray} {base : Word}
     (h : X86.ByteEval.step text base state = .ok next) :
     FramePreserved state.core.memory next.core.memory := by
   unfold X86.ByteEval.step at h
+  dsimp only at h
   cases hd : X86.Decode.decodeAt text (state.rip - base).toNat with
-  | none => rw [hd] at h; cases h
   | some decoded =>
     rw [hd] at h
     exact byteEval_execute_framePreserved h
+  | none =>
+    rw [hd] at h
+    cases h512 : X86.ByteEval.decodeAvx512At text (state.rip - base).toNat with
+    | none => rw [h512] at h; cases h
+    | some decoded512 =>
+      rw [h512] at h
+      exact executeAvx512_framePreserved h
+
+/-- Every typed block terminator preserves the frame of all non-writable bytes. -/
+theorem terminator_framePreserved (checked : X86.Checked) (machine : X86.Machine)
+    (terminator : X86.Terminator) :
+    FramePreserved machine.core.memory (X86.executeTerminator checked terminator machine).core.memory := by
+  cases terminator with
+  | branch producer args condition yes no _ =>
+    simp only [X86.executeTerminator]
+    cases hexec : producer.exec args machine.core {} with
+    | error fault => cases fault <;> exact FramePreserved.refl _
+    | ok result =>
+      obtain ⟨after, flags⟩ := result
+      have hfp := op_exec_framePreserved hexec
+      simp only
+      cases flags.test condition with
+      | none => exact FramePreserved.refl _
+      | some take =>
+        simp only [X86.Machine.goto]
+        split <;> split <;> exact hfp
+  | jump _ | tailCall _ | ret =>
+    simp only [X86.executeTerminator, X86.Machine.goto]
+    all_goals (repeat' split) <;> exact FramePreserved.refl _
+  | externBlob k =>
+    simp only [X86.executeTerminator]
+    split
+    · cases machine.returns with
+      | nil => exact FramePreserved.refl _
+      | cons frame returns =>
+        simp only
+        split
+        · exact FramePreserved.refl _
+        · cases machine.core.memory.read64? (machine.core.readReg .rsp) with
+          | error _ => exact FramePreserved.refl _
+          | ok _ =>
+            simp only
+            split
+            · exact FramePreserved.refl _
+            · split <;> exact FramePreserved.refl _
+    · cases hstep : X86.ByteEval.step k.bytes 0
+        ⟨machine.core, (machine.kernel.getD { relRip := 0, flags := {} }).relRip,
+          (machine.kernel.getD { relRip := 0, flags := {} }).flags⟩ with
+      | error fault => cases fault <;> exact FramePreserved.refl _
+      | ok next => exact byteEval_step_framePreserved hstep
+
+/-- One step of the typed x86-64 stream machine (`CallFree`) preserves the frame
+of all non-writable bytes. -/
+theorem stream_step_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
+    (free : X86.Stream.CallFree checked.program) (machine : X86.Machine) :
+    FramePreserved machine.core.memory
+      (X86.step runtime checked machine).core.memory := by
+  cases running : machine.status with
+  | halted _ | trapped _ => simp [X86.step, running]
+  | running =>
+    cases found : checked.program.blocks[machine.pc.block.toNat]? with
+    | none => simp [X86.step, running, found, X86.Machine.trap]
+    | some block =>
+      cases foundInstruction : block.instructions[machine.pc.offset.toNat]? with
+      | some instruction =>
+        simpa [X86.step, running, found, foundInstruction] using
+          linear_framePreserved runtime checked machine instruction ((free _ _ found).1 _ _ foundInstruction)
+      | none =>
+        simp only [X86.step, running, found, foundInstruction]
+        split
+        · exact terminator_framePreserved checked machine block.terminator
+        · simp [X86.Machine.trap]
+
+/-- Any multi-step run of the typed x86-64 stream machine (`CallFree`) preserves
+the frame of all non-writable bytes. -/
+theorem stream_run_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
+    (free : X86.Stream.CallFree checked.program) (fuel : Nat) (machine : X86.Machine) :
+    FramePreserved machine.core.memory
+      (X86.run runtime checked fuel machine).core.memory := by
+  induction fuel generalizing machine with
+  | zero => exact FramePreserved.refl _
+  | succ fuel ih =>
+    rw [X86.run_succ]
+    have first := stream_step_framePreserved runtime checked free machine
+    have rest := ih (X86.step runtime checked machine)
+    exact first.trans rest
 
 /-- Any `fuel`-step byte-machine execution (`ByteEval.run`) preserves the frame
 of all non-writable bytes. -/

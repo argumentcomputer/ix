@@ -523,6 +523,7 @@ def checkFixtureManifestRoots (label : String) (manifestText fixtureText : Strin
 
 /-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
 `Ix/Cert/AiurCompressionClosureManifest.lean`, `Ix/Cert/Security/ClosureManifest.lean`,
+`Ix/Cert/Release06ClosureManifest.lean`,
 `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean`, `IxCCAiur/IxCCAiur/ClosureManifest.lean`,
 and `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` against their audit
 modules and committed fixture manifests (IX-51). -/
@@ -588,6 +589,9 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
     | .error e =>
       return .error e
   let fixtureSpecs : Array (String × FilePath × FilePath) := #[
+    ("Release06ClosureManifest",
+      "Ix/Cert/Release06ClosureManifest.lean",
+      "Tests/Fixtures/release-06-closure-manifest.txt"),
     ("PipelineClosureManifest",
       "IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean",
       "Tests/Fixtures/pipeline-closure-manifest.txt"),

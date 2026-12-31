@@ -135,7 +135,8 @@ structure Options where
   vecAllLanes : Bool := false
   vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
-  degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree
+  degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v7ExtDegree
+  degreeExtDegreeExplicit : Bool := false
   blake2bRounds : Nat := 4
   vecProfile : Option String := none
   vectorizePlan : Option String := none
@@ -550,7 +551,7 @@ private def parseOneArgFlagExt? (flag val : String) (o : Options) : Option (Exce
       match val.toNat? with
       | some n =>
         if n == 0 then .error "--degree-ext-degree must be positive (>= 1)"
-        else .ok { o with degreeExtDegree := n }
+        else .ok { o with degreeExtDegree := n, degreeExtDegreeExplicit := true }
       | none => .error s!"invalid --degree-ext-degree '{val}' (expected positive natural number)"
   | "--blake2b-rounds" => some <|
       match val.toNat? with
@@ -1412,10 +1413,23 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   -- Mirror `Driver.compileTypedPackageCertifiedIO`'s `.ixa` degree-budget config so
   -- `checkCompiledIxVMPackageBytesPerChip` replays the exact shipped `.ixa` bytes; the
   -- verifying key constructed below is strictly Pure Protocol `v7` (`Fp^5`, `mla=4, lfp=8`).
+  -- The pre-rotation committed `ixvm-c.ixa` (`05a6e56e...`) was compiled with historical
+  -- `v6ExtDegree = 3`; all newly compiled v7 packages default to `o.degreeExtDegree`
+  -- (`v7ExtDegree = 5`), and explicit `--degree-ext-degree` always takes precedence.
+  let actualPkgDigest := (Blake3.Pure.hash packageBytes).val
+  let legacyV6IxvmCDigestHex :=
+    "05a6e56e99fec9b8377c46354ef05c7db4c20cc98d01f8464d23c345984b39b1"
+  let replayExtDegree :=
+    if o.degreeExtDegreeExplicit then o.degreeExtDegree
+    else if digestBytesToHex actualPkgDigest == legacyV6IxvmCDigestHex then
+      Aiur.Optimized.DegreeBudget.v6ExtDegree
+    else
+      o.degreeExtDegree
   let pCfg : Ix.Cert.ProgramBridge.PerChipConfig := {
     config := sched.aiurConfig
     perChipDegreeBudget := true
     logBlowup := o.logBlowup
+    extDegree := replayExtDegree
     isZk := false
   }
   let source := linked.prepared.environment.source
@@ -1445,7 +1459,6 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
     let pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip source entry id :=
       { cert, replays := cp.replays, maxChosenDegree := cp.maxChosenDegree }
     let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
-    let actualPkgDigest := (Blake3.Pure.hash packageBytes).val
     let pkgDigestMatchesPin :=
       match pinnedPkgDigest? with
       | some d => actualPkgDigest.data == d.data

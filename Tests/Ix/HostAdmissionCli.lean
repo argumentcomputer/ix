@@ -238,38 +238,63 @@ private def checks : IO Nat := do
         s!"ixck CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
       return output
     -- Explicit `--host-v1` / `--v1` roundtrip and tamper controls (IXHC v2 is now the default).
-    for (path, flags, accepted) in [(logical, #[], "logical admission replayed"),
-        (tier, #["--anon"], "tier constants typed only")] do
-      let expected := if path == tier then _root_.Ix.Cli.CheckLeanCmd.exitTier else 0
-      let output ← callIx (#["check", "kernel", path.toString, "--host-out", statement.toString, "--host-v1"] ++ flags)
-        expected "host admission statement:"
-      let raw ← IO.FS.readBinFile statement
-      let address := Address.admissionHash raw
-      ensure (output.stdout.contains (toString address)) "reported host address differs from persisted bytes"
-      let parsed ← IO.ofExcept (_root_.Ix.HostAdmission.Statement.decode raw)
-      ensure (match parsed.kind with | .logical => path == logical | .tiered .. => path == tier)
-        "whole CLI statement kind disagrees with actual input"
-      let verify := #["verify-host", "--v1", toString address, path.toString, "--statement-file", statement.toString]
-      let replay ← callIxck verify expected accepted
-      ensure (replay.stdout.contains "published names not compared") "replay omitted its name policy"
-      if path == tier then
-        let line := s!"tier axiom {unsafeAddress}"
-        ensure (output.stdout.contains line && replay.stdout.contains line)
-          "tier admission or replay omitted the unsafe axiom address"
-      let _ ← callIxck (verify.set! 2 (toString (Address.admissionHash "wrong address".toUTF8)))
-        3 "stored bytes do not match their address"
-      -- Readdress the changed expected statement so replay/equality, rather
-      -- than the storage hash guard, must reject it against the same artifact.
-      let changed := { parsed with bindingHash := Address.admissionHash "different binding".toUTF8 }
-      let changedRaw ← IO.ofExcept changed.bytes
-      IO.FS.writeBinFile tampered changedRaw
-      let _ ← callIxck #["verify-host", "--v1", toString (Address.admissionHash changedRaw), path.toString,
-        "--statement-file", tampered.toString] 3 "commitments differ from actual admitted artifact"
-      for invalid in [unbound, thin] do
-        discard <| callIxck (verify.set! 3 invalid.toString) 3 ""
-      IO.FS.writeBinFile tampered (raw.set! 4 2)
-      discard <| callIxck #["verify-host", "--v1", toString (Address.admissionHash (raw.set! 4 2)), path.toString,
-        "--statement-file", tampered.toString] 3 "unsupported version"
+    let output ← callIx #["check", "kernel", logical.toString, "--host-out", statement.toString, "--host-v1"]
+      0 "host admission statement:"
+    let raw ← IO.FS.readBinFile statement
+    let address := Address.admissionHash raw
+    ensure (output.stdout.contains (toString address)) "reported host address differs from persisted bytes"
+    let parsed ← IO.ofExcept (_root_.Ix.HostAdmission.Statement.decode raw)
+    ensure (match parsed.kind with | .logical => true | .tiered .. => false)
+      "whole CLI statement kind disagrees with actual input"
+    let verify := #["verify-host", "--v1", toString address, logical.toString, "--statement-file", statement.toString]
+    let replay ← callIxck verify 0 "logical admission replayed"
+    ensure (replay.stdout.contains "published names not compared") "replay omitted its name policy"
+    let _ ← callIxck (verify.set! 2 (toString (Address.admissionHash "wrong address".toUTF8)))
+      3 "stored bytes do not match their address"
+    -- Readdress the changed expected statement so replay/equality, rather
+    -- than the storage hash guard, must reject it against the same artifact.
+    let changed := { parsed with bindingHash := Address.admissionHash "different binding".toUTF8 }
+    let changedRaw ← IO.ofExcept changed.bytes
+    IO.FS.writeBinFile tampered changedRaw
+    let _ ← callIxck #["verify-host", "--v1", toString (Address.admissionHash changedRaw), logical.toString,
+      "--statement-file", tampered.toString] 3 "commitments differ from actual admitted artifact"
+    for invalid in [unbound, thin] do
+      discard <| callIxck (verify.set! 3 invalid.toString) 3 ""
+    IO.FS.writeBinFile tampered (raw.set! 4 2)
+    discard <| callIxck #["verify-host", "--v1", toString (Address.admissionHash (raw.set! 4 2)), logical.toString,
+      "--statement-file", tampered.toString] 3 "unsupported version"
+    -- Fail-closed Red-Team B3: exit-9 `tier` runs MUST NOT write `--host-out` or emit
+    -- `"host admission statement:"`.
+    let tierOut ← callIx #["check", "kernel", tier.toString, "--host-out", unused.toString,
+      "--host-v1", "--anon"] _root_.Ix.Cli.CheckLeanCmd.exitTier "host statement output suppressed"
+    ensure (!(← unused.pathExists)) "exit-9 tier run persisted a host statement (--host-v1)"
+    ensure (!tierOut.stdout.contains "host admission statement:")
+      s!"exit-9 tier run emitted host admission statement (--host-v1):\n{tierOut.stdout}"
+    let tierLine := s!"tier axiom {unsafeAddress}"
+    ensure (tierOut.stdout.contains tierLine)
+      s!"exit-9 tier run omitted the unsafe axiom address:\n{tierOut.stdout}"
+    -- `verify-host --v1` still replays a pre-existing tiered v1 statement with exit 9 and tamper controls.
+    let ⟨tierStmt, _⟩ ← IO.ofExcept
+      ((_root_.Ix.HostAdmission.certify tierArtifact _root_.Ix.Cli.CheckLeanCmd.artifactLimits).mapError toString)
+    let tierRaw ← IO.ofExcept tierStmt.bytes
+    IO.FS.writeBinFile statement tierRaw
+    let tierAddr := Address.admissionHash tierRaw
+    let tierVerify := #["verify-host", "--v1", toString tierAddr, tier.toString, "--statement-file", statement.toString]
+    let tierReplay ← callIxck tierVerify _root_.Ix.Cli.CheckLeanCmd.exitTier "tier constants typed only"
+    ensure (tierReplay.stdout.contains "published names not compared") "tier replay omitted its name policy"
+    ensure (tierReplay.stdout.contains tierLine) "tier replay omitted the unsafe axiom address"
+    let _ ← callIxck (tierVerify.set! 2 (toString (Address.admissionHash "wrong address".toUTF8)))
+      3 "stored bytes do not match their address"
+    let tierChanged := { tierStmt with bindingHash := Address.admissionHash "different binding".toUTF8 }
+    let tierChangedRaw ← IO.ofExcept tierChanged.bytes
+    IO.FS.writeBinFile tampered tierChangedRaw
+    let _ ← callIxck #["verify-host", "--v1", toString (Address.admissionHash tierChangedRaw), tier.toString,
+      "--statement-file", tampered.toString] 3 "commitments differ from actual admitted artifact"
+    for invalid in [unbound, thin] do
+      discard <| callIxck (tierVerify.set! 3 invalid.toString) 3 ""
+    IO.FS.writeBinFile tampered (tierRaw.set! 4 2)
+    discard <| callIxck #["verify-host", "--v1", toString (Address.admissionHash (tierRaw.set! 4 2)), tier.toString,
+      "--statement-file", tampered.toString] 3 "unsupported version"
     for flags in [#["--consts", "Nat.div"], #["--max", "1"]] do
       let _ ← callIx (#["check", "kernel", logical.toString, "--host-out", unused.toString] ++ flags)
         2 "requires a complete bound artifact check"
@@ -318,19 +343,44 @@ private def checks : IO Nat := do
     ensure (allowedReplay.stdout.contains released && allowedReplay.stdout.contains truePinned &&
         allowedReplay.stdout.contains "replayed")
       s!"verify-host under the flag did not describe RolePins.trustAnchors\n{allowedReplay.stdout}"
-    let _ ← callIxck #["verify-host", "bad-address", logical.toString] 2 "64 hexadecimal characters"
+    let _ ← callIxck #["verify-host", "bad-address", logical.toString] 2 "128 hexadecimal characters"
     let _ ← callIxck #["verify-host", toString falseAddress, logical.toString,
       "--statement-file", (dir / "missing").toString] 1 ""
     let ixckHelp ← callIxck #["--help"] 0 "verify-host"
     ensure (ixckHelp.stdout.contains "check") s!"ixck --help omitted `check`:\n{ixckHelp.stdout}"
-    -- These changes preserve the kernel reading but change the address.
-    -- V1 (`--host-v1`) accepts both records. V2 (default) must decline issuance for separate reasons.
+    -- Fail-closed Red-Team B3 on tier twins (`unsafeAxiom` -> exit 9): neither `--host-v1` nor
+    -- default v2 writes `--host-out` or emits `"host admission statement:"`.
     let extraSlot := { unsafeAxiom with sharing := #[.ref 0 #[]] }
     let noBinders := { unsafeAxiom with info := .axio ⟨true, 0, .all (.ref 0 #[]) (.ref 0 #[])⟩ }
     ensure (noBinders.bindersCanonical && !noBinders.bindersComplete)
       "expected a canonical but incomplete binder section"
-    for (twin, reason) in [(extraSlot, "requires canonical sharing"),
-        (noBinders, "requires complete canonical binder and mode data")] do
+    for twin in [extraSlot, noBinders] do
+      let twinAddress := Address.admissionHash (Ixon.serConstant twin)
+      let twinEnv := { artifact with
+        consts := artifact.consts.insert twinAddress (Ixon.LazyConstant.ofConstant twin)
+        main := some twinAddress }
+      let twinPath := dir / s!"{twinAddress}.ixe"
+      IO.FS.writeBinFile twinPath (← IO.ofExcept (Ixon.serEnv twinEnv))
+      for hostFlags in [#["--host-v1"], #[]] do
+        let twinOut ← callIxck (#["check", twinPath.toString, "--host-out", unused.toString] ++ hostFlags)
+          _root_.Ix.Cli.CheckLeanCmd.exitTier "host statement output suppressed"
+        ensure (!(← unused.pathExists))
+          s!"exit-9 tier twin run persisted a host statement with flags {hostFlags}"
+        ensure (!twinOut.stdout.contains "host admission statement:")
+          s!"exit-9 tier twin run emitted host admission statement with flags {hostFlags}:\n{twinOut.stdout}"
+    -- Logical twins (exit 0 under `--host-v1`): V2 (default) still declines issuance for
+    -- non-canonical sharing and incomplete binder data without writing `--host-out`.
+    let extraSlotLogical : Ixon.Constant := {
+      info := .defn { kind := .defn, safety := .safe, lvls := 0, typ := .sort 0, value := .ref 0 #[] }
+      sharing := #[.ref 0 #[]], refs := #[falseAddress], univs := #[.zero], binders := #[] }
+    let noBindersLogical : Ixon.Constant := {
+      info := .defn { kind := .thm, safety := .safe, lvls := 0
+                      typ := .all (.ref 0 #[]) (.ref 0 #[]), value := .lam (.ref 0 #[]) (.var 0) }
+      sharing := #[], refs := #[falseAddress], univs := #[], binders := #[] }
+    ensure (noBindersLogical.bindersCanonical && !noBindersLogical.bindersComplete)
+      "expected a canonical but incomplete logical binder section"
+    for (twin, reason) in [(extraSlotLogical, "requires canonical sharing"),
+        (noBindersLogical, "requires complete canonical binder and mode data")] do
       let twinAddress := Address.admissionHash (Ixon.serConstant twin)
       let twinEnv := { artifact with
         consts := artifact.consts.insert twinAddress (Ixon.LazyConstant.ofConstant twin)
@@ -338,7 +388,7 @@ private def checks : IO Nat := do
       let twinPath := dir / s!"{twinAddress}.ixe"
       IO.FS.writeBinFile twinPath (← IO.ofExcept (Ixon.serEnv twinEnv))
       let _ ← callIxck #["check", twinPath.toString, "--host-out", statement.toString, "--host-v1"]
-        _root_.Ix.Cli.CheckLeanCmd.exitTier "host admission statement:"
+        0 "host admission statement:"
       let _ ← callIxck #["check", twinPath.toString, "--host-out", unused.toString] 3 reason
       ensure (!(← unused.pathExists)) s!"default v2 issued a receipt despite {reason}"
     -- Default `ixck check --host-out` issues IXHC v2, and default `ixck verify-host` replays IXHC v2.
@@ -353,22 +403,47 @@ private def checks : IO Nat := do
       "--statement-file", ixckStmt.toString] 0 "logical admission replayed"
     let _ ← callIxck #["verify-host", toString ixckAddrV1, logical.toString,
       "--statement-file", ixckStmt.toString] 3 "v2 version"
-    for (path, expected) in [(logical, (0 : UInt32)), (tier, 9)] do
-      let v2Check ← callIxck #["check", path.toString, "--host-out", ixckStmt.toString,
-        "--workers", "2"] expected "IXHC v2, checker build"
-      let raw ← IO.FS.readBinFile ixckStmt
-      let addr := Address.admissionHash raw
-      ensure (v2Check.stdout.contains (toString addr)) "v2 address differs from bytes"
-      let verify := #["verify-host", toString addr, path.toString, "--statement-file", ixckStmt.toString]
-      let _ ← callIxck (verify ++ #["--v1"]) 3 "unsupported version"
-      let v2Replay ← callIxck (verify ++ #["--workers", "2"]) expected "admission replayed"
-      if path == tier then
-        let warning := s!"WARNING main {unsafeAddress} belongs to the typing tier"
-        ensure (v2Check.stdout.contains warning && v2Replay.stdout.contains warning)
-          "v2 omitted the main partition warning"
-      let _ ← callIxck (verify ++ #["--workers", "3"]) 3 "limits or pin policy differs"
-      discard <| callIxck (verify ++ #["--workers", "2", "--allow-custom-literal-support"])
-        3 "limits or pin policy differs"
+    let v2Check ← callIxck #["check", logical.toString, "--host-out", ixckStmt.toString,
+      "--workers", "2"] 0 "IXHC v2, checker build"
+    ensure (v2Check.stdout.contains "host admission statement:")
+      s!"exit-0 v2 check omitted host admission statement:\n{v2Check.stdout}"
+    let rawV2 ← IO.FS.readBinFile ixckStmt
+    let addrV2 := Address.admissionHash rawV2
+    ensure (v2Check.stdout.contains (toString addrV2)) "v2 address differs from bytes"
+    let verifyV2 := #["verify-host", toString addrV2, logical.toString, "--statement-file", ixckStmt.toString]
+    let _ ← callIxck (verifyV2 ++ #["--v1"]) 3 "unsupported version"
+    let _ ← callIxck (verifyV2 ++ #["--workers", "2"]) 0 "admission replayed"
+    let _ ← callIxck (verifyV2 ++ #["--workers", "3"]) 3 "limits or pin policy differs"
+    discard <| callIxck (verifyV2 ++ #["--workers", "2", "--allow-custom-literal-support"])
+      3 "limits or pin policy differs"
+    -- Fail-closed Red-Team B3 on default v2 `tier` (exit 9): MUST NOT write `--host-out` or emit
+    -- `"host admission statement:"`.
+    let v2TierCheck ← callIxck #["check", tier.toString, "--host-out", unused.toString,
+      "--workers", "2"] _root_.Ix.Cli.CheckLeanCmd.exitTier "host statement output suppressed"
+    ensure (!(← unused.pathExists)) "exit-9 tier run persisted a host statement (default v2)"
+    ensure (!v2TierCheck.stdout.contains "host admission statement:")
+      s!"exit-9 tier run emitted host admission statement (default v2):\n{v2TierCheck.stdout}"
+    ensure (!v2TierCheck.stdout.contains "IXHC v2, checker build")
+      s!"exit-9 tier run emitted IXHC v2 framing header:\n{v2TierCheck.stdout}"
+    let warning := s!"WARNING main {unsafeAddress} belongs to the typing tier"
+    ensure (v2TierCheck.stdout.contains warning)
+      s!"exit-9 tier run omitted the main partition warning:\n{v2TierCheck.stdout}"
+    -- `ixck verify-host` still replays a pre-existing v2 tiered receipt with exit 9 and tamper controls.
+    let ixckBuildId := Address.admissionHash (← IO.FS.readBinFile ixck)
+    let tierLimitsV2 := { _root_.Ix.Cli.CheckLeanCmd.artifactLimits with workers := some 2 }
+    let (tierRawV2, _) ← IO.ofExcept
+      ((_root_.Ix.HostAdmission.V2.issue ixckBuildId tierArtifact tierLimitsV2).mapError toString)
+    IO.FS.writeBinFile ixckStmt tierRawV2
+    let tierAddrV2 := Address.admissionHash tierRawV2
+    let tierVerifyV2 := #["verify-host", toString tierAddrV2, tier.toString, "--statement-file", ixckStmt.toString]
+    let _ ← callIxck (tierVerifyV2 ++ #["--v1"]) 3 "unsupported version"
+    let v2TierReplay ← callIxck (tierVerifyV2 ++ #["--workers", "2"]) _root_.Ix.Cli.CheckLeanCmd.exitTier
+      "admission replayed"
+    ensure (v2TierReplay.stdout.contains warning)
+      s!"v2 tier replay omitted the main partition warning:\n{v2TierReplay.stdout}"
+    let _ ← callIxck (tierVerifyV2 ++ #["--workers", "3"]) 3 "limits or pin policy differs"
+    discard <| callIxck (tierVerifyV2 ++ #["--workers", "2", "--allow-custom-literal-support"])
+      3 "limits or pin policy differs"
     let count ← calls.get
     IO.println s!"host admission CLI: {count} process controls passed"
     return count

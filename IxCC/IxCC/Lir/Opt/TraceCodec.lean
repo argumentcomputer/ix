@@ -230,6 +230,7 @@ def putStep : Step → Put
     let out := putBits in1 (putNat t1 out)
     putBits in2 (putOption (putPair putNat putNat) t2? out)
   | .check fi pt pl => fun out => putPlanCode pl (putFuncPatch pt (putNat fi (putByte 10 out)))
+  | .relabel fi perm => fun out => putList putNat perm (putNat fi (putByte 11 out))
 
 /-- Encode a trace, format tag first. -/
 def encode (t : Trace) : ByteArray :=
@@ -520,6 +521,7 @@ def getStep : Dec Step := do
     let (in1, t2?, in2) := ((← getBits), (← getOption (getPair getNat getNat)), (← getBits))
     pure (.sinkLoad fi b pos x w ext addr t1 in1 t2? in2)
   | 10 => return .check (← getNat) (← getFuncPatch) (← getPlanCode)
+  | 11 => return .relabel (← getNat) (← getList getNat)
   | _ => fail
 
 /-- The format tag's bytes, compared one by one. -/

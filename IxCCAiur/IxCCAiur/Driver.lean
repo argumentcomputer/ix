@@ -2150,7 +2150,7 @@ def compilePackage (l : Linked)
     (logBlowup : Nat := 2) : Except String Compiled := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
-      config degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      config degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v7ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let execution ← l.prepared.exportExecutionFromInlined cp.program cp.typechecked
   let chips := artifact.system.chips.map fun c =>
@@ -2181,7 +2181,7 @@ def chipStats (l : Linked) (config : Aiur.Optimized.Config := {})
   let compiled ←
     if degreeBudget then
       (·.artifact) <$> Aiur.Optimized.DegreeBudget.compileQuotientAware l.prepared logBlowup config
-        Aiur.Optimized.DegreeBudget.v6ExtDegree false
+        Aiur.Optimized.DegreeBudget.v7ExtDegree false
     else
       l.prepared.compileOptimized config
   return chipSummaryOf compiled
@@ -6682,7 +6682,7 @@ def compileTypedPackage (l : TypedLinked)
     (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
-      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v7ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let execution ← l.prepared.exportExecutionFromInlined cp.program cp.typechecked
   let chips := artifact.system.chips.map fun c =>
@@ -6776,7 +6776,7 @@ one line: chips, raw, stage-1 and stage-2 columns, the weighted column cost
 degree above three. A report line; it decides nothing. -/
 def budgetLine {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
     (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat)
-    (extDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : String :=
+    (extDegree : Nat := Aiur.Optimized.DegreeBudget.v7ExtDegree) : String :=
   let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup extDegree
   let over3 := (rep.chips.filter fun c => c.userMaxDegree > 3).length
   s!"chips {system.chips.length}, raw columns {rep.totalRawCols}, stage-1 columns \
@@ -6805,7 +6805,7 @@ def compileTypedPackageIO (l : TypedLinked)
   let t0 ← IO.monoMsNow
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
-      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v7ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let t2 ← IO.monoMsNow
   IO.println s!"budget (per-chip degrees): {budgetLine artifact.system chosenMaxDegree logBlowup}"
@@ -7015,7 +7015,7 @@ def compileAndExportCertifiedTracePlan (l : TypedLinked)
     Except String (Aiur.Optimized.ModulesArtifact l.prepared × Aiur.Execution.Export F × ByteArray × Nat) := do
   let (modArt, replays, chosenMaxDegree) ←
     Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
-      true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      true logBlowup Aiur.Optimized.DegreeBudget.v7ExtDegree false
   let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize logBlowup
   return (modArt, execution, trace, chosenMaxDegree)
 
@@ -7260,7 +7260,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroupColdRows : Nat := 64)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
     (autoGroupProfile : AutoGroupProfile := {})
-    (degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v6ExtDegree) : IO Compiled := do
+    (degreeExtDegree : Nat := Aiur.Optimized.DegreeBudget.v7ExtDegree) : IO Compiled := do
   match maxDegree? with
   | none =>
     let t0 ← IO.monoMsNow
@@ -7378,7 +7378,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       | .error e =>
         throw (IO.userError s!"certified: maxDegree {d}: compile failed: {e} ({(← IO.monoMsNow) - s0}ms)")
       | .ok artifact =>
-        IO.println s!"certified: maxDegree {d}: {budgetLine artifact.system d logBlowup} \
+        IO.println s!"certified: maxDegree {d}: {budgetLine artifact.system d logBlowup degreeExtDegree} \
           ({(← IO.monoMsNow) - s0}ms)"
         pure artifact
     let chosenMaxDegree := artifact.config.maxDegree
@@ -7573,7 +7573,7 @@ explicit `--group-plan`, export trace plan (wide v3 for 256-bit primes, narrow v
   unless world.ok do
     throw s!"world check failed for entry {entry} over prime modulus {p}"
   let isWide := p ≥ 2 ^ 64
-  let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v6ExtDegree
+  let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v7ExtDegree
   let cp ←
     Aiur.Trace.compileAndReplayPar prepared.environment.source prepared.entries
       sched.aiurConfig degreeBudget logBlowup extDeg false
@@ -7684,7 +7684,7 @@ def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
     Except String (List (String × Nat × Nat × Nat)) := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
-      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v7ExtDegree false
   return cp.artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
 
@@ -7703,7 +7703,7 @@ def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
     | none => qualified (entryName entryIdx)
   let prepared ← Aiur.Modules.prepare prog [entry]
   let isWide := p ≥ 2 ^ 64
-  let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v6ExtDegree
+  let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v7ExtDegree
   let cp ←
     Aiur.Trace.compileAndReplayPar prepared.environment.source prepared.entries
       sched.aiurConfig degreeBudget logBlowup extDeg false

@@ -19,9 +19,10 @@ Provides TWO clearly separated layers of `Cryptix.CertiWHIR` terminal verificati
    For the shipped production bound Option D2 `v2` verifier (`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes`
    over `Ix.Cert.Whir.EnvelopeV2` and `Cryptix.CertiWHIR.Hop4Air`, enforcing `< 512,000 B` for Transparent `F9 04`
    and `< 560,000 B` / `< 550 KiB` at Option A `m_4 = 23` for ZOOK MSB ZK `F9 05`), Section 5 re-exports the
-   executed end-to-end soundness, `safe256` 9-config schedule soundness, Boundary 1 + Boundary 2A `Hop 4 → Hop 3`
-   composition, 128-bit PQ QROM-Q1 forgery bounds, and Option A `m_4 = 23` full-view HVZK theorems directly from
-   `Ix.Cert.Whir.BoundVerifierSound`.
+   executed end-to-end soundness, `safe256` 9-config schedule & `checkDagPushSafe` soundness (ZERO `¬ WhirVerDagPushOk`),
+   Boundary 1 + Boundary 2A `Hop 4 → Hop 3` composition, live `F9 05` `verifyWhirZkWithWeightWith` Option A `m=23`
+   128-bit PQ QROM-Q1 forgery bounds, `hwLo`-free shipped unindexed-leaf (`UnindexedSaltedAns`) HVZK theorems, and
+   `Hop 2.5` inner-claim digest binding directly from `Ix.Cert.Whir.BoundVerifierSound` and `WhirExt5Sound`.
 
 1. **Standalone `m=20` PCS Verifier Entry Points (`verifyEp1WhirZkTerminal`, `verifyEp1WhirTransparentTerminal`):**
    Enforces exact `Ix 0.6.0` framing (`[0xF9, 0x05, 0x00, 0x06]` / `[0xF9, 0x04, 0x00, 0x06]`),
@@ -560,12 +561,13 @@ def forgeP011Attack (p : WhirParams) (evalPoint targets : Array GoldilocksExt5)
 
 -- Executable checks migrated to `Tests/Ix/FormalProdGuards.lean` (`Ep1WhirTerminalChecks`).
 
-/-! ## 5. Shipped Bound Option D2 (`m=23`/`m=24`, `F9 04`/`F9 05`) Verifier Corollaries (`BoundVerifierSound`)
+/-! ## 5. Shipped Bound Option D2 (`m=23`/`m=24`, `F9 04`/`F9 05`) Verifier Corollaries (`BoundVerifierSound` & `WhirExt5Sound`)
 
 Theorems below cover the **shipped production Option D2 `v2` (`WHIR-in-WHIR`)** verifier
-`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`m_4 = 23` Option A transparent & ZK,
-and Path I `m = 24` transparent; `< 512,000 B` `F9 04`, `< 560,000 B` `F9 05`), composing
-directly with `Ix.Cert.Whir.BoundVerifierSound`! -/
+`Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`m_4 = 23` Option A transparent &
+live `F9 05` `verifyWhirZkWithWeightWith` ZK, and Path I `m = 24` transparent; `< 512,000 B`
+`F9 04`, `< 560,000 B` `F9 05`), composing directly with `Ix.Cert.Whir.BoundVerifierSound` and
+Wave H3a's Option A `m=23` `WhirExt5Sound` theorems! -/
 
 /-- **Option D2 `safe256` 9-Config Production Schedule Soundness Corollary:**
 Every `(viaM24Bridge, Hop3Tier, Hop4Preset)` production schedule in
@@ -574,17 +576,25 @@ ZERO `NoLeafAlias` hypothesis (`Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerC
 abbrev ep1WhirOptionD2_safe256_schedule_sound :=
   Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerConfigs_safe256_schedule_sound
 
+/-- **Option D2 9-Config `checkDagPushSafe` Corollary (Zero `¬ WhirVerDagPushOk`):**
+Every production `prodWhirVerConfigFor` schedule passes the 1-pass PCC `OP_CH_DAG_PUSH` safety
+& single-assignment disjointness verifier (`Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerConfigs_dagPushSafe`). -/
+abbrev ep1WhirOptionD2_dagPushSafe :=
+  @Ix.Cert.Whir.BoundVerifierSound.all_prodWhirVerConfigs_dagPushSafe
+
 /-- **Option D2 Transparent (`F9 04`, `m=23`/`m=24`, `< 512,000 B`) Executed Soundness Corollary:**
 Composes shipped `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`hdr.zk = false`)
 with pinned Option 1A VK + canonical claim binding, `WhirVerConfig.isValid`, `phaseTableWellFormed`,
 `Hop4Air.verifyBoundHop4TransparentForWhirVerWith = true`, non-WHIR `< 2^-256` dominance,
-Boundary 1/2A `Hop 4 → Hop 3` reduction, and 128-bit PQ QROM-Q1 bound `≤ ((Q + Nv) / 2^128)^2 < 1`. -/
+Boundary 1/2A `Hop 4 → Hop 3` reduction (ZERO `¬ WhirVerDagPushOk`), and 128-bit PQ QROM-Q1 bound
+`≤ ((Q + Nv) / 2^128)^2 < 1`. -/
 abbrev ep1WhirOptionD2_transparent_sound :=
   @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound
 
 /-- **Option D2 Direct QROM Transparent `Hop 4 → Hop 3` Composition Corollary:**
 Composes `BoundVerifier.verifyBoundWhirEnvelopeV2With (qromWhirVerHop4Backend D 5)` directly with
-`TraceExtract.hop4_transparent_qrom_implies_verifyBoundHop3Transparent` across all 3 `Hop3Tier` tables. -/
+`TraceExtract.prod_hop4_transparent_qrom_implies_verifyBoundHop3Transparent` across all 3 `Hop3Tier` tables
+(ZERO `¬ WhirVerDagPushOk`). -/
 abbrev ep1WhirOptionD2_qrom_transparent_implies_hop3 :=
   @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2With_qrom_transparent_implies_hop3
 
@@ -592,22 +602,53 @@ abbrev ep1WhirOptionD2_qrom_transparent_implies_hop3 :=
 Composes shipped `Ix.Cert.Whir.BoundVerifier.verifyBoundWhirEnvelopeV2Bytes` (`hdr.zk = true`)
 with pinned Option 1A VK + canonical claim binding, `WhirVerConfig.isValid`, `phaseTableWellFormed`,
 `Hop4Air.verifyBoundHop4ZkForWhirVerWith = true`, non-WHIR `< 2^-256` dominance, Boundary 1/2A
-direct (`Hop 4 → Hop 3`) & bridged (`Hop 4b → Hop 4a`) reduction, and 128-bit PQ QROM-Q1 bound
-`≤ ((Q + Nv) / 2^128)^2 < 1`. -/
+direct (`Hop 4 → Hop 3`) & bridged (`Hop 4b → Hop 4a`) reduction (ZERO `¬ WhirVerDagPushOk`),
+and live `F9 05` `WhirForgeZkWithWeightGen` 128-bit PQ QROM-Q1 bound `≤ ((Q + Nv) / 2^128)^2 < 1`
+via `TraceExtract.prod_hop4_m23_zk_qrom_128_end_to_end_soundness`. -/
 abbrev ep1WhirOptionD2_zk_sound :=
   @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound
 
-/-- **Option D2 Hiding ZK (`F9 05`, Option A `m=23`, `64 B` Salt) Full-View HVZK Corollary:**
-Composes accepted `F9 05` `verifyBoundWhirEnvelopeV2Bytes` directly with exact `tvDist = 0`,
-`1/|Fp^5| ≤ 1/2^319`, `41/|Fp^5| ≤ 1/2^314`, and `64 B`-salt Merkle hiding `≤ 1/2^355` on `L_0 = 2^29`. -/
+/-- **Option D2 Hiding ZK (`F9 05`, Option A `m=23`, `64 B` Salt, `msbCoord ≠ 0`) `hwLo`-Free Unindexed HVZK Corollary:**
+Composes accepted `F9 05` `verifyBoundWhirEnvelopeV2Bytes` directly with Wave H3a's `hwLo`-free
+unindexed-leaf (`UnindexedSaltedAns`) `verifyWhirZkWithWeightWith` HVZK: exact `tvDist = 0` on
+`SuffixKerSurj`, bad-`evalPoint` & expected algebraic `tvDist ≤ 1/2^315`, `1/|Fp^5| ≤ 1/2^319`,
+and shipped unindexed `64 B`-salt Merkle hiding `≤ 1/2^354` on `L_0 = 2^29`. -/
 abbrev ep1WhirOptionD2_zk_hvzk :=
   @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk
 
+/-- **Option D2 Hiding ZK (`F9 05`, Option A `m=23`, `64 B` Salt, `msbCoord = 0`) `hwLo`-Free Unindexed HVZK Corollary:**
+Unconditional exact algebraic `tvDist = 0` + shipped unindexed `64 B`-salt Merkle hiding `≤ 1/2^354`. -/
+abbrev ep1WhirOptionD2_zk_msbZero_hvzk :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_msbZero_hvzk
+
 /-- **Option D2 Bridged QROM ZK (`Hop 4b ZK → Hop 4a m=24 Trans → Hop 3`) Composition Corollary:**
 Composes `BoundVerifier.verifyBoundWhirEnvelopeV2With (qromWhirVerHop4Backend D 5)` (`viaM24Bridge = true`)
-directly with `TraceExtract.hop4_bridge_zk_qrom_implies_verifyTransparentMulti` across all 6 bridged schedules. -/
+directly with `TraceExtract.prod_hop4_bridge_zk_qrom_implies_verifyTransparentMulti` across all 6 bridged
+schedules (live `WhirForgeZkWithWeightGen`, ZERO `¬ WhirVerDagPushOk`). -/
 abbrev ep1WhirOptionD2_qrom_bridge_zk_implies_hop3 :=
   @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2With_qrom_bridge_zk_implies_hop3
+
+/-- **Option D2 `Hop 2.5` Executed Inner-Claim Digest Binding Corollary:**
+Composes `BoundVerifier.hop25NarrowClaimsBytes` bit-for-bit `u32`-word packing & digest injectivity
+with `verifyBoundWhirEnvelopeV2Bytes` Option 1A VK pinning and `claimDigest64` binding. -/
+abbrev ep1WhirOptionD2_hop25_binds_innerClaimDigest :=
+  @Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest
+
+/-- Direct Option A (`m_4 = 23`) `v7-J` live `F9 05` `verifyWhirZkWithWeightWith` QROM-128 capstone. -/
+abbrev ep1WhirOptionD2_m23_v7J_zk_with_weight_qrom128 :=
+  @Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128
+
+/-- Direct Option A (`m_4 = 23`) `CDHZ25` live `F9 05` `verifyWhirZkWithWeightWith` QROM-128 capstone. -/
+abbrev ep1WhirOptionD2_m23_cdhz25_zk_with_weight_qrom128 :=
+  @Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_cdhz25_m23_zk_with_weight_128
+
+/-- Direct Option A (`m_4 = 23`) `v7-J` live `F9 05` `verifyWhirZkWithWeightWith` `hwLo`-free unindexed HVZK. -/
+abbrev ep1WhirOptionD2_m23_v7J_zk_with_weight_hvzk :=
+  @Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23
+
+/-- Direct Option A (`m_4 = 23`) `CDHZ25` live `F9 05` `verifyWhirZkWithWeightWith` `hwLo`-free unindexed HVZK. -/
+abbrev ep1WhirOptionD2_m23_cdhz25_zk_with_weight_hvzk :=
+  @Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_whir_zk_with_weight_unindexed_hvzk_hop4_cdhz25_m23
 
 /-! ## Strict Axiom Fences -/
 
@@ -667,6 +708,10 @@ abbrev ep1WhirOptionD2_qrom_bridge_zk_implies_hop3 :=
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirOptionD2_safe256_schedule_sound
 
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_dagPushSafe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_dagPushSafe
+
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_transparent_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirOptionD2_transparent_sound
@@ -683,8 +728,32 @@ abbrev ep1WhirOptionD2_qrom_bridge_zk_implies_hop3 :=
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirOptionD2_zk_hvzk
 
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_zk_msbZero_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_zk_msbZero_hvzk
+
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_qrom_bridge_zk_implies_hop3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ep1WhirOptionD2_qrom_bridge_zk_implies_hop3
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_hop25_binds_innerClaimDigest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_hop25_binds_innerClaimDigest
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_m23_v7J_zk_with_weight_qrom128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_m23_v7J_zk_with_weight_qrom128
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_m23_cdhz25_zk_with_weight_qrom128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_m23_cdhz25_zk_with_weight_qrom128
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_m23_v7J_zk_with_weight_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_m23_v7J_zk_with_weight_hvzk
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirOptionD2_m23_cdhz25_zk_with_weight_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ep1WhirOptionD2_m23_cdhz25_zk_with_weight_hvzk
 
 end Ix.Cert.MultiStark.Ep1WhirTerminal

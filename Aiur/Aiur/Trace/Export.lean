@@ -1114,7 +1114,7 @@ budgeting (`DegreeBudget.layOutQuotientAwareWithReplay`). Certified by
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
     (logBlowup : Nat := 2)
-    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (extDegree : Nat := DegreeBudget.v7ExtDegree)
     (isZk : Bool := false) :
     Except String (CompiledPar F) := do
   let effectiveMaxDeg :=
@@ -1268,7 +1268,7 @@ lays out each chip via either fixed `config` or per-chip
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
     (logBlowup : Nat := 2)
-    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (extDegree : Nat := DegreeBudget.v7ExtDegree)
     (isZk : Bool := false) :
     Except String (CompiledPar F) := do
   let specialized ← Generic.specialize source entries
@@ -1307,7 +1307,7 @@ theorem compileAndReplayPar_valid [Field F] [DecidableEq F]
     (config : Config := {})
     (perChipDegreeBudget : Bool := true)
     (logBlowup : Nat := 2)
-    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (extDegree : Nat := DegreeBudget.v7ExtDegree)
     (isZk : Bool := false) :
     Except String (ModulesArtifact prepared × List (Except String (Replay F)) × Nat) := do
   let specialized ← Generic.specialize prepared.environment.source prepared.entries
@@ -1331,7 +1331,7 @@ LPT layout/replay, deduplication, or degree-bound checking. -/
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
     (logBlowup : Nat := 2)
-    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (extDegree : Nat := DegreeBudget.v7ExtDegree)
     (isZk : Bool := false) :
     IO (CompiledPar F) := do
   let t0 ← IO.monoMsNow
@@ -1384,20 +1384,6 @@ def decodeVectorization (bytes : ByteArray) : Except String (List (String × Nat
       let lanes ← Ixon.getNat
       return (name, lanes)
     return entries.toList) bytes
-
-/-- Standalone certified horizontal vectorization overlay (`IXAIURV\0`), analogous to
-`exportGroups` (`IXAIURG\0`): pairs with an existing `planVersion = 3` package to enable
-`K`-lane horizontal vectorization on certified ungrouped single chips without altering default
-package bytes. Fails closed unless `vplan.checkValid` and Protocol v6 `u16` width bounds hold. -/
-def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
-    {id : String → Except String Nat}
-    (vplan : Vectorize.VectorizedPlan source id) : Except String ByteArray := do
-  unless vplan.checkValidLanesCapped do
-    throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
-  for e in vplan.entries do
-    unless e.lanes * (e.orig.numVars + 2) < 65536 do
-      throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
-  encodeVectorizationEntries (vplan.entries.map fun e => (e.orig.name, e.lanes))
 
 /-- Serialize a format-v4 trace section carrying certified horizontal vectorization entries
 immediately after `list(group)`. -/
@@ -1475,13 +1461,13 @@ private def singletonVecBeatsC2 [Field F] [DecidableEq F]
               decide (dec.vecFft < c2Fft)
 
 /-- Verifying-key `u16` wire-limit check for a vectorized entry `(orig, lanes)` at
-explicit STARK `(blowup, extDegree)` parameters (defaults `(4, 3)` for Protocol v6;
-pass `blowup := 8, extDegree := 5` for Protocol v7 `logBlowup = 3`, `ExtVal5`):
+explicit STARK `(blowup, extDegree)` parameters (defaults `(8, 5)` for Protocol v7
+`logBlowup = 3`, `ExtVal5`; pass `blowup := 4, extDegree := 3` for historical Protocol v6):
 enforces `mainWidth < 65536`, `nodes < 65536`, `constraints.length < 65536`,
 `lookups.length < 65536`, and `lookupGroupSize ≤ 255`. -/
 def vectorizedEntryWireLimitsOk [Field F] [DecidableEq F]
     (callableId : String → Nat) (orig : Circuit.Chip F) (lanes : Nat)
-    (blowup : Nat := 4) (extDegree : Nat := 3) : Bool :=
+    (blowup : Nat := 8) (extDegree : Nat := DegreeBudget.v7ExtDegree) : Bool :=
   let act := Activation.compile orig
   let rawMainWidth := orig.numVars + 2
   let predMainWidth := lanes * rawMainWidth
@@ -1501,31 +1487,58 @@ def vectorizedEntryWireLimitsOk [Field F] [DecidableEq F]
     decide (cc.lookupGroupSize ≤ 255)
 
 /-- Check `u16` wire limits across all vectorized entries in `vplan` at explicit STARK
-`(blowup, extDegree)` parameters (defaults `(4, 3)` for Protocol v6; pass `(8, 5)` for v7). -/
+`(blowup, extDegree)` parameters (defaults `(8, 5)` for Protocol v7; pass `(4, 3)` for v6). -/
 def vectorizedPlanWireLimitsOk [Field F] [DecidableEq F]
     {source : Circuit.System F} {id : String → Except String Nat}
     (callableId : String → Nat) (vplan : Vectorize.VectorizedPlan source id)
-    (blowup : Nat := 4) (extDegree : Nat := 3) : Bool :=
+    (blowup : Nat := 8) (extDegree : Nat := DegreeBudget.v7ExtDegree) : Bool :=
   vplan.entries.all fun e => vectorizedEntryWireLimitsOk callableId e.orig e.lanes blowup extDegree
 
 /-- Effective `(blowup, extDegree)` for single-chip `C2` profitability checks: uses explicit
-overrides when supplied, otherwise `autoVectorize`'s `(2^logBlowup, extDegree)`, otherwise `(4, 5)`. -/
+overrides when supplied, otherwise `autoVectorize`'s `(2^logBlowup, extDegree)`, otherwise
+`(4, DegreeBudget.v7ExtDegree)`. -/
 def effectiveC2Params (autoVectorize : Option Vectorize.VectorizeConfig)
     (blowup? extDegree? : Option Nat) : Nat × Nat :=
   let b := blowup?.getD (match autoVectorize with | some vcfg => 1 <<< vcfg.logBlowup | none => 4)
-  let d := extDegree?.getD (match autoVectorize with | some vcfg => vcfg.extDegree | none => 5)
+  let d := extDegree?.getD
+    (match autoVectorize with | some vcfg => vcfg.extDegree | none => DegreeBudget.v7ExtDegree)
   (b, d)
 
 /-- Effective `(blowup, extDegree)` for vectorized verifying-key `u16` wire-limit checks: uses
 explicit overrides when supplied, otherwise `autoVectorize`'s `(2^logBlowup, extDegree)`,
-otherwise Protocol v6 defaults `(4, 3)`. Supplying Protocol v7 `autoVectorize` (`logBlowup = 3`,
-`extDegree = 5`) or explicit `blowup? := some 8, extDegree? := some 5` checks wire limits at
-`(8, 5)` without silent v6 `(4, 3)` truncation. -/
+otherwise Protocol v7 defaults `(8, DegreeBudget.v7ExtDegree)` (`logBlowup = 3`, `ExtVal5`).
+Does not silently fall back to `v6ExtDegree := 3` when `extDegree? := none`; pass explicit
+`blowup? := some 4, extDegree? := some 3` for historical Protocol v6 checks. -/
 def effectiveWireParams (autoVectorize : Option Vectorize.VectorizeConfig)
     (blowup? extDegree? : Option Nat) : Nat × Nat :=
-  let b := blowup?.getD (match autoVectorize with | some vcfg => 1 <<< vcfg.logBlowup | none => 4)
-  let d := extDegree?.getD (match autoVectorize with | some vcfg => vcfg.extDegree | none => 3)
+  let b := blowup?.getD (match autoVectorize with | some vcfg => 1 <<< vcfg.logBlowup | none => 8)
+  let d := extDegree?.getD
+    (match autoVectorize with | some vcfg => vcfg.extDegree | none => DegreeBudget.v7ExtDegree)
   (b, d)
+
+/-- Standalone certified horizontal vectorization overlay (`IXAIURV\0`), analogous to
+`exportGroups` (`IXAIURG\0`): pairs with an existing `planVersion = 3` package to enable
+`K`-lane horizontal vectorization on certified ungrouped single chips without altering default
+package bytes. Fails closed unless `vplan.checkValidLanesCapped` and full verifying-key `u16`
+wire limits (`vectorizedPlanWireLimitsOk` at `effectiveWireParams none blowup? extDegree?`,
+defaulting to Protocol v7 `(8, 5)`) hold. -/
+def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (vplan : Vectorize.VectorizedPlan source id)
+    (callableId? : Option (String → Nat) := none)
+    (blowup? : Option Nat := none)
+    (extDegree? : Option Nat := none) : Except String ByteArray := do
+  unless vplan.checkValidLanesCapped do
+    throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
+  let callableId : String → Nat :=
+    callableId?.getD fun name =>
+      match id name with
+      | .ok n => n
+      | .error _ => 0
+  let (wireBlowup, wireExtDegree) := effectiveWireParams none blowup? extDegree?
+  unless vectorizedPlanWireLimitsOk callableId vplan wireBlowup wireExtDegree do
+    throw s!"vectorized circuit exceeds u16 wire limits at blowup={wireBlowup}, extDegree={wireExtDegree} (main_width/nodes/zeros/lookups < 65536, lookupGroupSize <= 255)"
+  encodeVectorizationEntries (vplan.entries.map fun e => (e.orig.name, e.lanes))
 
 /-- Resolve the requested explicit or auto-selected horizontal vectorization specs. -/
 def selectVectorizeSpecs [Field F] [DecidableEq F]
@@ -2160,6 +2173,42 @@ theorem exportTraceCoreWithVectorize_eq_exportPreparedPlanWithVectorize [Field F
     subst hmk
     rw [htr]
 
+/-- When `autoVectorize = none` and `extDegree? = none`, `effectiveWireParams` defaults to
+Protocol v7 `(8, DegreeBudget.v7ExtDegree)` (`ExtVal5`), never silently falling back to `3`. -/
+theorem effectiveWireParams_none_eq_v7 :
+    effectiveWireParams none none none = (8, DegreeBudget.v7ExtDegree) := rfl
+
+theorem effectiveWireParams_blowup_only_uses_v7_ext (b : Nat) :
+    effectiveWireParams none (some b) none = (b, DegreeBudget.v7ExtDegree) := rfl
+
+/-- Standalone vectorization overlay safety: whenever `exportVectorization` succeeds, both
+`vplan.checkValidLanesCapped` and full verifying-key `u16` wire limits
+(`vectorizedPlanWireLimitsOk`) at `effectiveWireParams none blowup? extDegree?` hold. -/
+theorem exportVectorization_safety [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    {vplan : Vectorize.VectorizedPlan source id}
+    {callableId? : Option (String → Nat)} {blowup? extDegree? : Option Nat}
+    {bytes : ByteArray}
+    (h : exportVectorization vplan callableId? blowup? extDegree? = .ok bytes) :
+    vplan.checkValidLanesCapped = true ∧
+    (let callableId : String → Nat :=
+       callableId?.getD fun name =>
+         match id name with
+         | .ok n => n
+         | .error _ => 0
+     let wp := effectiveWireParams none blowup? extDegree?
+     vectorizedPlanWireLimitsOk callableId vplan wp.1 wp.2 = true) := by
+  unfold exportVectorization at h
+  dsimp only at h
+  split at h
+  case isFalse => cases h
+  rename_i hvvalid
+  obtain ⟨_, _, h⟩ := except_bind_ok.mp h
+  split at h
+  case isFalse => cases h
+  rename_i hvwire
+  exact ⟨hvvalid, hvwire⟩
+
 end ExportSafetyTheorems
 
 section SelfTests
@@ -2199,6 +2248,10 @@ section SelfTests
   Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms exportTraceCoreWithVectorize_eq_exportPreparedPlanWithVectorize
+
+/-- info: 'Aiur.Trace.exportVectorization_safety' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportVectorization_safety
 
 end SelfTests
 

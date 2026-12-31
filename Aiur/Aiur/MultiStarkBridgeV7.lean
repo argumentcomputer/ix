@@ -78,9 +78,9 @@ def lowerVectorizedFullSystemWithPolicy {source : Circuit.System F}
     {id : String → Except String Nat}
     (callableId : String → Nat) (vplan : VectorizedPlan source id)
     (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
-    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksV7ExtDegree)
     (romLayout : RomLayout := .vectorized)
-    (isZk : Bool := false) (numQueries : Nat := 128)
+    (isZk : Bool := false) (numQueries : Nat := goldilocksV7NumQueries)
     (policy : LookupGroupPolicy := .friAware) :
     List (CompiledCircuit F) :=
   (lowerVectorizedPlanFunctionsOrdered callableId vplan ++
@@ -89,17 +89,80 @@ def lowerVectorizedFullSystemWithPolicy {source : Circuit.System F}
       (compileRetuneWithPolicy logBlowup extDegree isZk numQueries policy)
 
 /-- Protocol v7 specialization of `lowerVectorizedFullSystemWithPolicy`: quintic extension
-`goldilocksV7ExtDegree = 5`, zero-knowledge quotient degree (`isZk = true`), and FRI-aware
-lookup grouping (`.friAware`). -/
+`goldilocksV7ExtDegree = 5`, zero-knowledge quotient degree (`isZk = true`), CDHZ25 `lb=3`
+query floor `goldilocksV7NumQueries = 187`, and FRI-aware lookup grouping (`.friAware`). -/
 def lowerVectorizedFullSystemV7 {source : Circuit.System F}
     {id : String → Except String Nat}
     (callableId : String → Nat) (vplan : VectorizedPlan source id)
     (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
     (logBlowup : Nat := 3) (segmented : Bool := true)
-    (romLayout : RomLayout := .vectorized) (numQueries : Nat := 128) :
+    (romLayout : RomLayout := .vectorized) (numQueries : Nat := goldilocksV7NumQueries) :
     List (CompiledCircuit F) :=
   lowerVectorizedFullSystemWithPolicy callableId vplan fixedMaps romWidths logBlowup segmented
     goldilocksV7ExtDegree romLayout true numQueries .friAware
+
+/-- Fail-closed Protocol v7 horizontally vectorized full-system lowering: lowers via
+`lowerVectorizedFullSystemV7` (`goldilocksV7ExtDegree = 5`, `isZk = true`,
+`goldilocksV7NumQueries = 187`, `.friAware`) and rejects unless every lowered circuit satisfies
+`CompiledCircuit.v7Admitted logBlowup true`. -/
+def lowerVectorizedFullSystemV7Checked {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat := 3) (segmented : Bool := true)
+    (romLayout : RomLayout := .vectorized) (numQueries : Nat := goldilocksV7NumQueries) :
+    Except String (List (CompiledCircuit F)) :=
+  let cs := lowerVectorizedFullSystemV7 callableId vplan fixedMaps romWidths logBlowup segmented
+    romLayout numQueries
+  if v7SystemAdmitted cs logBlowup true then
+    .ok cs
+  else
+    .error s!"Protocol v7 admission rejected vectorized lowered circuit(s) at logBlowup={logBlowup}"
+
+theorem lowerVectorizedFullSystemV7Checked_ok_iff {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (romLayout : RomLayout) (numQueries : Nat)
+    (cs : List (CompiledCircuit F)) :
+    lowerVectorizedFullSystemV7Checked callableId vplan fixedMaps romWidths logBlowup segmented
+        romLayout numQueries = .ok cs ↔
+      cs = lowerVectorizedFullSystemV7 callableId vplan fixedMaps romWidths logBlowup segmented
+        romLayout numQueries ∧
+      ∀ c ∈ cs, c.v7Admitted logBlowup true = true := by
+  unfold lowerVectorizedFullSystemV7Checked v7SystemAdmitted
+  dsimp only
+  split_ifs with h
+  · rw [List.all_eq_true] at h
+    constructor
+    · intro hok; cases hok; exact ⟨rfl, h⟩
+    · rintro ⟨rfl, _⟩; rfl
+  · constructor
+    · intro hok; cases hok
+    · rintro ⟨rfl, hall⟩
+      exact absurd (List.all_eq_true.mpr hall) h
+
+/-- Every circuit emitted by `lowerVectorizedFullSystemV7` satisfies `v7Admitted logBlowup true`
+whenever every pre-retune compiled circuit input satisfies `v7Admitted logBlowup true`. -/
+theorem lowerVectorizedFullSystemV7_v7Admitted_of_inputs {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (vplan : VectorizedPlan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (romLayout : RomLayout) (numQueries : Nat)
+    (hinps : ∀ inp ∈ (lowerVectorizedPlanFunctionsOrdered callableId vplan ++
+        lowerFixedTables (F := F) fixedMaps logBlowup ++
+        lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout),
+      (compileCircuit inp goldilocksV7ExtDegree).v7Admitted logBlowup true = true) :
+    v7SystemAdmitted
+      (lowerVectorizedFullSystemV7 callableId vplan fixedMaps romWidths logBlowup segmented
+        romLayout numQueries)
+      logBlowup true = true := by
+  unfold v7SystemAdmitted lowerVectorizedFullSystemV7 lowerVectorizedFullSystemWithPolicy
+  rw [List.all_eq_true]
+  intro c hc
+  obtain ⟨inp, hinp, rfl⟩ := List.mem_map.mp hc
+  exact retuneWithPolicy_preserves_v7Admitted (compileCircuit inp goldilocksV7ExtDegree)
+    logBlowup goldilocksV7ExtDegree true numQueries .friAware (hinps inp hinp)
 
 theorem lowerVectorizedFullSystemWithPolicy_eq_map {source : Circuit.System F}
     {id : String → Except String Nat}
@@ -1584,6 +1647,106 @@ theorem lowerVectorizedFullSystemV7_stage2_checkDepthPlan_eval_segmented_bounded
     enablesOk acc accInitial accFinal hstage2 hclose hden hsep hnonroot hrowsBound hrowCap
     hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty
 
+/-- **Checked Protocol v7 Horizontally Vectorized Stage-2 → `EvalFnBounded` (Segmented Goldilocks):**
+Composes fail-closed `lowerVectorizedFullSystemV7Checked` (which enforces `v7Admitted logBlowup true`
+on every lowered circuit) directly with
+`lowerVectorizedFullSystemV7_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`. -/
+theorem lowerVectorizedFullSystemV7Checked_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+    {K : Type} [Field K] (embed : GF →+* K) (β γ : K)
+    {program : Aiur.Modules.Program GF}
+    (prepared : Aiur.Modules.Prepared program) (compiled : ModulesArtifact prepared)
+    (physical : Physical.Prepared compiled.circuit.artifact)
+    {cfg : Depth.Config} {id : String → Except String Nat}
+    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
+    (hvvalid : vplan.checkValid = true)
+    {measures : Depth.Structural.Plan}
+    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program cfg measures vplan.base = true)
+    {external : String}
+    {entry : Aiur.Modules.Selection program prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {args : List (SourceValue GF)} {result : Value GF}
+    {wires : List (WireValue GF)} {output : WireValue GF}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Circuit.Message GF}
+    (rooted : Depth.erase cfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (circuitNames vplan.base).Nodup)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (logBlowup : Nat) (romLayout : RomLayout) (numQueries : Nat)
+    (cs : List (CompiledCircuit GF))
+    (hchecked : lowerVectorizedFullSystemV7Checked callableId vplan fixedMaps romWidths logBlowup
+      true romLayout numQueries = .ok cs)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, DisjointIntervalsP modulus (ivlsOf w))
+    (traces : List (CircuitTrace GF))
+    (airOk : List.Forall₂ CircuitAirSatisfied cs traces)
+    (fixedValid : FixedTablesValid (Depth.system cfg physical.system) callableId
+      (lowerFixedTables (F := GF) fixedMaps logBlowup)
+      (vecTblTracesOf callableId vplan fixedMaps logBlowup traces))
+    (enablesOk : ∀ c ∈ allChips vplan.base, checkChipEnables c = true)
+    (acc : Nat → Nat → Nat → K) (accInitial accFinal : Nat → K)
+    (hstage2 : ∀ (i : Nat) (hi : i < cs.length),
+      CircuitStage2Satisfied embed β γ cs[i] (traces[i]'(airOk.length_eq.symm ▸ hi))
+        (acc i) (accInitial i) (accFinal i))
+    (hclose :
+      ((List.range cs.length).map fun i => accFinal i - accInitial i).sum +
+        (fingerprint β γ ((encode callableId root).map embed))⁻¹ +
+        ledgerLogUpSum embed β γ (memsegPreambleLedger romWidths ivlsOf) = 0)
+    (hden :
+      let L := Finsupp.mapDomain trimZeros
+        ((List.zipWith circuitLedger cs traces).sum +
+          Finsupp.single (encode callableId root) 1 +
+          memsegPreambleLedger romWidths ivlsOf)
+      ∀ k ∈ L.support, fingerprint β γ (k.map embed) ≠ 0)
+    (hsep :
+      let L := Finsupp.mapDomain trimZeros
+        ((List.zipWith circuitLedger cs traces).sum +
+          Finsupp.single (encode callableId root) 1 +
+          memsegPreambleLedger romWidths ivlsOf)
+      ∀ k ∈ L.support, ∀ k' ∈ L.support, k' ≠ k →
+        rlcEval γ (k'.map embed) ≠ rlcEval γ (k.map embed))
+    (hnonroot :
+      let L := Finsupp.mapDomain trimZeros
+        ((List.zipWith circuitLedger cs traces).sum +
+          Finsupp.single (encode callableId root) 1 +
+          memsegPreambleLedger romWidths ivlsOf)
+      let Q := logupClearedPoly L.support (fun k => rlcEval γ (k.map embed)) (fun k => embed (L k))
+      Q ≠ 0 → Q.eval β ≠ 0)
+    {rowCap : Nat} (hrowsBound : totalWeightedRows callableId vplan traces ≤ rowCap)
+    (hrowCap : rowCap ≤ maxBatchRows)
+    (hbudget : systemLookupBudget cs traces < modulus)
+    (hromCnt : List.Forall₂ (fun w tr => (extractRomEntries w romLayout tr).length + 1 < modulus)
+      romWidths (vecRomTracesOf callableId vplan fixedMaps logBlowup traces))
+    (hromWidths : ∀ w ∈ romWidths, w < modulus)
+    (hmemWidth : ∀ c ∈ allChips vplan.base, ∀ m ∈ c.memory, m.value.words.length < modulus)
+    (hshaped : Shaped.check (Depth.system cfg physical.system) (allChips vplan.base) callableId root modulus = true)
+    (hctxEmpty : (Depth.system cfg physical.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok ()) :
+    (∀ c ∈ cs, c.v7Admitted logBlowup true = true) ∧
+    (let rom := extractWidthROM romWidths romLayout
+      (vecRomTracesOf callableId vplan fixedMaps logBlowup traces)
+    rom.Valid ∧
+    ∃ value heap,
+      prepared.EvalFnBounded
+        ((rowCap * compiled.circuit.inlined.program.functions.length) *
+            (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth)
+        external args value heap ∧
+      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result) := by
+  obtain ⟨rfl, hadm⟩ :=
+    (lowerVectorizedFullSystemV7Checked_ok_iff callableId vplan fixedMaps romWidths logBlowup true
+      romLayout numQueries cs).mp hchecked
+  exact ⟨hadm,
+    lowerVectorizedFullSystemV7_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks embed β γ
+      prepared compiled physical vplan hvvalid certOK selected signed rooted outside arguments
+      decoded callableId idOk names fixedMaps romWidths hndRom logBlowup romLayout numQueries
+      ivlsOf hdisj traces airOk fixedValid enablesOk acc accInitial accFinal hstage2 hclose hden
+      hsep hnonroot hrowsBound hrowCap hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty⟩
+
 end GoldilocksV7
 
 /-! ## Axiom Audit Guards -/
@@ -1643,6 +1806,24 @@ section AxiomGuards
   Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lowerVectorizedFullSystemV7_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemV7Checked_ok_iff' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerVectorizedFullSystemV7Checked_ok_iff
+
+/-- info: 'Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemV7_v7Admitted_of_inputs' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerVectorizedFullSystemV7_v7Admitted_of_inputs
+
+/-- info: 'Aiur.MultiStarkBridgeV7.lowerVectorizedFullSystemV7Checked_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext,
+  Classical.choice,
+  Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerVectorizedFullSystemV7Checked_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
 
 end AxiomGuards
 

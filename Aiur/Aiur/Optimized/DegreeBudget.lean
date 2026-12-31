@@ -47,8 +47,11 @@ open Aiur Aiur.Circuit Aiur.Optimized Aiur.MultiStarkSpec
 
 /-! ## 1. STARK Blowup & Quotient Degree Arithmetic (`C7b`) -/
 
-/-- Default v6 Goldilocks cubic extension degree (`ExtVal3`). -/
+/-- Historical Protocol v6 Goldilocks cubic extension degree (`ExtVal3`). -/
 def v6ExtDegree : Nat := 3
+
+/-- Default Protocol v7 Goldilocks quintic extension degree (`ExtVal5`). -/
+def v7ExtDegree : Nat := 5
 
 /-- STARK LDE blowup factor `B = 2 ^ logBlowup`. -/
 def starkBlowup (logBlowup : Nat) : Nat := 2 ^ logBlowup
@@ -300,7 +303,7 @@ structure ChipBudgetReport where
 computes `userMaxDegree` directly without `O(E^2)` `List.dedup` on folded
 constraints (which `analyzeChip` discards). -/
 private def compileCircuitForBudget {F : Type} [Ring F] [DecidableEq F] (input : CircuitInput F)
-    (extDegree : Nat := v6ExtDegree) : CompiledCircuit F :=
+    (extDegree : Nat := v7ExtDegree) : CompiledCircuit F :=
   let userMax := input.constraints.foldl (fun acc e =>
     let f := AirExpr.fold e
     if f == .const 0 then acc else max acc f.degree) 0
@@ -322,7 +325,7 @@ private def compileCircuitForBudget {F : Type} [Ring F] [DecidableEq F] (input :
 /-- Analyze a single physical chip under Multi-STARK `Activation.compile` +
 `lowerSingleChip` + `compileCircuit` + `lookup_groups::retune`. -/
 def analyzeChip {F : Type} [Field F] [DecidableEq F] (chip : Circuit.Chip F)
-    (logBlowup : Nat) (extDegree : Nat := v6ExtDegree) : ChipBudgetReport :=
+    (logBlowup : Nat) (extDegree : Nat := v7ExtDegree) : ChipBudgetReport :=
   let activated := Activation.compile chip
   let input := lowerSingleChip (fun _ => 0) activated chip.numVars
   let initial := compileCircuitForBudget input extDegree
@@ -364,7 +367,7 @@ structure SystemBudgetReport where
 /-- Compute exact per-chip and aggregate Multi-STARK column + quotient budgets
 for a compiled `Circuit.System F`. -/
 @[nospecialize] def budgetAnalysis {F : Type} [Field F] [DecidableEq F] (system : Circuit.System F)
-    (maxDegree logBlowup : Nat) (extDegree : Nat := v6ExtDegree) : SystemBudgetReport :=
+    (maxDegree logBlowup : Nat) (extDegree : Nat := v7ExtDegree) : SystemBudgetReport :=
   let chipReports := system.chips.map (analyzeChip · logBlowup extDegree)
   let totalRaw := chipReports.foldl (fun acc r => acc + r.rawCols) 0
   let totalS1 := chipReports.foldl (fun acc r => acc + r.stage1Cols) 0
@@ -470,7 +473,7 @@ Multi-STARK Stage-1 + Stage-2 + quotient column cost. -/
 @[nospecialize] def compileQuotientAware {F : Type} [Field F] [DecidableEq F]
     {prog : Modules.Program F} (prepared : Modules.Prepared prog)
     (logBlowup : Nat := 2) (base : Config := {})
-    (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
+    (extDegree : Nat := v7ExtDegree) (isZk : Bool := false) :
     Except String (BudgetedArtifact prepared logBlowup isZk) :=
   let cands := (candidateMaxDegrees logBlowup isZk).attach
   let init : Except String (BudgetedArtifact prepared logBlowup isZk) :=
@@ -489,7 +492,7 @@ compilation fails. -/
 def chooseConfig {F : Type} [Field F] [DecidableEq F]
     {prog : Modules.Program F} (prepared : Modules.Prepared prog)
     (logBlowup : Nat := 2) (base : Config := {})
-    (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) : Config :=
+    (extDegree : Nat := v7ExtDegree) (isZk : Bool := false) : Config :=
   match compileQuotientAware prepared logBlowup base extDegree isZk with
   | .ok res => res.chosenConfig
   | .error _ => { base with maxDegree := max 3 base.maxDegree }
@@ -502,7 +505,7 @@ roles (`laid.logical.roles.size ≤ chip.roles.size`), since no higher degree
 budget can save any columns. -/
 def layOutQuotientAware {F : Type} [Field F] [DecidableEq F]
     (chip : ScopedChip F) (logBlowup : Nat := 2) (base : Config := {})
-    (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
+    (extDegree : Nat := v7ExtDegree) (isZk : Bool := false) :
     Except String (Config × LaidOutChip F × ChipBudgetReport) :=
   let cands := candidateMaxDegrees logBlowup isZk
   let step := fun (acc : Except String (Config × LaidOutChip F × ChipBudgetReport)) (d : Nat) =>
@@ -549,7 +552,7 @@ and every equation already fits in `d0`, and evaluates higher candidates in
 parallel with `d0` on larger chips to halve critical-path tail latency. -/
 def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
     (chip : ScopedChip F) (logBlowup : Nat := 2) (base : Config := {})
-    (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
+    (extDegree : Nat := v7ExtDegree) (isZk : Bool := false) :
     Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport) := do
   let pre ← preDegree base chip
   let cands := candidateMaxDegrees logBlowup isZk
