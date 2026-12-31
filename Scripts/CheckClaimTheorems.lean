@@ -5,7 +5,8 @@ import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
-import CryptixProofs.CertiWHIR.Exec.Hop3Rom.ProductionRom
+import Ix.Cert.Whir.V7Rom
+import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
 import Ix.Cert.Whir.V7ClaimLink
@@ -461,6 +462,20 @@ run_cmd do
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.checked,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_seed,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_init,
+    `Ix.Cert.Whir.V7Rom.checked,
+    `Ix.Cert.Whir.V7Rom.start,
+    `Ix.Cert.Whir.V7Rom.accepted_start,
+    `Ix.Cert.Whir.V7Rom.observe,
+    `Ix.Cert.Whir.V7Rom.accepted_first,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_vk_auth_with_tables,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_shape_with_tables,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.observe_claim_rows,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.observe_batch_tail,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_first,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_first_flush,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Messages.buffer,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Sample.exec_base_attempt,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Sample.exec_readState,
     `Cryptix.CertiWHIR.Exec.TraceExtract.DagAir.checkShift_sound,
     `Cryptix.CertiWHIR.Exec.TraceExtract.DagAir.direct_spec,
     `Cryptix.CertiWHIR.Exec.TraceExtract.DagAir.bridged_spec,

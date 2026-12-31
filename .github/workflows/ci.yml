@@ -364,6 +364,7 @@ jobs:
               - '.github/actions/**'
             ixcc-aiur:
               - 'Scripts/CheckClaimTheorems.lean'
+              - 'Scripts/CheckProductionHop3.lean'
               - 'Scripts/CheckIxvmChildKeys.lean'
               - 'docs/claims.md'
               - 'docs/claim-binders.md'
@@ -1959,6 +1960,15 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
+      - name: Check the canonical production Hop 3 ROM and startup against the extraction theorem
+        env:
+          IX_CARGO_PROFILE: release-fast
+        run: |
+          lake build Ix.Cert.Whir.V7Rom CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
+          cargo run --locked --manifest-path ../Cryptix/whir-prover/Cargo.toml \
+            --example export_prod_rom -- "$RUNNER_TEMP/ix-hop3-production.bin"
+          lake env lean -DwarningAsError=true --run Scripts/CheckProductionHop3.lean \
+            "$RUNNER_TEMP/ix-hop3-production.bin"
       - name: Build IxCCAiur library, IxVM fixtures & schedule, compression specs, examples, audit, claim modules and drivers
         # All IxCCAiur* libraries already set `leanOptions = { warningAsError = true }` in
         # `IxCCAiur/lakefile.toml`; passing `--wfail` here would fail on replayed warnings
@@ -1984,7 +1994,8 @@ jobs:
             Ix.Cert.Aggr.V7QuadChildrenAudit Ix.Cert.Aggr.V7ReceiptAudit \
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect Ix.Cert.Whir.FixedHopV7Claims \
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage Ix.Cert.Whir.V7BatchFraming \
-            CryptixProofs.CertiWHIR.Exec.Hop3Rom.ProductionRom CryptixProofs.CertiWHIR.Exec.BridgedTrace \
+            Ix.Cert.Whir.V7Rom CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical \
+            CryptixProofs.CertiWHIR.Exec.BridgedTrace \
             Ix.Cert.Aggr.V7CatalogDerivation Ix.Cert.Aggr.V7RemainingDispatch \
             IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E \
             IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge \

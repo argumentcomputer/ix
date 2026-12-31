@@ -440,6 +440,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Tests/Ix/KeyParity.lean", "formal"),
   ("Tests/Ix/ClaimPolicy.lean", "formal"),
   ("Scripts/CheckClaimTheorems.lean", "ixcc-aiur"),
+  ("Scripts/CheckProductionHop3.lean", "ixcc-aiur"),
   ("docs/claims.md", "ixcc-aiur"),
   ("docs/claim-binders.md", "ixcc-aiur"),
   ("Ix/Cli/CatalogAggregate.lean", "ixcc-aiur"),

@@ -450,13 +450,15 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_transparent_qrom128_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_transparent_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 04`, `< 512,000 B`) verifier (`verifyBoundWhirEnvelopeV2Bytes`) has Boundary 1 + Boundary 2A `safe256` Hop-4 -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 production schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and 128-bit PQ QROM-Q1 forgery bound (`exec_qrom_soundness_hop4_v7J_m23_transparent_128`); remaining Option D2 boundaries (`Hop3Rom` Phase 3 `hProgSound`, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, and queued Track B items: in-circuit `PcsFriExt5::assert_cdhz25_params`, framed `v7ClaimDigest64`, 512-bit `[Field; 16]` claim widening, and 16-word `VerifyIxvmTranslateClosure.sh` `hRunTrans`) remain open."
+      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the startup continuation. The first batch transcript additionally requires system decoding. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -464,7 +466,9 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
        "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkBytes_outerKeyCheckPinnedVk",
        "Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2BalancedVkBytes_outerKeyCheckPinnedVk",
@@ -478,7 +482,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Active 0.6.0 Option D2 `Hop 2.5 -> Hop 3 -> Hop 4` (`F9 04`, `< 512,000 B`) is covered by `verifyBoundWhirV2_transparent_qrom128_capstone`, `verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`, and `exec_qrom_soundness_hop4_v7J_m23_transparent_128` (zero `¬ WhirVerDagPushOk` disjuncts across all 9 prod schedules), while remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, and queued Track B items) remain open; historical 4-hop `lean-tiling2-v1` committed VK pin theorems (`outerKeyCheckPinnedVk = true`) remain discharged in-kernel while fixed-trace commitment root `hT`/`hRoot` and multi-hop QROM extraction remain open."
+      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the startup continuation. The first batch transcript additionally requires system decoding. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -493,7 +497,9 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
+      ["Ix.Cert.Whir.V7Rom.accepted_start",
+       "Ix.Cert.Whir.V7Rom.accepted_first",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_sound",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_zk_hvzk",
        "Ix.Cert.Whir.BoundVerifierSound.verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest",
@@ -502,7 +508,7 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Executed pure-Lean Option D2 CertiWHIR v2 (`F9 05`, `< 560,000 B`, `m_4 = 23`, `Salt64`) and Pure `v7-zk` (`F9 02`) verifiers have live `verifyWhirZkWithWeightWith` 128-bit PQ QROM-Q1 forgery bounds (`exec_qrom_soundness_hop4_v7J_m23_zk_with_weight_128`), Boundary 1 + Boundary 2A `safe256` Hop-4b -> Hop-4a -> Hop-3 reduction with zero `¬ WhirVerDagPushOk` disjuncts and zero `NoLeafAlias` across all 9 prod schedules, `Hop 2.5` bit-for-bit `innerClaimDigest` binding (`verifyBoundWhirEnvelopeV2Bytes_hop25_binds_innerClaimDigest`), and `hwLo`-free shipped unindexed-leaf `Fp5Model + Salt64` ROM HVZK (`exec_whir_zk_with_weight_unindexed_hvzk_hop4_v7J_m23`, `V7ZkRomHvzkGuarantee`); remaining Option D2 boundaries (`Hop3Rom` Phase 3, adaptive `(outer.zWhir, outer.targets)`, `Hop 2.5` `FixedHopV7Full::verify_root` circuit-to-inner-`aggregation-v7-{a,c}` refinement, fixed-trace commitment root, Rust/CUDA prover hiding, and queued Track B items) remain open."
+      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or the startup continuation. The first batch transcript additionally requires system decoding. Open obligations include concrete-to-oracle agreement, claim framing, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
