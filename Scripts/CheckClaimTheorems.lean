@@ -1,3 +1,6 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
+import Ix.Cert.Aggr.V7CatalogDerivation
+import Ix.Cert.Aggr.V7RemainingDispatch
 import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
@@ -93,7 +96,9 @@ private def theoremReference? (s : String) : Option Name := do
       "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
       (base.startsWith ·) then
     return base.toName
-  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E."].any
+  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E.",
+      "Refine.EndToEnd.StreamDriverFixedRootedE2E.",
+      "Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E."].any
       (base.startsWith ·) && short.toList.head?.any Char.isLower then
     return base.toName
   none
@@ -246,6 +251,15 @@ run_cmd do
       `Ix.Cert.Aggr.RelativizedQrom.verifyBoundWhirV2_zk_qrom128_hvzk_capstone] do
     unless checked.contains required do
       throwError "Missing CLI coverage for {required}"
+  -- These historical 19-shape results remain mandatory while the CLI
+  -- cites them. They do not certify the 21-shape v7 public input.
+  for historical in [
+      `Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted,
+      `Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_outer_aggr_of_known_target_rooted,
+      `Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked_rooted,
+      `Refine.EndToEnd.StreamDriverFixedRootedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked_rooted] do
+    unless checked.contains historical do
+      throwError "Missing historical rooted CLI coverage for {historical}"
   logInfo m!"Resolved {checked.toList.length} CLI theorem citations against compiled declarations"
 
   -- Fail-closed enforcement of the 84-accept-path theorem ledger (`Ix.Ledger.AcceptPaths`, R20).
@@ -469,6 +483,26 @@ run_cmd do
     `Cryptix.CertiWHIR.Exec.TraceExtract.BridgedTrace.production_contexts,
     `Cryptix.CertiWHIR.Exec.TraceExtract.BridgedTrace.disagreement_of_rejection,
     `Cryptix.CertiWHIR.Exec.TraceExtract.BridgedTrace.bridged_qrom,
+    `Ix.Cert.Aggr.V7Child.catalogDispatch,
+    `Ix.Cert.Aggr.V7Child.catalogInputs,
+    `Ix.Cert.Aggr.V7Child.verifiedCatalogInputs,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.preimage.stream,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.parsedEnv.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.parsedCatalog.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.tree.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.classOf.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.sameBase.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogChecks.part.fields,
+    `Ix.Cert.Aggr.V7Child.CatalogReceipt.selected,
+    `Ix.Cert.Aggr.V7Child.CatalogReceipt.child_wires,
+    `Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog,
+    `Ix.Cert.Aggr.V7Child.CatalogDerivation.cross,
+    `Ix.Cert.Aggr.V7Child.CatalogDerivation.discharge,
+    `Ix.Cert.Aggr.V7Child.decoded_header,
+    `Ix.Cert.Aggr.V7Child.installed_header,
+    `Ix.Cert.Aggr.V7Child.PairChild.accepted_frame,
+    `Ix.Cert.Aggr.V7Child.remainingDispatch_of_selected,
+    `Ix.Cert.Aggr.V7Child.remainingDispatch,
     `Refine.Aggr.FixedLoader.authenticated_read,
     `Refine.Aggr.children_accepted,
     `Refine.Aggr.children_weakAccepted,

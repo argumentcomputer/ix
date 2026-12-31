@@ -1985,6 +1985,8 @@ jobs:
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect Ix.Cert.Whir.FixedHopV7Claims \
             IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage Ix.Cert.Whir.V7BatchFraming \
             CryptixProofs.CertiWHIR.Exec.Hop3Rom.ProductionRom CryptixProofs.CertiWHIR.Exec.BridgedTrace \
+            Ix.Cert.Aggr.V7CatalogDerivation Ix.Cert.Aggr.V7RemainingDispatch \
+            IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E \
             IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge \
             IxCCAiur.Compression.Refine.EndToEnd.V7DirectCompiled \
             IxCCAiur.Compression.Refine.EndToEnd.V7ExtractedTree Ix.Cert.Whir.V7ClaimLink \

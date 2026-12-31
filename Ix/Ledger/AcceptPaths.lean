@@ -534,48 +534,68 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R35"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 canonical environment root, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R36"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P (Pure v7 F9 00/F9 02/IXV7AG0, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R37"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (Pure v7 F9 00/F9 02/IXV7AG0 pure-Lean, 21 shapes 0..20)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E.fixed_aggr_vset_of_treeClosed_rooted",
+      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+       "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
+       "Refine.EndToEnd.V7BindingDischarge.compiled",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
+       "Ix.Cert.Aggr.V7Child.CatalogDerivation.catalog",
+       "Ix.Cert.Aggr.V7Child.remainingDispatch",
        "Ix.Cert.Aggr.acceptedAggrTreeV7_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyProtocolV7Bytes_sound_guards",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .openRecursiveLeafExtract, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`/`IXV7AG0`, 21 shapes `0..20` incl. QuadJoin) runtime verifier guards (`verifyProtocolV7Bytes_sound_guards`) and 21-shape tree semantics (`acceptedAggrTreeV7_sound`) hold; rooted `fixed_aggr_vset_of_treeClosed_rooted` ties the summary to the root (`TreeCovered`) while still taking abstract `TreeClosed` on `StepMap` and leaving per-leaf STARK knowledge `VmChildStatementWithCap` open; `v7_adaptive_multihop_qrom_128` takes open RBR-extractor premises." },
+      "The 21-shape model is conditional on a derivation and statement bindings. Checked v7 trees cover wrappers and joins with local execution evidence. Terminal binding and catalog steps have separate conditional results. Range, dynamic-link and evaluation dispatch does not establish their body semantics. The actual program and key link, extraction, query accounting and joint bound remain open." },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"
