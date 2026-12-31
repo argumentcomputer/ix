@@ -9,5 +9,6 @@ import IxCCAiurTests.CompilerPassTests
 import IxCCAiurTests.BackendGuardsTests
 import IxCCAiurTests.PlonkVerifierTests
 import IxCCAiurTests.ExamplesTests
+import IxCCAiurTests.DriverAndBuildGuardsTests
 
 /-! # Root Module for Compiled `IxCCAiur` LSpec Test Suite -/

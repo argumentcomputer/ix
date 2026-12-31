@@ -140,26 +140,31 @@ theorem packDigestWords_agree (a : Address) :
       Array.toList_range, List.getElem_range, Function.comp_apply,
       toZMod_gToGoldilocks_ofNat, IxVM.Refinement.packDigest, hb]
 
-/-- **The claims bytes of `ix verify` for an IxVM claim proof** decode to the single claim of
-`verify_claim` on `packDigest` of the claim's digest. -/
-theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
-    ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))
-      (Ix.Cli.FormalAiur.ixvmClaimsBytes idx claim) := by
-  unfold Ix.Cli.FormalAiur.ixvmClaimsBytes
+/-- The public words are determined by the supplied address alone. -/
+theorem claimsFor_address (idx : ℕ) (a : Address) :
+    ClaimsFor idx (IxVM.Refinement.packDigest a)
+      (MultiStark.serializeClaims #[Aiur.buildClaim idx (IxVM.ClaimHarness.packedDigestKey a) #[]]) := by
   refine ⟨(Aiur.buildClaim idx (IxVM.ClaimHarness.packedDigestKey
-    (Address.blake3 (Ix.Claim.ser claim))) #[]).map gToGoldilocks, ?_, ?_⟩
+    a) #[]).map gToGoldilocks, ?_, ?_⟩
   · rw [decodeClaims_serializeClaims]
     · simp
     · refine ⟨by simp, fun c hc => ?_⟩
       simp only [Array.map_singleton, Array.mem_singleton] at hc
       subst hc
       simp [Aiur.buildClaim, IxVM.ClaimHarness.packedDigestKey, Aiur.packDigestWords]
-  · have hkey := packDigestWords_agree (Address.blake3 (Ix.Claim.ser claim))
+  · have hkey := packDigestWords_agree a
     unfold IxVM.ClaimHarness.packedDigestKey
     simp only [Aiur.buildClaim, Array.append_empty, Array.toList_map, Array.toList_append,
       claimFp, Aiur.functionChannel, List.map_append]
     simp only [List.map_map] at hkey
     simp [toZMod_gToGoldilocks_ofNat, hkey, List.cons_append]
+
+/-- **The claims bytes of `ix verify` for an IxVM claim proof** decode to the single claim of
+`verify_claim` on `packDigest` of the claim's digest. -/
+theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
+    ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))
+      (Ix.Cli.FormalAiur.ixvmClaimsBytes idx claim) :=
+  claimsFor_address idx (Address.b2m16 (Ix.Claim.ser claim))
 
 /-- The exact public message consumed by `AggregationV7::aggr_checked_child_digest` for
 a recursive child. The allowed digest occupies words 2–17 and the output words 18–33. -/
@@ -172,25 +177,34 @@ theorem aggrClaimFp_layout (idx : ℕ) (allowed out : Digest16) :
     (aggrClaimFp idx allowed out).drop 18 = List.ofFn out := by
   simp [aggrClaimFp]
 
+/-- Both address arguments use all sixteen words, independently of the hash implementation. -/
+theorem aggrClaimsFor_addresses (idx : ℕ) (allowed out : Address) :
+    ∃ c : Array Goldilocks, Wire.decodeClaims (MultiStark.serializeClaims
+      #[Aiur.buildClaim idx (Aiur.packDigestWords allowed ++ Aiur.packDigestWords out) #[]]) = some #[c] ∧
+      c.toList.map Ix.Cert.MultiStark.baseToFp =
+        aggrClaimFp idx (IxVM.Refinement.packDigest allowed)
+          (IxVM.Refinement.packDigest out) := by
+  refine ⟨(Aiur.buildClaim idx (Aiur.packDigestWords allowed ++ Aiur.packDigestWords out) #[]).map gToGoldilocks, ?_, ?_⟩
+  · rw [decodeClaims_serializeClaims]
+    · simp
+    · refine ⟨by simp, fun c hc => ?_⟩
+      simp only [Array.map_singleton, Array.mem_singleton] at hc
+      subst hc
+      simp [Aiur.buildClaim, Aiur.packDigestWords]
+  · have ha := packDigestWords_agree allowed
+    have ho := packDigestWords_agree out
+    simp only [List.map_map] at ha ho
+    simp [Aiur.buildClaim, aggrClaimFp,
+      Aiur.functionChannel, toZMod_gToGoldilocks_ofNat, ha, ho]
+
 /-- The actual v7 host statement decodes to one claim carrying both full commitments. -/
 theorem aggrClaimsFor_pubInput (idx : ℕ) (allowed out : ByteArray) :
     ∃ c : Array Goldilocks, Wire.decodeClaims (MultiStark.serializeClaims
       #[Aiur.buildClaim idx (Aggr.pubInput allowed out) #[]]) = some #[c] ∧
       c.toList.map Ix.Cert.MultiStark.baseToFp =
         aggrClaimFp idx (IxVM.Refinement.packDigest (Address.b2m16 allowed))
-          (IxVM.Refinement.packDigest (Address.b2m16 out)) := by
-  refine ⟨(Aiur.buildClaim idx (Aggr.pubInput allowed out) #[]).map gToGoldilocks, ?_, ?_⟩
-  · rw [decodeClaims_serializeClaims]
-    · simp
-    · refine ⟨by simp, fun c hc => ?_⟩
-      simp only [Array.map_singleton, Array.mem_singleton] at hc
-      subst hc
-      simp [Aiur.buildClaim, Aggr.pubInput, MultiStark.digestGs, Aiur.packDigestWords]
-  · have ha := packDigestWords_agree (Address.b2m16 allowed)
-    have ho := packDigestWords_agree (Address.b2m16 out)
-    simp only [List.map_map] at ha ho
-    simp [Aiur.buildClaim, Aggr.pubInput, MultiStark.digestGs, aggrClaimFp,
-      Aiur.functionChannel, toZMod_gToGoldilocks_ofNat, ha, ho]
+          (IxVM.Refinement.packDigest (Address.b2m16 out)) :=
+  aggrClaimsFor_addresses idx (Address.b2m16 allowed) (Address.b2m16 out)
 
 /-- Equal host IxVM claims bind all 64 bytes of the claim digest. -/
 theorem ixvmClaimsBytes_digest_eq {idx : ℕ} {a b : Ix.Claim}

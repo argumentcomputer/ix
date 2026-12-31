@@ -182,13 +182,14 @@ private theorem handle_room {m : Nat → GoldilocksExt5}
 
 /-- Keep the exact wire or an explicit collision on distinct claim encodings.
 The remaining continuation starts at the first sample instruction. -/
-def Observed (prog : Array VmInstr) (key claim : Digest64)
-    (wire : ByteArray) (row : Array Goldilocks) : Prop :=
+def ObservedAt (prog : Array VmInstr) (key claim : Digest64)
+    (wire : ByteArray) (row : Array Goldilocks) (oneCell : GoldilocksExt5) : Prop :=
   ∃ (tape : VmTape) (steps fuel : Nat) (s : VmState)
     (sys : System Goldilocks Digest64) (vkMeta : V7VkDigestMeta)
     (pre : BatchPreamble Goldilocks Digest64),
     runMicroVm prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize (steps+1) tape = some true ∧
     fuel < steps+1 ∧ VmState.init.step < s.step ∧ s.pc = 7263 ∧
+    s.mem Ram.CONST_ONE = oneCell ∧
     First.Tables s.mem sys vkMeta pre ∧
     Admissible.fixedActiveOk sys pre = true ∧
     v7VkAuthDigest64 sys vkMeta = key ∧
@@ -204,6 +205,43 @@ def Observed (prog : Array VmInstr) (key claim : Digest64)
       (flattenShardClaims pre.headers = #[row] ∧ wire = encodeClaims (flattenShardClaims pre.headers))) ∧
     runMicroVmFuel prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize tape fuel s = some true
 
+/-- Earlier partial decoders do not all supply the value of the inverse constant. -/
+def Observed (prog : Array VmInstr) (key claim : Digest64)
+    (wire : ByteArray) (row : Array Goldilocks) : Prop :=
+  ∃ value, ObservedAt prog key claim wire row value
+
+/-- Carry the same cell from the system decoder through key authentication,
+shard and message decoding, and the first challenger transcript. -/
+theorem observe_decoded {wire : ByteArray} {row : Array Goldilocks}
+    {t : VmTape} {n g : Nat} {u : VmState} {sys : System Goldilocks Digest64}
+    {vkMeta : V7VkDigestMeta}
+    (ok : check prog = true)
+    (run : runMicroVm prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize (n+1) t = some true)
+    (hg : g < n+1) (hu : VmState.init.step < u.step) (pu : u.pc = 3624)
+    (input : Hop3Phase1MemInv u.mem sys vkMeta)
+    (sp : u.mem Ram.SP = GoldilocksExt5.embed (Goldilocks.ofNat Ram.CALL_STACK_BASE))
+    (counter : u.mem Ram.B2_NEXT_H = GoldilocksExt5.embed (Goldilocks.ofNat startHandle))
+    (iv : DigestLimbsAt u.mem Hop3ProdRam.pubInnerVk key)
+    (cv : DigestLimbsAt u.mem Hop3ProdRam.pubClaimDig claim)
+    (ru : runMicroVmFuel prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize t g u = some true)
+    (hrow : decodeClaims wire = some #[row])
+    (claimEq : claim.toBytes = Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[row]) :
+    ObservedAt prog key claim wire row (u.mem Ram.CONST_ONE) := by
+  obtain ⟨_,_,_,first,_⟩ := checked ok
+  obtain ⟨l,w,hl,hw,pw,⟨pre,tables,active,auth,digest,kbuf,cbuf,vbuf,stack,absorb,cost,keep⟩,rw'⟩ :=
+    ProductionRom.through_first (sys := sys) (vkMeta := vkMeta) (innerVk := key)
+      (claimDig := claim) (sp := Ram.CALL_STACK_BASE) first le_rfl (by decide) g u pu
+      ⟨sp,handle_room input counter,input,iv,cv⟩ ru
+  refine ⟨t,n,l,w,sys,vkMeta,pre,run,hl.trans hg,hu.trans hw,pw,
+    keep _ (by unfold ObserveVk.authFrame ObserveVk.frame phase3SeedFrame; decide),
+    tables,active,auth,digest,kbuf,cbuf,vbuf,stack,absorb,?_,wire_eq_or_mismatch hrow ?_,rw'⟩
+  · rw [counter] at cost
+    change _ ≤ (Goldilocks.ofNat startHandle).toNat + _ at cost
+    rwa [Cryptix.CertiWHIR.Exec.Hop4AirSound.gl_toNat_ofNat_of_lt (by decide)] at cost
+  · change (v7ClaimDigest64 (flattenShardClaims pre.headers)).toBytes = _
+    rw [digest]
+    exact claimEq
+
 theorem observe {wire : ByteArray} {row : Array Goldilocks}
     (ok : check prog = true)
     (parse : Decoder prog key claim)
@@ -213,19 +251,7 @@ theorem observe {wire : ByteArray} {row : Array Goldilocks}
     Observed prog key claim wire row := by
   obtain ⟨t,n,f,s,fri,run,hf,hs,pc,init,cont⟩ := startOk
   obtain ⟨g,u,hg,hu,pu,⟨sys,vkMeta,_,input,sp,counter,iv,cv⟩,ru⟩ := parse t fri f s pc init cont
-  obtain ⟨_,_,_,first,_⟩ := checked ok
-  obtain ⟨l,w,hl,hw,pw,⟨pre,tables,active,auth,digest,kbuf,cbuf,vbuf,stack,absorb,cost,_⟩,rw'⟩ :=
-    ProductionRom.through_first (sys := sys) (vkMeta := vkMeta) (innerVk := key)
-      (claimDig := claim) (sp := Ram.CALL_STACK_BASE) first le_rfl (by decide) g u pu
-      ⟨sp,handle_room input counter,input,iv,cv⟩ ru
-  refine ⟨t,n,l,w,sys,vkMeta,pre,run,hl.trans (hg.trans hf),(hs.trans hu).trans hw,pw,
-    tables,active,auth,digest,kbuf,cbuf,vbuf,stack,absorb,?_,wire_eq_or_mismatch hrow ?_,rw'⟩
-  · rw [counter] at cost
-    change _ ≤ (Goldilocks.ofNat startHandle).toNat + _ at cost
-    rwa [Cryptix.CertiWHIR.Exec.Hop4AirSound.gl_toNat_ofNat_of_lt (by decide)] at cost
-  · change (v7ClaimDigest64 (flattenShardClaims pre.headers)).toBytes = _
-    rw [digest]
-    exact claimEq
+  exact ⟨_, observe_decoded ok run (hg.trans hf) (hs.trans hu) pu input sp counter iv cv ru hrow claimEq⟩
 
 /-- Full-width claim binding through the first transcript. The system
 decoder remains explicit. This result makes no assertion about the
@@ -261,6 +287,10 @@ theorem accepted_first {vk wire env hop3Env : ByteArray} {hdr : WhirEnvelopeHead
 /-- info: 'Ix.Cert.Whir.V7Rom.accepted_start' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms accepted_start
+
+/-- info: 'Ix.Cert.Whir.V7Rom.observe_decoded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms observe_decoded
 
 /-- info: 'Ix.Cert.Whir.V7Rom.observe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

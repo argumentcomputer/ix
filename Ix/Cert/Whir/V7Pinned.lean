@@ -1,12 +1,13 @@
 import Ix.Cert.Whir.V7System
-import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3LookupPayload
+import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3MessagePayload
 
 /-! # The pinned observations and lookup challenges of the installed Hop 3 batch verifier
 
 Carry the checked system, public digest buffers and decoded rows on the
 same accepting tape through the call that observes the pinned openings.
 Retain the bounded sampler's explicit failure and both upstream error
-events. On successful draws this reaches the accumulator entry at PC 7609. -/
+events. After the lookup draws, the message accumulator reaches PC 7687
+with the inverse constant in RAM cell 42 preserved from initialization. -/
 
 set_option autoImplicit false
 
@@ -24,7 +25,7 @@ open Ix.Cert.Whir.V7Rom (startHandle)
 variable {prog : Array VmInstr} {key claim : Digest64}
 
 def check (prog : Array VmInstr) : Bool :=
-  V7System.check prog && ProductionRom.checkLookupLimbs prog
+  V7System.check prog && ProductionRom.checkMessageAccumulator prog
 
 private theorem enough {m : Nat → GoldilocksExt5}
     {sys : System Goldilocks Digest64} {vkMeta : V7VkDigestMeta}
@@ -55,7 +56,7 @@ def Outcome (prog : Array VmInstr) (key claim : Digest64) (t : VmTape) (fuel : N
       DigestLimbsAt u.mem Hop3ProdRam.pubClaimDig claim ∧
       DigestLimbsAt u.mem Hop3ProdRam.v7VkDig d ∧
       runMicroVmFuel prog (hop3PubIoMap key claim) hop3Cdhz25ProdConfig.memSize t f u = some true ∧
-      LookupMessage.Outcome prog (hop3PubIoMap key claim) t f u s.mem sys pre next z
+      MessageAcc.Completed prog (hop3PubIoMap key claim) t f u s.mem sys pre next z
         Ram.CALL_STACK_BASE pins
 
 def Reached (prog : Array VmInstr) (key claim : Digest64)
@@ -74,14 +75,25 @@ def Reached (prog : Array VmInstr) (key claim : Digest64)
     Outcome prog key claim t fuel s sys pre (v7VkDigest64 sys vkMeta)
 
 theorem reached {wire : ByteArray} {row : Array Goldilocks}
-    (ok : check prog = true) (input : V7Rom.Observed prog key claim wire row) :
+    (ok : check prog = true) (start : V7Rom.Started prog key claim)
+    (hrow : decodeClaims wire = some #[row])
+    (claimEq : claim.toBytes = Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64 #[row]) :
     Reached prog key claim wire row := by
-  obtain ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,tables,active,auth,dig,iv,cv,vk,stack,state,bound,link,cont⟩ :=
-    input
+  obtain ⟨first,decoder⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1
+  obtain ⟨t,n,f,s,fri,run,hf,hs,pc,init,cont⟩ := start
+  obtain ⟨g,u,hg,hu,pu,⟨⟨sys,vkMeta,_,input,sp,counter,iv,cv⟩,one⟩,ru⟩ :=
+    ProductionRom.decode_system_with_one (start := startHandle) (key := key)
+      (claim := claim) (fri := fri) decoder f s pc init cont
+  have seen := V7Rom.observe_decoded first run (hg.trans hf) (hs.trans hu) pu
+    input sp counter iv cv ru hrow claimEq
+  rw [one] at seen
+  obtain ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,constant,tables,active,auth,dig,iv,cv,vk,
+    stack,state,bound,link,cont⟩ := seen
   refine ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,tables,active,auth,dig,link,cont,?_⟩
   rcases Sample.first_ext_cases sys pre (v7VkDigest64 sys vkMeta) with
     ⟨next,z,sample,installed⟩ | failed
-  · have call := (Bool.and_eq_true_iff.mp ok).2
+  · have accum := (Bool.and_eq_true_iff.mp ok).2
+    have call := (MessageAcc.checked accum).lookup
     have entry := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp call).1).1
     have room := enough tables.phase1 bound
     have first : 8*((s.mem Ram.B2_NEXT_H).c0.toNat + 63128)+8 < Goldilocks.order :=
@@ -96,7 +108,8 @@ theorem reached {wire : ByteArray} {row : Array Goldilocks}
       Pins.keep_digest out.keep (by decide) (by decide) iv,
       Pins.keep_digest out.keep (by decide) (by decide) cv,
       Pins.keep_digest out.keep (by decide) (by decide) vk,ru,
-      ProductionRom.lookup_payload call (by decide) (by decide) pu out room ru⟩
+      ProductionRom.message_payload_preserved accum (by decide) (by decide) tables constant
+        (ProductionRom.lookup_payload call (by decide) (by decide) pu out room ru)⟩
   · exact .inl failed
 
 /-- Both the installed and database-oracle checks remain explicit. The
@@ -116,8 +129,11 @@ theorem accepted_pinned {vk wire env hop3Env : ByteArray} {hdr : WhirEnvelopeHea
       (V7Rom.Failure prog (hop3Ctx hdr.hop3Tier) D k c ∨ Reached prog k c wire row) := by
   have checked := (Bool.and_eq_true_iff.mp ok).1
   obtain ⟨pin,extracted⟩ :=
-    V7Rom.accepted_first (Bool.and_eq_true_iff.mp checked).1 installed hrow accept (V7System.decoder checked)
-  exact ⟨pin,extracted.imp_right (reached ok)⟩
+    V7Rom.accepted_start (Bool.and_eq_true_iff.mp checked).1 installed accept
+  obtain ⟨_,_,_,⟨rows,hrows,hclaim⟩,_⟩ := BoundVerifier.accepted_v2_dispatch installed
+  rw [Option.some.inj (hrows.symm.trans hrow)] at hclaim
+  exact ⟨pin,extracted.imp_right fun start =>
+    reached ok start hrow (Cryptix.CertiBlake2b.Digest64.toBytes_ofBytes? hclaim)⟩
 
 /-- info: 'Ix.Cert.Whir.V7Pinned.reached' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

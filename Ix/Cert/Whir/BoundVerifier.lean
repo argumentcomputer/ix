@@ -247,17 +247,21 @@ structure BoundHop4Backend where
     Option Cryptix.CertiFRI.P3.Digest64 → Bool
   isLinked : Bool := true
 
-/-- Live production `BoundHop4Backend` wired directly to W3's compiled `WhirVerTables`
+/-- Oracle-parameterized `BoundHop4Backend` wired directly to W3's compiled `WhirVerTables`
 `Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4{Transparent,Zk}` across all 9 direct + bridged
 Option A (`m_4 = 23`) / Path I schedules (ZERO toy/default FSM!). -/
-def prodWhirVerHop4Backend : BoundHop4Backend where
+private def backendWithOracle (H : Cryptix.CertiWHIR.WhirHashOracle) : BoundHop4Backend where
   verifyTransparent := fun tier preset p vk cl h3 body h4a? =>
-    Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4Transparent
+    Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4TransparentWith H
       (toCryptixHop3Tier tier) (toCryptixHop4Preset preset) p vk cl h3 body h4a?
   verifyZk := fun tier preset p vk cl h3 body h4a? =>
-    Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4Zk
+    Cryptix.CertiWHIR.Hop4Air.verifyBoundHop4ZkWith H
       (toCryptixHop3Tier tier) (toCryptixHop4Preset preset) p vk cl h3 body h4a?
   isLinked := true
+
+/-- Production instantiation for both transparent and hiding schedules. -/
+def prodWhirVerHop4Backend : BoundHop4Backend :=
+  backendWithOracle Cryptix.CertiWHIR.blake2bWhirOracle
 
 /-- Active default `BoundHop4Backend`: live compiled `WhirVerTables` production verifier
 (`isLinked := true`). -/
@@ -307,7 +311,10 @@ def whirV2UnlinkedBackendErrorMessage : String :=
    exact matching 4-byte mode header).
 7. Derives `hop3VkDigest64` and optional `hop4aVkDigest64?` (`viaM24Bridge = true`) and invokes
    `backend.verify{Transparent,Zk} hdr.hop3Tier hdr.preset hop4Params innerVk claimDigest hop3Vk innerBody hop4aVk?`. -/
-def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
+private def verifyEnvelopeCore (backend : BoundHop4Backend)
+    (hashClaims : ByteArray → Except String ByteArray)
+    (derive3 : Hop3Tier → Digest64 → Digest64)
+    (derive4a : Hop4Preset → Digest64 → Digest64 → Digest64)
     (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
     (requirePinnedVk : Bool := true) :
     Except String VerifiedWhirV2Envelope := do
@@ -328,7 +335,7 @@ def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
   let pinnedProg? := PinnedAggrV7Program.ofVkDigest64? expectedInnerVk
   if requirePinnedVk && pinnedProg?.isNone then
     throw "CertiWHIR v2 envelope inner_vk_digest_64 is not a frozen pinned aggregation-v7{,-a,-c}-vk64 digest"
-  let expectedClaimBytes ← Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes claimsBytes
+  let expectedClaimBytes ← hashClaims claimsBytes
   let some expectedClaim := Digest64.ofBytes? expectedClaimBytes
     | throw "internal error: v7ClaimDigest64OfBytes did not return 64 bytes"
   if hdr.claimDigest64 ≠ expectedClaim then
@@ -341,9 +348,9 @@ def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
       hdr.queryPowBits == hop4Params.queryPowBits &&
       hdr.saltBytes.toNat == hop4Params.zkSaltBytes do
     throw "CertiWHIR v2 envelope header geometry disagrees with locked Hop-4 WhirParams"
-  let hop3Vk := deriveHop3VkDigest64 hdr.hop3Tier expectedInnerVk
+  let hop3Vk := derive3 hdr.hop3Tier expectedInnerVk
   let hop4aVk? :=
-    if hdr.viaM24Bridge then some (deriveHop4aVkDigest64 hdr.preset expectedInnerVk hop3Vk)
+    if hdr.viaM24Bridge then some (derive4a hdr.preset expectedInnerVk hop3Vk)
     else none
   let boundPrevVk := hop4aVk?.getD hop3Vk
   unless backend.isLinked do
@@ -369,6 +376,15 @@ def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
     hop4Params
     envelopeBytes := envelope.size
   }
+
+/-- The concrete claim and key hashes share the envelope decoder, mandatory
+pin check, geometry checks and dispatch with the oracle instantiation. -/
+def verifyBoundWhirEnvelopeV2With (backend : BoundHop4Backend)
+    (expectedInnerVkDigest64 claimsBytes envelope : ByteArray)
+    (requirePinnedVk : Bool := true) :
+    Except String VerifiedWhirV2Envelope :=
+  verifyEnvelopeCore backend Ix.Cert.MultiStark.V7PureVerifier.v7ClaimDigest64OfBytes
+    deriveHop3VkDigest64 deriveHop4aVkDigest64 expectedInnerVkDigest64 claimsBytes envelope requirePinnedVk
 
 /-- Custom-geometry pure-Lean zero-FFI Option D2 bound verifier for live Rust → Pure-Lean E2E
 cross-verification against explicit `(cfg, hop3Params, hop4Params, hop4aParams?)` schedules
@@ -522,7 +538,7 @@ theorem verifyBoundWhirEnvelopeV2With_invariants {backend : BoundHop4Backend}
          (toCryptixDigest64 res.header.claimDigest64)
          (toCryptixDigest64 res.hop3VkDigest64)
          innerBody (res.hop4aVkDigest64?.map toCryptixDigest64) = true) := by
-  unfold verifyBoundWhirEnvelopeV2With at hacc
+  unfold verifyBoundWhirEnvelopeV2With verifyEnvelopeCore at hacc
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hacc
   split at hacc; · cases hacc
   split at hacc; · cases hacc

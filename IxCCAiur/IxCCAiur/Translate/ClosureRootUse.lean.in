@@ -1,4 +1,6 @@
 import IxCCAiur.Translate.All
+import IxCCAiur.Translate.Front
+import IxCCAiur.IxVM.V7VerifiedLeaf
 import IxCCAiur.Translate.PureVerifyBridge
 import IxCCAiur.IxVM.CompiledDriverBridge
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
@@ -30,6 +32,8 @@ compiled-IxVM definitional closure manifest (`CompiledIxVMClosureManifest`), and
 * concrete `IxccAll.*_instantiated` discharge theorems and `#guard_msgs` axiom fences covering
   every root in `Refine.EndToEnd.CompiledIxVMClosureManifest.roots` (verified by a compile-time
   completeness, binder-discharge, and standard-axiom guard). -/
+
+section InstantiatedRoots
 
 open IxCC.Translate IxCC.Src IxCCAiur.IxVM
 open IxCC.AiurBackend.Translate
@@ -718,3 +722,358 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       checkAxioms instName
     else
       checkAxioms r
+
+end InstantiatedRoots
+
+set_option autoImplicit false
+
+/-! # Generated 17-argument source theorem on the v7 vectorized link
+
+The manifest and the constructor lookup refer to the same driver front as
+the v7 gate. The gate supplies the work-program descriptor and constructor
+checks. There is no independent source-run premise. This file makes no
+claim that a vectorized execution has already produced a FIR run.
+-/
+
+namespace IxccAll.Live
+
+open IxCC.AiurBackend
+open IxCC.AiurBackend.Driver (Front TypedLinked CertifiedFrontInputs)
+open IxCC.AiurBackend.CertifiedBuild (certifiedCutoverChecks_fusedStream_implies_hyps)
+open IxCC.AiurBackend.StreamBindings (checkLinked checkLinkedB2M16_29 checkLinkedB2M16_29_sound)
+open IxCCAiur.IxVM.CompiledDriverBridge (strictOk_parts_fusedStream_cdb)
+open Refine.EndToEnd.ShippedLinkGateSound (v7Hyps_of_shippedV7LinkGate)
+open Ix.Cert.ProgramBridge (CompiledVectorizedCertOf)
+open Ix.Cert.MultiStark (Fp)
+
+variable {bytes : ByteArray} {ci : CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+  {id : String → Except String Nat}
+  {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+  {ex : Aiur.Execution.Export Fp} {vk : ByteArray} {pins : ShippedLinkGate.Pins}
+
+private theorem bind_ok {α β : Type} {m : Except String α} {f : α → Except String β}
+    {b : β} (ok : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error _ => cases ok
+  | ok a => exact ⟨a, rfl, ok⟩
+
+/-- The pure read underlying CheckAll's default certified path yields a
+shipped auto-hints front on the same bytes and single root. -/
+theorem certified_front {names : Std.HashMap String IxCC.Ixon.Address}
+    (read : Translate.frontDriverAutoCertified bytes "IxCCAiur.IxVM.verify" =
+      .ok (fr,names)) :
+    (∃ inputs, ShippedLinkGate.front bytes inputs = .ok fr) ∧
+    IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold Translate.frontDriverAutoCertified at read
+  obtain ⟨_,_,read⟩ := bind_ok read
+  obtain ⟨sched,_,read⟩ := bind_ok read
+  obtain ⟨f,front,read⟩ := bind_ok read
+  obtain ⟨_,_,read⟩ := bind_ok read
+  obtain ⟨ns,_,done⟩ := bind_ok read
+  change Except.ok (f,ns) = Except.ok (fr,names) at done
+  cases done
+  exact ⟨⟨Driver.certifiedFrontInputs sched {},front⟩,Driver.frontAutoCertified_runFir front⟩
+
+/-- The old implementation checker requires exactly 31 function IDs.
+The live check requires 29. Their two success cases cannot be combined. -/
+theorem legacy_incompatible {src : IxCC.Src.Program}
+    (live : checkLinkedB2M16_29 src l = true) : checkLinked l = false := by
+  have count := (checkLinkedB2M16_29_sound live).1
+  cases prior : checkLinked l with
+  | false => rfl
+  | true =>
+    simp only [checkLinked, Bool.and_eq_true, beq_iff_eq, and_assoc] at prior
+    rw [prior.1] at count
+    exact False.elim ((show StreamBindings.pinnedIds.length ≠ 29 by decide) count)
+
+/-- Extract the descriptor, exported function and the actual P4 layout
+from the strict checks. Use RootUse to supply the source execution. -/
+theorem cutover_cd3
+    (agree : IxccAll.manifest.agrees fr.levels.src = true)
+    (binding : Translate.checkTranslatorBinding fr.levels fr.input.env 0
+      IxccAll.manifest.root IxccAll.pureVerifyCIds = true)
+    (cut : CertifiedBuild.CertifiedCutoverFusedStreamHyps l ShippedLinkGate.fuelEraseMin
+      0 (some fr) true) :
+    ∃ addr root desc,
+      fr.levels.src.roots[0]? = some (addr,IxccAll.manifest.root) ∧
+      fr.levels.fir.exports[0]? = some root ∧
+      l.paramsDesc? = some desc ∧
+      Translate.pureVerifyCtorsMatch fr.levels l.firWork desc IxccAll.pureVerifyCIds = true ∧
+      IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels
+        0 IxccAll.manifest.root desc l.firWork := by
+  obtain ⟨⟨addr,rootAt⟩,ids,found,same⟩ := Translate.checkTranslatorBinding_sound binding
+  obtain ⟨desc,hd⟩ := cut.paramsActive
+  obtain ⟨root,_,exported,_⟩ := cut.rootInfo
+  obtain ⟨input,_,_,_,_,src,env,arity,_,_,layout⟩ := cut.frontHyps fr rfl desc hd
+  rw [rootAt, Option.some.injEq, Prod.mk.injEq] at src
+  obtain ⟨rfl,rfl⟩ := src
+  rw [found,Option.some.injEq] at env
+  subst env
+  rw [Translate.checkFrontPureVerifyArity_eq] at arity
+  rw [Translate.checkFrontPureVerifyP4_eq,same] at layout
+  exact ⟨_,root,desc,rootAt,by rw [input]; exact exported,hd,layout,
+    IxccAll.cd3RootAgreement agree arity layout⟩
+
+/-- Neither the strict cutover nor the nonempty binding plan is assumed.
+Both follow from the same successful v7 gate. -/
+theorem cutover
+    (gate : ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vk pins = true) :
+    CertifiedBuild.CertifiedCutoverFusedStreamHyps l ShippedLinkGate.fuelEraseMin
+      0 (some fr) true ∧
+    l.boundFunIds.length = 29 ∧ l.bigNatPlan.isEmpty = false ∧ checkLinked l = false := by
+  obtain ⟨_,_,strict,linked,count,_⟩ := v7Hyps_of_shippedV7LinkGate gate
+  have elim := (checkLinkedB2M16_29_sound linked).2.1
+  have mandatory := (strictOk_parts_fusedStream_cdb strict).1
+  have cut := certifiedCutoverChecks_fusedStream_implies_hyps l ShippedLinkGate.fuelEraseMin
+    0 (some fr) true elim mandatory
+  refine ⟨cut,count,?_,legacy_incompatible linked⟩
+  cases empty : l.bigNatPlan.isEmpty with
+  | false => rfl
+  | true =>
+    rw [cut.emptyBindings empty] at count
+    cases count
+
+/-- An actual linked v7 gate and the generated checks give the canonical
+17-argument CD3 result for the same certified front. -/
+theorem linked_root
+    (front : ShippedLinkGate.front bytes ci = .ok fr)
+    (gate : ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vk pins = true)
+    (agree : IxccAll.manifest.agrees fr.levels.src = true)
+    (binding : Translate.checkTranslatorBinding fr.levels fr.input.env 0
+      IxccAll.manifest.root IxccAll.pureVerifyCIds = true) :
+    IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels ∧
+    ∃ addr root desc,
+      fr.levels.src.roots[0]? = some (addr,IxccAll.manifest.root) ∧
+      fr.levels.fir.exports[0]? = some root ∧ l.paramsDesc? = some desc ∧
+      Translate.pureVerifyCtorsMatch fr.levels l.firWork desc IxccAll.pureVerifyCIds = true ∧
+      IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels
+        0 IxccAll.manifest.root desc l.firWork := by
+  unfold ShippedLinkGate.front at front
+  exact ⟨Driver.frontAutoCertified_runFir front,cutover_cd3 agree binding (cutover gate).1⟩
+
+/-- info: 'IxccAll.Live.certified_front' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certified_front
+
+/-- info: 'IxccAll.Live.legacy_incompatible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms legacy_incompatible
+
+/-- info: 'IxccAll.Live.cutover_cd3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cutover_cd3
+
+/-- info: 'IxccAll.Live.cutover' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms cutover
+
+/-- info: 'IxccAll.Live.linked_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms linked_root
+
+end IxccAll.Live
+
+/-! # Agreement between the generated name table and the root theorem
+
+CheckAll resolves names with List.find?. RootUse gets its constructor
+constants from the translator's name map. Reduce the two concrete results
+on the actual generated module, without a name-uniqueness hypothesis.
+-/
+
+namespace IxccAll.Live
+
+open IxCC.AiurBackend
+open IxCC.AiurBackend.Translate (PureVerifyCIds pureVerifyRootArityOk pureVerifyFrontCtorsOk
+  checkTranslatorBinding)
+
+/- A definitional equality for this concrete generated table. A stale
+RootUse module or a disagreement at a constructor slot must fail here. -/
+set_option maxRecDepth 100000 in
+private theorem same_table :
+    PureVerifyCIds.ofCidTable? IxccAll.cidTable = some IxccAll.pureVerifyCIds := by
+  rfl
+
+/-- The four pure checks used by the certified CheckAll invocation.
+They give the exact binding argument expected by linked_root. -/
+theorem same_checks {fr : Driver.Front}
+    (ok :
+      let front := fr.levels
+      let p := front.src
+      let okAgrees := IxccAll.manifest.agrees p
+      let okArity := pureVerifyRootArityOk p 0 IxccAll.manifest.root
+      let okCtors := match PureVerifyCIds.ofCidTable? IxccAll.cidTable with
+        | some cids => pureVerifyFrontCtorsOk front cids
+        | none => false
+      let okBind := match PureVerifyCIds.ofCidTable? IxccAll.cidTable with
+        | some cids => checkTranslatorBinding front fr.input.env 0 IxccAll.manifest.root cids
+        | none => false
+      (okAgrees && okArity && okCtors && okBind) = true) :
+    IxccAll.manifest.agrees fr.levels.src = true ∧
+    pureVerifyRootArityOk fr.levels.src 0 IxccAll.manifest.root = true ∧
+    pureVerifyFrontCtorsOk fr.levels IxccAll.pureVerifyCIds = true ∧
+    checkTranslatorBinding fr.levels fr.input.env 0 IxccAll.manifest.root IxccAll.pureVerifyCIds =
+      true := by
+  simp only [same_table, Bool.and_eq_true, and_assoc] at ok
+  exact ok
+
+/-- The exact source invocation for arbitrary private parameters and
+all sixteen public words, on the environment selected by the checked
+metadata. The statement uses the CIDs returned by the environment itself. -/
+theorem environment_run {fr : Driver.Front}
+    (agree : IxccAll.manifest.agrees fr.levels.src = true)
+    (binding : checkTranslatorBinding fr.levels fr.input.env 0
+      IxccAll.manifest.root IxccAll.pureVerifyCIds = true) :
+    ∃ addr ids,
+      fr.levels.src.roots[0]? = some (addr,IxccAll.manifest.root) ∧
+      CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some ids ∧
+      ∀ (p : IxCCAiur.IxVM.VerifyParams) (d : IxCCAiur.IxVM.Wire.Addr64),
+        ∃ k, IxCC.Src.run fr.levels.src k IxccAll.manifest.root
+          (Translate.encVerifyArgs (Translate.toPureVerifyCIds ids) p d) =
+            .ok (.lit (IxCCAiur.IxVM.verify p
+              d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+              d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7)) := by
+  obtain ⟨⟨addr,root⟩,ids,found,eq⟩ := Translate.checkTranslatorBinding_sound binding
+  refine ⟨addr,ids,root,found,?_⟩
+  intro p d
+  rw [eq]
+  exact IxccAll.verify_run_of_agrees fr.levels.src agree p
+    d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+    d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7
+
+/-- info: 'IxccAll.Live.same_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms same_checks
+
+/-- info: 'IxccAll.Live.environment_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms environment_run
+
+end IxccAll.Live
+
+/-! # From work FIR to the claim on the v7 direct route
+
+The actual optimized FIR execution is the input of this theorem.
+No statement about the existence of that execution is assumed from a
+structural link check. The 16 public words are the host's own digest,
+and the private argument must be related to the descriptor read from
+that same link.
+-/
+
+namespace IxccAll.Live
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open IxCC.AiurBackend
+open IxCC.AiurBackend.Driver (Front TypedLinked CertifiedFrontInputs)
+open IxCC.AiurBackend.StructuredEntry (functionsOnly)
+open IxCC.AiurBackend.IxVMCertChain (toPureVerifyParams)
+open IxCCAiur.IxVM
+open IxCCAiur.IxVM.CompiledChain (addr64OfDigest16)
+open IxCCAiur.IxVM.Wire (Addr64)
+open Ix.Cert.ProgramBridge (CompiledVectorizedCertOf)
+open Ix.Cert.MultiStark (Fp)
+open IxVM.Refinement (packDigest)
+
+private theorem packed_lt (a : Address) (i : Fin 16) :
+    (packDigest a i).val < 2^32 := by
+  have h0 := UInt8.toNat_lt (a.hash.data.getD (4*i.val) 0)
+  have h1 := UInt8.toNat_lt (a.hash.data.getD (4*i.val+1) 0)
+  have h2 := UInt8.toNat_lt (a.hash.data.getD (4*i.val+2) 0)
+  have h3 := UInt8.toNat_lt (a.hash.data.getD (4*i.val+3) 0)
+  unfold packDigest
+  dsimp only
+  rw [ZMod.val_natCast, Nat.mod_eq_of_lt]
+  · omega
+  · unfold Aiur.Library.U32.Goldilocks.modulus
+    omega
+
+/-- No public-word range assumption is needed for a host claim. -/
+theorem host_range (claim : Ix.Claim) :
+    ParamsEntry.claimDigestAllLt32 (addr64OfDigest16 (V7VerifiedLeaf.digest claim)) := by
+  have h := packed_lt (Address.b2m16 (Ix.Claim.ser claim))
+  exact ⟨⟨h 0,h 1,h 2,h 3,h 4,h 5,h 6,h 7⟩,
+    ⟨h 8,h 9,h 10,h 11,h 12,h 13,h 14,h 15⟩⟩
+
+private theorem stored {p : IxCCAiur.IxVM.VerifyParams} {d : Addr64}
+    (ok : IxCCAiur.IxVM.verify p
+      d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+      d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1) :
+    IxCCAiur.IxVM.b2m16PureAddr64 p.claim = d := by
+  cases d with
+  | mk lo hi =>
+    unfold IxCCAiur.IxVM.verify IxCCAiur.IxVM.verifyClaimStore at ok
+    rw [IxCCAiur.IxVM.Wire.addr64OfWords16_mk] at ok
+    cases read : p.index.readClaim ⟨lo,hi⟩ with
+    | none =>
+      rw [read] at ok
+      exact False.elim (Nat.zero_ne_one ok)
+    | some bs =>
+      obtain ⟨eq,digest⟩ := IxCCAiur.IxVM.readClaim_sound read
+      rw [eq] at digest
+      exact digest
+
+variable {bytes : ByteArray} {ci : CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+  {id : String → Except String Nat}
+  {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+  {ex : Aiur.Execution.Export Fp} {vk : ByteArray} {pins : ShippedLinkGate.Pins}
+
+/-- Select the actual descriptor and export. Reverse constant folding,
+dead join removal and the checked FIR pass chain. The generated source
+theorem then identifies a successful pure call on the same private data
+and authenticates the complete digest of the host claim. -/
+theorem work_one
+    (front : ShippedLinkGate.front bytes ci = .ok fr)
+    (gate : ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vk pins = true)
+    (agree : IxccAll.manifest.agrees fr.levels.src = true)
+    (binding : Translate.checkTranslatorBinding fr.levels fr.input.env 0
+      IxccAll.manifest.root IxccAll.pureVerifyCIds = true) :
+    ∃ root desc, l.firInput.exports[0]? = some root ∧ l.paramsDesc? = some desc ∧
+      ∀ (claim : Ix.Claim) (p : ParamsEntry.VerifyParams) (h : Heap Fp)
+        (v : SourceValue Fp) (k : Nat),
+        p.allKeysLt32 → p.allHintsLt56 → ParamsEntry.ParamsRel desc h p v →
+        k + ConstFoldProof.constFoldFuelSlack true ≤ ShippedLinkGate.fuelEraseMin →
+        let d := addr64OfDigest16 (V7VerifiedLeaf.digest claim)
+        IxCC.Fir.run (functionsOnly l.firWork) k root
+          (ParamsEntry.firEncParams l.firWork desc p :: ParamsEntry.firEncDigestArgs d) =
+            .ok (.lit (.nat 1)) →
+        IxCCAiur.IxVM.verify (toPureVerifyParams p)
+          d.lo.w0 d.lo.w1 d.lo.w2 d.lo.w3 d.lo.w4 d.lo.w5 d.lo.w6 d.lo.w7
+          d.hi.w0 d.hi.w1 d.hi.w2 d.hi.w3 d.hi.w4 d.hi.w5 d.hi.w6 d.hi.w7 = 1 ∧
+        Address.b2m16 (IxCCAiur.IxVM.Wire.byteArrayOfByteList (toPureVerifyParams p).claim) =
+          Address.b2m16 (Ix.Claim.ser claim) ∧ V7VerifiedLeaf.Authenticated claim := by
+  obtain ⟨runFir,_,root,desc,src,exp,hd,_,cd3⟩ := linked_root front gate agree binding
+  have cut := (cutover gate).1
+  obtain ⟨input,_⟩ := cut.frontHyps fr rfl desc hd
+  have exp' : l.firInput.exports[0]? = some root := by rw [← input]; exact exp
+  obtain ⟨root',fd,atZero,mem,funAt,_,plan⟩ := cut.rootInfo
+  rw [exp', Option.some.injEq] at atZero
+  subst root'
+  obtain ⟨_,low,_,pre,_⟩ := cut.fusedStreamHyps
+  obtain ⟨matchesDesc,_⟩ := cut.paramsStreamHyps desc hd root exp' low pre
+  refine ⟨root,desc,exp',hd,?_⟩
+  intro claim p heap value k keys hints related fuel d work
+  have small : ParamsEntry.claimDigestAllLt32 d := host_range claim
+  obtain ⟨_,valid,_⟩ :=
+    ParamsEntry.paramsAndDigest_to_tvrs_valsOk funAt matchesDesc keys hints related small
+  have before := cut.constFoldStep.run_backward valid work
+  rw [StructuredEntry.functionsOnly,StructuredEntry.run_withExports,IxCC.Fir.run_eq] at before
+  have original := FirPassCompose.evalCall_firChain_deadJp_lit
+    cut.firChain cut.deadJpStep fuel plan mem before
+  have ran : IxCC.Fir.run fr.levels.fir (k + ConstFoldProof.constFoldFuelSlack true) root
+      (ParamsEntry.firEncParams l.firWork desc p :: ParamsEntry.firEncDigestArgs d) =
+      .ok (.lit (.nat 1)) := by
+    rw [input,IxCC.Fir.run_eq]
+    exact original
+  have ok := IxVMCertChain.verify_eq_one_of_fir_run_one runFir src exp cd3 keys hints small ran
+  have auth := V7VerifiedWrap.authenticated_input (statement := Ix.Claim.ser claim)
+    (p := toPureVerifyParams p) (stored (d := d) ok)
+  exact ⟨ok,auth,toPureVerifyParams p,IxVMCertChain.paramsByteListOk_toPureVerifyParams p,ok,auth⟩
+
+/-- info: 'IxccAll.Live.host_range' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms host_range
+
+/-- info: 'IxccAll.Live.work_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms work_one
+
+end IxccAll.Live

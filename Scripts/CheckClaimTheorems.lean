@@ -8,6 +8,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
 import Ix.Cert.Whir.V7System
 import Ix.Cert.Whir.V7Pinned
+import Ix.Cert.Whir.SingleDigestHost
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
@@ -488,6 +489,33 @@ run_cmd do
     `Ix.Cert.Whir.V7System.accepted_draw,
     `Ix.Cert.Whir.V7Pinned.reached,
     `Ix.Cert.Whir.V7Pinned.accepted_pinned,
+    `Ix.Cert.Whir.V7Rom.observe_decoded,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.decode_system_with_one,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.message_payload_preserved,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.MessageAcc.exec_accumulate,
+    `Ix.Cert.Whir.SingleDigest.query_eq_iff,
+    `Ix.Cert.Whir.SingleDigest.pair_concrete,
+    `Ix.Cert.Whir.SingleDigest.whir_concrete,
+    `Ix.Cert.Whir.SingleDigest.claim_concrete,
+    `Ix.Cert.Whir.SingleDigest.verify_concrete,
+    `Ix.Cert.Whir.SingleDigest.accepted,
+    `Ix.Cert.Whir.SingleDigest.leafInput_eq_iff,
+    `Ix.Cert.Whir.SingleDigest.nodeInput_eq_iff,
+    `Ix.Cert.Whir.SingleDigest.leafInput_ne_nodeInput,
+    `Ix.Cert.Whir.SingleDigest.leafInput_ne_query,
+    `Ix.Cert.Whir.SingleDigest.nodeInput_ne_query,
+    `Ix.Cert.Whir.SingleDigest.b2m16_concrete,
+    `Ix.Cert.Whir.SingleDigest.address_concrete,
+    `Ix.Cert.Whir.SingleDigest.narrow_concrete,
+    `Ix.Cert.Whir.SingleDigest.fixed_concrete,
+    `Ix.Cert.Whir.SingleDigest.accepted_fixed,
+    `Ix.Cert.Whir.SingleDigest.vmWire_concrete,
+    `Ix.Cert.Whir.SingleDigest.vmWire_claim,
+    `Ix.Cert.Whir.SingleDigest.allowed_concrete,
+    `Ix.Cert.Whir.SingleDigest.aggregateWire_concrete,
+    `Ix.Cert.Whir.SingleDigest.aggregateWire_claim,
+    `Ix.Cert.Whir.SingleDigest.aggregate_concrete,
+    `Ix.Cert.Whir.SingleDigest.accepted_aggregate,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.first_pinned,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.observe_pinned,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.Pins.pending_pinned,
