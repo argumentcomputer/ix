@@ -5,7 +5,7 @@ import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
-import Ix.Cert.Whir.V7Rom
+import Ix.Cert.Whir.V7FirstDraw
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
@@ -467,6 +467,19 @@ run_cmd do
     `Ix.Cert.Whir.V7Rom.accepted_start,
     `Ix.Cert.Whir.V7Rom.observe,
     `Ix.Cert.Whir.V7Rom.accepted_first,
+    `Ix.Cert.Whir.V7FirstDraw.first_circuit,
+    `Ix.Cert.Whir.V7FirstDraw.decoder,
+    `Ix.Cert.Whir.V7FirstDraw.draw,
+    `Ix.Cert.Whir.V7FirstDraw.reached,
+    `Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit,
+    `Ix.Cert.Whir.V7FirstDraw.accepted_draw,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.first_circuit,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.circuit_header,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Sample.exec_base_bounded,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Sample.first_ext_cases,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.sample_block,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.sample_first,
+    `Cryptix.CertiWHIR.Exec.Hop3Rom.Sample.BatchWord.sampled,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_vk_auth_with_tables,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.through_shape_with_tables,
     `Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.observe_claim_rows,

@@ -1,4 +1,4 @@
-import Ix.Cert.Whir.V7Rom
+import Ix.Cert.Whir.V7FirstDraw
 
 /-! Check the canonical Rust production export against the Hop 3 program
 used by the v7 execution theorem, including the two opcode guards. -/
@@ -24,13 +24,17 @@ def main (args : List String) : IO Unit := do
   let [path] := args | throw (IO.userError "provide the exported production ROM")
   let bs ← IO.FS.readBinFile path
   let prog ← IO.ofExcept (decode bs)
-  unless check prog do
+  unless Ix.Cert.Whir.V7FirstDraw.check prog do
     for (ins,i) in startup.zipIdx do
       if prog[i]? != some ins then
         throw (IO.userError s!"startup difference at PC {i}, expected {repr ins}, got {repr prog[i]?}")
     for (ins,i) in prog.toList.zipIdx do
       unless operands ins do throw (IO.userError s!"invalid operands at PC {i}")
     throw (IO.userError "unverified program or subroutine")
+  for pc in [1160,1226,1227,1234,1235,1781,1782,1790] do
+    let changed := prog.set! pc { prog[pc]! with a0 := prog[pc]!.a0 ^^^ 1 }
+    if ProductionRom.checkAt changed 1160 Entry.main || Ix.Cert.Whir.V7FirstDraw.check changed then
+      throw (IO.userError s!"changed circuit entry instruction accepted at PC {pc}")
   let mut comparisons := 0
   let mut branches := 0
   for ins in prog do
@@ -47,8 +51,8 @@ def main (args : List String) : IO Unit := do
     let changed := prog.set! pc { prog[pc]! with a1 := prog[pc]!.a1 ^^^ 1 }
     if ProductionRom.checkAt changed 0 startup || check changed then
       throw (IO.userError s!"changed startup instruction accepted at PC {pc}")
-  let truncated ← pure (bs.extract 0 (bs.size - 1))
+  let truncated := bs.extract 0 (bs.size - 1)
   if (decode truncated).isOk || (decode (bs.set! 4 1)).isOk then
     throw (IO.userError "noncanonical ROM accepted")
   IO.println s!"OK production ROM length {prog.size}, startup {startup.length}, \
-    op 6 controls {comparisons}, op 25 controls {branches}, startup and encoding controls"
+    first circuit {Entry.main.length}, op 6 controls {comparisons}, op 25 controls {branches}, startup and encoding controls"
