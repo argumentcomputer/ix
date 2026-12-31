@@ -486,6 +486,41 @@ impl Tiling2Layout {
     Tiling2ClaimShape::from_vals(self.shard_width, &self.request)
   }
 
+  fn parsed_circuits(&self) -> Vec<&ParsedCircuit> {
+    match &self.kind {
+      Tiling2LayoutKind::SingleCircuit(sc) => vec![&sc.circuit],
+      Tiling2LayoutKind::MixedCompact(mc) => mc
+        .narrow_circuits
+        .iter()
+        .chain(mc.wide_units.iter().map(|wu| &wu.circuit))
+        .chain(mc.compact_circuits.iter())
+        .collect(),
+    }
+  }
+
+  /// Compile the same lookup groups as the transparent tiling backend without
+  /// loading any fixed data. CircuitInputs::compile_graph only reads the
+  /// preprocessed width. These zero-row matrices never reach the prover.
+  pub(crate) fn v7_shape_inputs(
+    &self,
+    lookup_group_size: usize,
+    log_blowup: usize,
+  ) -> impl Iterator<Item = CircuitInputs<Val>> + '_ {
+    self.parsed_circuits().into_iter().map(move |pc| {
+      let mut input = CircuitInputs {
+        main_width: pc.main_width,
+        preprocessed: Some(RowMajorMatrix::new(Vec::new(), pc.fixed_width)),
+        constraints: pc.constraints.clone(),
+        ext_constraints: Vec::new(),
+        lookups: pc.lookups.clone(),
+        lookup_group_size: 1,
+      };
+      input.lookup_group_size =
+        choose_lookup_group_size(&input, lookup_group_size, log_blowup, false);
+      input
+    })
+  }
+
   /// Rebuild `SharedCircuitInputs` from this layout's parsed circuits reusing
   /// already-allocated `Arc<RowMajorMatrix<Val>>` preprocessed tables (zero copy).
   #[cfg(feature = "cuda")]
@@ -494,15 +529,7 @@ impl Tiling2Layout {
     lookup_group_sizes: &[usize],
     preps: &[Option<Arc<RowMajorMatrix<Val>>>],
   ) -> Result<Vec<SharedCircuitInputs<Val>>, String> {
-    let parsed: Vec<&ParsedCircuit> = match &self.kind {
-      Tiling2LayoutKind::SingleCircuit(sc) => vec![&sc.circuit],
-      Tiling2LayoutKind::MixedCompact(mc) => mc
-        .narrow_circuits
-        .iter()
-        .chain(mc.wide_units.iter().map(|wu| &wu.circuit))
-        .chain(mc.compact_circuits.iter())
-        .collect(),
-    };
+    let parsed = self.parsed_circuits();
     if parsed.len() != lookup_group_sizes.len() || parsed.len() != preps.len() {
       return Err(format!(
         "tiling2 shared circuit rebuild mismatch: {} circuits, {} group sizes, {} preps",
@@ -4217,20 +4244,24 @@ pub(crate) fn compute_tiling2_target_heights(
       target_heights.push(sc.rows);
     },
     Tiling2LayoutKind::MixedCompact(mc) => {
-      let shard_raw_log =
-        layout.places.max(min_height).next_power_of_two().ilog2() as usize;
+      let padded_log = |rows: usize| {
+        rows
+          .max(min_height)
+          .checked_next_power_of_two()
+          .map(|h| h.ilog2() as usize)
+          .ok_or("tiling2 padded circuit height overflow")
+      };
+      let shard_raw_log = padded_log(layout.places)?;
       let wu_raw_logs: Vec<usize> = mc
         .wide_units
         .iter()
-        .map(|wu| wu.cap.max(min_height).next_power_of_two().ilog2() as usize)
-        .collect();
+        .map(|wu| padded_log(wu.cap))
+        .collect::<Result<_, _>>()?;
       let compact_raw_logs: Vec<usize> = layout
         .compact
         .iter()
-        .map(|meta| {
-          meta.rows.max(min_height).next_power_of_two().ilog2() as usize
-        })
-        .collect();
+        .map(|meta| padded_log(meta.rows))
+        .collect::<Result<_, _>>()?;
       let max_log = shard_raw_log
         .max(wu_raw_logs.iter().copied().max().unwrap_or(min_log))
         .max(compact_raw_logs.iter().copied().max().unwrap_or(min_log));

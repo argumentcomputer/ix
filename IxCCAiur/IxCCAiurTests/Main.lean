@@ -7,6 +7,7 @@ import IxCCAiurTests.StarkAndAggrTests
 import IxCCAiurTests.LowerAndIntrinsicsTests
 import IxCCAiurTests.IxVMGuardsTests
 import IxCCAiurTests.CompilerPassTests
+import IxCCAiurTests.BackendGuardsTests
 import IxCCAiurTests.PlonkVerifierTests
 import IxCCAiurTests.ExamplesTests
 import IxCCAiurTests.DriverAndBuildGuardsTests
@@ -26,6 +27,7 @@ def main (args : List String) : IO UInt32 :=
     IxCCAiurTests.LowerAndIntrinsicsTests.suite
     IxCCAiurTests.IxVMGuardsTests.suite
     IxCCAiurTests.CompilerPassTests.suite
+    IxCCAiurTests.BackendGuardsTests.suite
     IxCCAiurTests.PlonkVerifierTests.suite
     IxCCAiurTests.ExamplesTests.suite
     IxCCAiurTests.DriverAndBuildGuardsTests.suite)) args

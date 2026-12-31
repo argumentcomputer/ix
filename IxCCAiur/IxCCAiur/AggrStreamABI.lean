@@ -57,17 +57,6 @@ def Entry.aliasAllowed (entry : Entry) (name : String) : Bool :=
   Entry.all.all fun other =>
     name != other.publicName || other == entry
 
-#guard !Entry.wrapIxvm.aliasAllowed Entry.wrapAggregate.publicName
-#guard !Entry.rangeLeaf.aliasAllowed Entry.envelope.publicName
-#guard Entry.envelope.aliasAllowed "MultiStark::ix_aggr"
-#guard !(Entry.pairFlat false true).aliasAllowed (Entry.pairFlat true false).publicName
-#guard !(Entry.pairTree true true).aliasAllowed (Entry.pairFlat true true).publicName
-#guard (Entry.pairTree false true).aliasAllowed "MultiStark::ix_aggr_pair_tree_ixvm_aggr"
-#guard Entry.all.length == 12
-#guard (Entry.all.map Entry.publicName).eraseDups.length == 12
-#guard (Entry.all.filterMap fun e => match e with
-    | .pairFlat .. | .pairTree .. => e.shape? | _ => none) == [2, 3, 4, 5, 6, 7, 8, 9]
-
 private def Entry.rootName : Entry → String
   | .envelope => "AggrEnvelope.verify"
   | .rangeLeaf => "AggrStreamEntry.verifyRangeLeaf"
@@ -75,9 +64,6 @@ private def Entry.rootName : Entry → String
   | .wrapAggregate => "AggrWrapEntry.verifyWrapAggregate"
   | .pairFlat l r => s!"AggrPairEntry.verifyPairFlat{kindName l}{kindName r}"
   | .pairTree l r => s!"AggrPairEntry.verifyPairTree{kindName l}{kindName r}"
-
-#guard (Entry.pairFlat false false).rootName == "AggrPairEntry.verifyPairFlatIxvmIxvm"
-#guard (Entry.pairTree true false).rootName == "AggrPairEntry.verifyPairTreeAggrIxvm"
 
 def Entry.bridgeName : Entry → String
   | .envelope => "_aggregation_envelope_input"
@@ -116,15 +102,6 @@ def Entry.slots : Entry → List (String × Nat × Nat)
   | .pairFlat l r => pairHead l r ++
       [("subj_left", 5, 0), ("subj_right", 5, 1), ("subj_out", 5, 2)] ++ pairAsmAx
   | .pairTree l r => pairHead l r ++ pairAsmAx ++ [("paths", 6, 1)]
-
-#guard (Entry.pairFlat false false).slots.length == 20
-#guard (Entry.pairTree false false).slots.length == 18
--- Slot names are distinct, and so are the (channel, key) pairs of two children of distinct kinds.
-#guard Entry.all.all fun e => (e.slots.map Prod.fst).eraseDups.length == e.slots.length
-#guard Entry.all.all fun e => match e with
-  | .pairFlat l r | .pairTree l r =>
-    (e.slots.map Prod.snd).eraseDups.length + (if l == r then 1 else 0) == e.slots.length
-  | _ => true
 
 private def Entry.rejected : Entry → String
   | .envelope => "aggregation step rejected"

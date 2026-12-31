@@ -2,12 +2,8 @@
 //! `A1d`: `2 × W=20` narrow shards + `Blake2b512::g_fn` wide unit + `2` compact
 //! tables) execution, sizing, proving, and `Hop 3` (`CoreChipAir` v2) bridging.
 //!
-//! Bridges any 1-shard `aggregation-v7{,-a,-c}` root proof (`~23 MiB`, 68–69
-//! circuits, 161k–171k nodes) into a compact 5-circuit `A1d` `F9 00` proof
-//! (`~2.1–2.2 MiB`) whose verifying key and dynamic pruned Merkle DAGs fit
-//! 100% inside existing `whir-prover` `Hop3RamLayout::new(true)` and
-//! `Hop3Tier::Shards5` (`m = 26`), enabling real end-to-end `< 560 KiB`
-//! `F9 05` ZK and `< 512 KiB` `F9 04` Transparent `CertiWHIR` envelopes.
+//! The layout must pass transparent v7 admission before loading fixed
+//! matrices. Hop 3 storage limits are checked separately from the profile.
 
 use std::{
   collections::{BTreeMap, BTreeSet},
@@ -37,13 +33,8 @@ use crate::whir_d2::strip_v7_batch_proof_framing;
 /// Canonical `FixedHopV7Full` entrypoint name (`MultiStark/Modules/V7/FixedHopV7Full.lean`).
 pub const HOP25_ENTRYPOINT: &str = "FixedHopV7Full::verify_root";
 
-/// Canonical non-`inline` wide units for Full-`Mathlib` `Hop 2.5`
-/// (`4×W=20` narrow shards at `<= 2^25` rows + `4` wide units
-/// `Blake2b512::g_fn` `H=2^25 width≈180` / `MmcsV7::b2_step_2g_driver`
-/// `H=2^24 width≈240` / `ProofDeserializeV7::read_u64p_vec_n` /
-/// `PcsV7::ro_dot_base8` + `2` compact tables at `<= 2^24` rows = `10`
-/// circuits total, fitting ALL 17 `Hop3RamLayout::new(true)` caps AND keeping
-/// every single circuit's coset block `<= 66 GiB` inside 95.5 GiB Blackwell VRAM!).
+/// Default wide-unit selection for layout generation. The resulting
+/// padded heights and quotient domains must pass the transparent profile.
 pub const HOP25_WIDE_CHIPS: &str =
   "Blake2b512::g_fn,MmcsV7::b2_step_2g_driver,ProofDeserializeV7::read_u64p_vec_n,PcsV7::ro_dot_base8";
 
@@ -309,6 +300,11 @@ pub fn prove_hop25_for_root(
   let layout = Tiling2Layout::parse(&layout_bytes)?;
   drop(layout_bytes);
 
+  let mut cfg = Tiling2V7Config::hop25_default(device);
+  cfg.params = params;
+  cfg.spill_dir = spill_dir;
+  cfg.check_layout(&layout)?;
+
   let (ixa_blake3, program, trace_artifact) = load_hop25_ixa(&bundle.ixa_path)?;
   if let Some(expected_b3) = layout.artifact_blake3()
     && !expected_b3.is_empty()
@@ -368,10 +364,6 @@ pub fn prove_hop25_for_root(
     &bundle.fixed_path,
     bundle.tables_path.as_deref(),
   )?;
-
-  let mut cfg = Tiling2V7Config::hop25_default(device);
-  cfg.params = params;
-  cfg.spill_dir = spill_dir;
 
   let mut wide_claim = Vec::with_capacity(2 + claim_digest_words.len());
   wide_claim.push(Val::from_u64(AIUR_CALL_TAG));
@@ -784,6 +776,9 @@ pub fn run_hop25_vk(
     .map_err(|e| format!("read {}: {e}", bundle.layout_path.display()))?;
   let layout = Tiling2Layout::parse(&layout_bytes)?;
   drop(layout_bytes);
+  let mut cfg = Tiling2V7Config::hop25_default(device);
+  cfg.keep_prover_key = device.is_some();
+  cfg.check_layout(&layout)?;
   let claim_shape = layout.claim_shape()?;
   claim_shape.validate()?;
   if claim_shape.request_template.len() != 1
@@ -799,8 +794,6 @@ pub fn run_hop25_vk(
     &bundle.fixed_path,
     bundle.tables_path.as_deref(),
   )?;
-  let mut cfg = Tiling2V7Config::hop25_default(device);
-  cfg.keep_prover_key = device.is_some();
   let prover = Tiling2V7Prover::prepare_with_config(layout, fixed, cfg)?;
   let stats = prover.check_hop3_ram_layout()?;
   let vk_bytes = prover.vk_bytes().to_vec();

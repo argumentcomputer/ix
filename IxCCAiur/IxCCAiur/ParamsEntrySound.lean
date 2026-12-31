@@ -1952,15 +1952,7 @@ theorem paramsEntry_stream_eval_root_N {world : World F} (hix : IxVMIOWorld worl
 
 end ReaderSoundness
 
-/-! ## Section 8: Sanity `#guard`s & Exact Axiom Fences -/
-
-#guard isPlainExpr checkU32Body == true
-#guard isPlainExpr (paramsAliasBodyF Nat "Prog::main0") == true
-#guard (paramsReaderFns default).length == 6
-#guard (paramsStreamReaderFns default).length == 5
-#guard digestToNats { w0 := 0, w1 := 1, w2 := 2, w3 := 3, w4 := 4, w5 := 5, w6 := 6, w7 := 7 } ==
-  [0, 1, 2, 3, 4, 5, 6, 7]
-#guard paramsEntryParamNames.length == 16
+/-! ## Section 8: Exact Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.read_keyed_bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -6677,21 +6669,6 @@ private def exOptBoolArgs : List Fir.Val :=
           .ctor { key := .src 5, tag := 0, nobj := 0, fieldKinds := [] } []]],
     .erased,
     .lit (.nat 99) ]
-
--- Compile-time checks exercising `genReaderFns`, `genParamsEntryFor`, `encodeGenVals`,
--- `encodeGenShapeVal` (including `.word .w8/.w16/.w32/.w64`), and `GenShapeVal.toFirList?`.
-#guard (genReaderFns exOptBoolProg exOptBoolCert).length == 9
-#guard Lower.isPlainExpr (genParamsEntryFor exOptBoolProg exOptBoolCert 0).body == true
-#guard GenShapeVal.toFirList? exOptBoolProg exOptBoolCert exOptBoolGenVals == some exOptBoolArgs
-#guard encodeGenVals exOptBoolProg exOptBoolCert (exOptBoolCert.fn 0).params exOptBoolArgs ==
-  [1, 42, 1, 0, 7, 0, 1, 1, 1, 2, 0, 99]
-#guard encodeGenShapeValList exOptBoolProg exOptBoolCert exOptBoolGenVals ==
-  [1, 42, 1, 0, 7, 0, 1, 1, 1, 2, 0, 99]
-#guard encodeGenShapeVal exOptBoolProg exOptBoolCert (.word .w8 255) == [255]
-#guard encodeGenShapeVal exOptBoolProg exOptBoolCert (.word .w16 0x1234) == [0x1234]
-#guard encodeGenShapeVal exOptBoolProg exOptBoolCert (.word .w32 0x04030201) == [1, 2, 3, 4]
-#guard encodeGenShapeVal exOptBoolProg exOptBoolCert (.word .w64 0x0807060504030201) ==
-  [1, 2, 3, 4, 5, 6, 7, 8]
 
 /-- **Compile-Time Non-Vacuity Round-Trip #1 (`Option Nat` + `Bool` + `Pair Nat Bool` +
 recursive `List Nat` + `.irr` + `.natLt 100`)**: constructively runs `genParamsEntryFor_forward`

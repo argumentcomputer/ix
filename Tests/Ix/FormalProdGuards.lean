@@ -1,6 +1,12 @@
 import LSpec
 import FormalAiurKeys
 import FormalTiling2Keys
+import Ix.Cli.FormalKeys
+import Ix.Cert.Whir.EnvelopeV2
+import Ix.Cert.Aggr.V7CatalogDispatch
+import Ix.Cert.Aggr.V7DischargeReceipt
+import Ix.Cert.Aggr.V7ReceiptRequests
+import Ix.Cert.Aggr.V7RemainingDispatch
 import Ix.Cert.IxVMBridge.ClaimsBytes
 import Ix.Cert.MultiStark.Ep1Claim
 import Ix.Cert.MultiStark.Ep1ClaimKeys
@@ -22,16 +28,15 @@ import Ix.Cli.FormalAiur
 /-!
 # Runtime Regression & Sanity Suite Migrated from Formal `Ix` & `MultiStark` Modules
 
-Houses all 185 executable checks migrated out of the 17 formal / MultiStark / CLI production
-`Ix/` modules so they execute inside `formal-package-tests` (`Tests/FormalPackageMain.lean`,
-`ix-formal-prod-guards`) rather than inside Lean's bytecode VM during elaboration (while keeping
-`IxTests` 100% free of Mathlib, CryptixProofs, IxVM_A, and MultiStark):
+The 188 formal, MultiStark and CLI checks and 138 v7 aggregation checks run
+in `formal-package-tests` (`Tests/FormalPackageMain.lean`, `ix-formal-prod-guards`).
+This keeps the host `IxTests` suite free of formal-package dependencies.
 
 1. `Ix.Cert.IxVMBridge.ClaimsBytes` (1)
 2. `Ix.Cert.MultiStark.Ep1WhirTerminal` (10, including `P1-1.A` short-seed fail-closed guard #10)
 3. `Ix.Cert.MultiStark.OuterZkCompiled` (2)
 4. `Ix.Cert.MultiStark.Ep1Claim` (7, including 64B `B2M16` `pinnedIxvmCVkB2m16`/`pinnedAggrCVkB2m16`)
-5. `Ix.Cert.MultiStark.Ep1ClaimKeys` (15, including `B2M16` key-pin negative controls)
+5. `Ix.Cert.MultiStark.Ep1ClaimKeys` (18, including `B2M16` key-pin negative controls)
 6. `Ix.Cert.MultiStark.Ep1ClaimParity` (17, including the legacy EP1 projection of full-width `Aggr.pubInput`)
 7. `Ix.Cert.MultiStark.Ep1ProfileSpec` (1)
 8. `Ix.Cert.MultiStark.Ep1PureVerifier` (3)
@@ -44,6 +49,7 @@ Houses all 185 executable checks migrated out of the 17 formal / MultiStark / CL
 15. `Ix.Cert.MultiStark.Verifier` (13)
 16. `Ix.Cert.MultiStark.Wire` (4)
 17. `Ix.Cli.FormalAiur` (4, preserving 128-hex `B2M16` pin digest checks)
+18. Public v7 controller inputs and receipt traversal (138)
 -/
 
 set_option compiler.extract_closed false
@@ -185,7 +191,7 @@ private def ep1ClaimSpec : LSpec.Spec :=
       (Ix.Cert.MultiStark.Ep1Claim.pinnedTiling2Hop3VkDigest.toHex ==
         "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76")
 
-/-! ## 5. `Ix.Cert.MultiStark.Ep1ClaimKeys` (15 checks) -/
+/-! ## 5. `Ix.Cert.MultiStark.Ep1ClaimKeys` (18 checks) -/
 
 namespace Ep1ClaimKeysChecks
 
@@ -194,25 +200,51 @@ open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.Ep1ClaimKeys
 open Ix.Cert.MultiStark.OuterCompiled
 
+/-- These exact rows belong to the historical EP1 circuit. They must never
+be used to configure a release verifier. -/
+private def legacyInnerRows : String := include_str "../Fixtures/ep1-v6-inner.keys"
+
+/-- Compare all five authenticated digests used by the WHIR verifier with
+the actual committed table. This checks the mapping, separate from
+CheckFormalKeys, which derives identities from the compiled programs. -/
+private def activePinsMatch (text : String) : Bool :=
+  let present := fun name =>
+    match Ix.Cli.FormalKeys.parseV7AggrPinFor text name with
+    | .ok (some pin) => pin.entry == 0 && pin.zkVkB2m16?.isSome
+    | _ => false
+  present "ixvm-c" && present "aggregation-v7-c" &&
+    Ix.Cert.Whir.PinnedAggrV7Program.all.all fun p =>
+      match Ix.Cli.FormalKeys.parseStandaloneVkB2m16 text p.formalKeysKeyName with
+      | .ok (some digest) => digest == p.vkDigest64Hex
+      | _ => false
+
 def spec : LSpec.Spec :=
   LSpec.describe "Ix.Cert.MultiStark.Ep1ClaimKeys" do
-    itBool "checkInnerKeyPins passes on committed FormalAiurKeys"
-      (checkInnerKeyPins Ix.FormalAiurKeys.text)
+    itBool "the archived v6 rows match the historical EP1 inner constants"
+      (checkInnerKeyPins legacyInnerRows)
+    itBool "the retired inner checker refuses the live v7 table"
+      (!checkInnerKeyPins Ix.FormalAiurKeys.text)
+    itBool "live v7 VM and aggregation records and all five WHIR identities agree"
+      (activePinsMatch Ix.FormalAiurKeys.text)
+    itBool "each modified authenticated identity is rejected" (
+      Ix.Cert.Whir.PinnedAggrV7Program.all.all fun p =>
+        let changed := Ix.FormalAiurKeys.text.replace p.vkDigest64Hex (String.ofList (List.replicate 128 '0'))
+        changed != Ix.FormalAiurKeys.text && !activePinsMatch changed)
     itBool "checkOuterMetaPins passes on embedded outer-meta.json"
       (checkOuterMetaPins embeddedOuterMetaText)
     itBool "checkOuterMetaManifestPin passes on embedded outer-meta.json + FormalTiling2Keys"
       (checkOuterMetaManifestPin embeddedOuterMetaText Ix.FormalTiling2Keys.text)
     itBool "negative: mutating aggregation-c digest fails checkInnerKeyPins"
-      (!checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedAggrCVkDigest.toHex
+      (!checkInnerKeyPins (legacyInnerRows.replace pinnedAggrCVkDigest.toHex
         "0000000000000000000000000000000000000000000000000000000000000000"))
     itBool "negative: mutating ixvm-c digest fails checkInnerKeyPins"
-      (!checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkDigest.toHex
+      (!checkInnerKeyPins (legacyInnerRows.replace pinnedIxvmCVkDigest.toHex
         "0000000000000000000000000000000000000000000000000000000000000000"))
     itBool "negative: mutating vk-b2m16 ixvm-c digest fails checkInnerKeyPins"
-      (!checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedIxvmCVkB2m16.toHex
+      (!checkInnerKeyPins (legacyInnerRows.replace pinnedIxvmCVkB2m16.toHex
         (String.ofList (List.replicate 128 '0'))))
     itBool "negative: mutating vk-b2m16 aggregation-c digest fails checkInnerKeyPins"
-      (!checkInnerKeyPins (Ix.FormalAiurKeys.text.replace pinnedAggrCVkB2m16.toHex
+      (!checkInnerKeyPins (legacyInnerRows.replace pinnedAggrCVkB2m16.toHex
         (String.ofList (List.replicate 128 '0'))))
     itBool "negative: mutating hop_pins[0] fails checkOuterMetaPins"
       (!checkOuterMetaPins (embeddedOuterMetaText.replace pinnedTiling2Hop1VkDigest.toHex
@@ -1682,7 +1714,706 @@ private def formalAiurSpec : LSpec.Spec :=
     itBool "compiledIxvmPinnedAllowlistBlake3Hex has 128 hex chars (64B B2M16)"
       (Ix.Cli.FormalAiur.compiledIxvmPinnedAllowlistBlake3Hex.length == 128)
 
-/-- Combined LSpec suite executing all 185 migrated formal/MultiStark/CLI production checks. -/
+/-! ## 18. Public v7 aggregation inputs and receipt traversal
+
+The fixtures exercise synthetic calls and heaps. The audits still check
+each prepared production source and the axiom sets of the proofs. -/
+
+namespace V7Checks
+
+open _root_.Ix.Cert.Aggr.V7Child
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open _root_.MultiStark (F)
+open _root_.Aggr (ChildKind dischargeShapeCode)
+open IxVM.Refinement (packDigest digestValue)
+
+namespace ChildChecks
+
+private def fixtureCalls (xs : List F) : Calls :=
+  let ptr (i : Nat) : Val := .ptr (.enum wordNode) i
+  let cells : Heap F := xs.zipIdx.map fun (x, i) =>
+    .construct wordNode "Cons" [wordV x, ptr (i + 1)]
+  [⟨decoder, [.field 0, ptr 0, .field 7, .field 11, IxVM.Refinement.digestValue
+    (0 : Ix.Cert.IxVMBridge.Digest16)], cells ++ [.construct wordNode "Nil" []]⟩]
+
+private def leafWords : List F := ([(1 : F), 7] ++ (List.range 16).map fun i => ((i + 1 : Nat) : F))
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7ChildAudit" do
+  LSpec.itCheck "decode a complete leaf row" (fun () =>
+    carriesRow (fixtureCalls leafWords) leafWords
+  )
+  LSpec.itCheck "reject a missing call" (fun () =>
+    !carriesRow [] leafWords
+  )
+  LSpec.itCheck "reject a shortened expected row" (fun () =>
+    !carriesRow (fixtureCalls leafWords) (leafWords.take 10)
+  )
+  LSpec.itCheck "reject a changed final word" (fun () =>
+    !carriesRow (fixtureCalls leafWords) (leafWords.set 17 0)
+  )
+  LSpec.itCheck "reject a trailing word" (fun () =>
+    !carriesRow (fixtureCalls (leafWords ++ [0])) leafWords
+  )
+  LSpec.itCheck "reject a word beyond u32" (fun () =>
+    !carriesRow (fixtureCalls (leafWords.set 17 (2^32 + 16))) leafWords
+  )
+
+end ChildChecks
+
+namespace ChildChainChecks
+
+private def keys : WrapKeys where
+  vmKey := "vm".toUTF8
+  vmIdx := ⟨7, by decide⟩
+  selfKey := "self".toUTF8
+  aggrIdx := ⟨11, by decide⟩
+
+private def out := "claim".toUTF8
+
+private def atKey (i : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) i
+
+private def sample (kind : F) : Call F :=
+  ⟨"AggregationV7::aggr_wrap", wrapArgs kind (atKey 0) (atKey 1) 7 11
+      (packDigest (Address.b2m16 keys.allowed)) (packDigest (Address.b2m16 out)),
+    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
+
+private def alterAddress (k : ByteArray) : Val :=
+  let changed := (Address.b2m16 k).hash.set! 63 (((Address.b2m16 k).hash)[63]! ^^^ 1)
+  .tuple (changed.data.toList.map fun b => .field (b.toNat : F))
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7ChildChainAudit" do
+  LSpec.itCheck "match an IxVM wrap" (fun () =>
+    matchesWrap keys 0 out (sample 0)
+  )
+  LSpec.itCheck "match an aggregate wrap" (fun () =>
+    matchesWrap keys 1 out (sample 1)
+  )
+  LSpec.itCheck "reject the wrong child kind" (fun () =>
+    !matchesWrap keys 0 out (sample 1)
+  )
+  LSpec.itCheck "reject a different statement" (fun () =>
+    !matchesWrap keys 1 "other".toUTF8 (sample 1)
+  )
+  LSpec.itCheck "reject a pair controller" (fun () =>
+    !matchesWrap keys 1 out { sample 1 with name := "AggregationV7::aggr_pair" }
+  )
+  LSpec.itCheck "reject a changed VM index" (fun () =>
+    !matchesWrap keys 0 out { sample 0 with args := (sample 0).args.set 3 (natV 8) }
+  )
+  LSpec.itCheck "reject a changed aggregate index" (fun () =>
+    !matchesWrap keys 1 out { sample 1 with args := (sample 1).args.set 4 (natV 12) }
+  )
+  LSpec.itCheck "reject reversed verifier keys" (fun () =>
+    !matchesWrap keys 1 out { sample 1 with heap := [keyCell keys.selfKey, keyCell keys.vmKey] }
+  )
+  LSpec.itCheck "reject a missing aggregate key" (fun () =>
+    !matchesWrap keys 1 out { sample 1 with heap := [keyCell keys.vmKey] }
+  )
+  LSpec.itCheck "reject a changed VM key address" (fun () =>
+    !matchesWrap keys 0 out { sample 0 with heap := [alterAddress keys.vmKey, keyCell keys.selfKey] }
+  )
+  LSpec.itCheck "reject a changed aggregate key address" (fun () =>
+    !matchesWrap keys 1 out { sample 1 with heap := [keyCell keys.vmKey, alterAddress keys.selfKey] }
+  )
+
+end ChildChainChecks
+
+namespace PairChecks
+
+private def fixtureKeys : WrapKeys where
+  vmKey := "vm".toUTF8
+  vmIdx := ⟨7, by decide⟩
+  selfKey := "aggregation".toUTF8
+  aggrIdx := ⟨11, by decide⟩
+
+private def keyPtr (i : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) i
+private def rowPtr (i : Nat) : Val := .ptr (.enum wordNode) i
+private def allowed := packDigest (Address.b2m16 fixtureKeys.allowed)
+private def publicRow (k : ChildKind) (out : ByteArray) : List F :=
+  match k with
+  | .ixvm => Ix.Cert.IxVMBridge.claimFp 7 (packDigest (Address.b2m16 out))
+  | .aggr => Ix.Cert.IxVMBridge.aggrClaimFp 11 allowed (packDigest (Address.b2m16 out))
+
+private def fixtureDecoder (k : ChildKind) (xs : List F) : Call F :=
+  let cells : Heap F := xs.zipIdx.map fun (x, i) =>
+    .construct wordNode "Cons" [wordV x, rowPtr (i + 1)]
+  ⟨decoder, [natV k.code, rowPtr 0, natV 7, natV 11, digestValue allowed],
+    cells ++ [.construct wordNode "Nil" []]⟩
+
+private def joinCall (mode : Bool) (l r : ChildKind) : Call F :=
+  ⟨pairName mode, [natV l.code, natV r.code, keyPtr 0, keyPtr 1, natV 7, natV 11,
+    digestValue allowed, digestValue (packDigest (Address.b2m16 "output".toUTF8))],
+    [keyCell fixtureKeys.vmKey, keyCell fixtureKeys.selfKey]⟩
+
+private def sample (mode : Bool) (l r : ChildKind) (shape : Nat) : Bool :=
+  let x := publicRow l "left".toUTF8
+  let y := publicRow r "right".toUTF8
+  let a := fixtureDecoder l x
+  let b := fixtureDecoder r y
+  let c := joinCall mode l r
+  pairShape mode l r == shape && pairIdentity fixtureKeys [c, a, b] &&
+    pairRows [c, a, b] == some (x, y) && pairRows [c, b, a] != some (x, y)
+
+private def pairCall := joinCall true .ixvm .aggr
+private def leftCall := fixtureDecoder .ixvm (publicRow .ixvm "left".toUTF8)
+private def rightCall := fixtureDecoder .aggr (publicRow .aggr "right".toUTF8)
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7PairAudit" do
+  LSpec.itCheck "flat IxVM and IxVM shape 2" (fun () =>
+    sample false .ixvm .ixvm 2
+  )
+  LSpec.itCheck "flat IxVM and aggregate shape 3" (fun () =>
+    sample false .ixvm .aggr 3
+  )
+  LSpec.itCheck "flat aggregate and IxVM shape 4" (fun () =>
+    sample false .aggr .ixvm 4
+  )
+  LSpec.itCheck "flat aggregate and aggregate shape 5" (fun () =>
+    sample false .aggr .aggr 5
+  )
+  LSpec.itCheck "structural IxVM and IxVM shape 6" (fun () =>
+    sample true .ixvm .ixvm 6
+  )
+  LSpec.itCheck "structural IxVM and aggregate shape 7" (fun () =>
+    sample true .ixvm .aggr 7
+  )
+  LSpec.itCheck "structural aggregate and IxVM shape 8" (fun () =>
+    sample true .aggr .ixvm 8
+  )
+  LSpec.itCheck "structural aggregate and aggregate shape 9" (fun () =>
+    sample true .aggr .aggr 9
+  )
+  LSpec.itCheck "reject a missing controller" (fun () =>
+    !pairIdentity fixtureKeys []
+  )
+  LSpec.itCheck "reject a reversed heap" (fun () =>
+    !pairIdentity fixtureKeys [{ pairCall with heap := pairCall.heap.reverse }]
+  )
+  LSpec.itCheck "reject a changed VM index" (fun () =>
+    !pairIdentity fixtureKeys [{ pairCall with args := pairCall.args.set 4 (natV 11) }]
+  )
+  LSpec.itCheck "reject a changed aggregate index" (fun () =>
+    !pairIdentity fixtureKeys [{ pairCall with args := pairCall.args.set 5 (natV 7) }]
+  )
+  LSpec.itCheck "reject a wrap preceding a pair" (fun () =>
+    !pairIdentity fixtureKeys [{ pairCall with name := "AggregationV7::aggr_wrap" }, pairCall]
+  )
+  LSpec.itCheck "reject one child" (fun () =>
+    (pairRows [leftCall]).isNone
+  )
+  LSpec.itCheck "reject three children" (fun () =>
+    (pairRows [leftCall, rightCall, rightCall]).isNone
+  )
+  LSpec.itCheck "reject empty right arguments" (fun () =>
+    (pairRows [leftCall, { rightCall with args := [] }]).isNone
+  )
+  LSpec.itCheck "reject a truncated left heap" (fun () =>
+    (pairRows [{ leftCall with heap := leftCall.heap.take 18 }, rightCall]).isNone
+  )
+  LSpec.itCheck "reject a truncated right heap" (fun () =>
+    (pairRows [leftCall, { rightCall with heap := rightCall.heap.take 34 }]).isNone
+  )
+  LSpec.itCheck "reject absent child envelopes" (fun () =>
+    !carriesPairBodies [leftCall, rightCall] ByteArray.empty ByteArray.empty
+  )
+
+end PairChecks
+
+namespace QuadChecks
+
+private def ptr (i : Nat) : Val := .ptr (.enum wordNode) i
+private def rowCall (kind : F) (xs : List F) : Call F :=
+  let cells : Heap F := xs.zipIdx.map fun (x, i) => .construct wordNode "Cons" [wordV x, ptr (i+1)]
+  ⟨decoder, [.field kind, ptr 0, .field 7, .field 11, IxVM.Refinement.digestValue
+    (0 : Ix.Cert.IxVMBridge.Digest16)], cells ++ [.construct wordNode "Nil" []]⟩
+
+private def leafWords : List F := [1, 7] ++ (List.range 16).map (fun i => (i : F))
+private def innerWords : List F := [1, 11] ++ List.replicate 16 0 ++ leafWords.drop 2
+private def a := rowCall 0 leafWords
+private def b := rowCall 1 innerWords
+private def malformed : Call F :=
+  { a with heap := a.heap.set 0 (.construct wordNode "Cons"
+      [.tuple (.field 256 :: List.replicate 7 (.field 0)), ptr 1]) }
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7QuadAudit" do
+  LSpec.itCheck "decode the 18-word leaf" (fun () =>
+    decoderWords a.heap (ptr 0) == some leafWords
+  )
+  LSpec.itCheck "decode the 34-word aggregate" (fun () =>
+    decoderWords b.heap (ptr 0) == some innerWords
+  )
+  LSpec.itCheck "accept four alternating decoders" (fun () =>
+    canonicalDecoders [a, b, a, b]
+  )
+  LSpec.itCheck "reject an empty sequence" (fun () =>
+    !canonicalDecoders []
+  )
+  LSpec.itCheck "reject a non-byte limb" (fun () =>
+    !canonicalDecoders [a, b, a, malformed]
+  )
+  LSpec.itCheck "reject missing arguments" (fun () =>
+    !canonicalDecoders [a, { b with args := [] }]
+  )
+  LSpec.itCheck "reject a truncated leaf heap" (fun () =>
+    !canonicalDecoders [a, b, { a with heap := a.heap.take 18 }]
+  )
+  LSpec.itCheck "reject a trailing aggregate word" (fun () =>
+    !canonicalDecoders [rowCall 1 (innerWords ++ [0])]
+  )
+  LSpec.itCheck "reject a cyclic word list" (fun () =>
+    !canonicalDecoders [{ a with heap := a.heap.set 0 (.construct wordNode "Cons" [wordV 0, ptr 0]) }]
+  )
+
+end QuadChecks
+
+namespace QuadChildrenChecks
+
+private def quadKeysFixture : WrapKeys where
+  vmKey := "vm".toUTF8
+  vmIdx := ⟨7, by decide⟩
+  selfKey := "aggregation".toUTF8
+  aggrIdx := ⟨11, by decide⟩
+
+private def keyAt (i : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) i
+private def rowAt (i : Nat) : Val := .ptr (.enum wordNode) i
+
+private def selectedQuad (mode : Bool) : Call F :=
+  ⟨quadName mode, quadArgs quadKeysFixture (keyAt 0) (keyAt 1) "output".toUTF8,
+    [keyCell quadKeysFixture.vmKey, keyCell quadKeysFixture.selfKey]⟩
+
+private def sampleDecoder (kind : F) (xs : List F) : Call F :=
+  let cells : Heap F := xs.zipIdx.map fun (x, i) =>
+    .construct wordNode "Cons" [wordV x, rowAt (i + 1)]
+  ⟨decoder, [.field kind, rowAt 0, natV 7, natV 11,
+    digestValue (packDigest (Address.b2m16 quadKeysFixture.allowed))],
+    cells ++ [.construct wordNode "Nil" []]⟩
+
+private def vmWords : List F :=
+  Ix.Cert.IxVMBridge.claimFp 7 (packDigest (Address.b2m16 "vm claim".toUTF8))
+private def aggrWords : List F :=
+  Ix.Cert.IxVMBridge.aggrClaimFp 11 (packDigest (Address.b2m16 quadKeysFixture.allowed))
+    (packDigest (Address.b2m16 "recursive claim".toUTF8))
+private def vmCall := sampleDecoder 0 vmWords
+private def aggrCall := sampleDecoder 1 aggrWords
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7QuadChildrenAudit" do
+  LSpec.itCheck "match the flat quad" (fun () =>
+    quadIdentity quadKeysFixture [selectedQuad false, vmCall, aggrCall, vmCall, aggrCall]
+  )
+  LSpec.itCheck "match the structural quad" (fun () =>
+    quadIdentity quadKeysFixture [selectedQuad true, aggrCall, vmCall, vmCall, vmCall]
+  )
+  LSpec.itCheck "reject a missing controller" (fun () =>
+    !quadIdentity quadKeysFixture []
+  )
+  LSpec.itCheck "reject the wrong entry index" (fun () =>
+    !quadIdentity quadKeysFixture [{ selectedQuad true with args := (selectedQuad true).args.set 3 (natV 7) }]
+  )
+  LSpec.itCheck "reject reversed verifier keys" (fun () =>
+    !quadIdentity quadKeysFixture [{ selectedQuad false with heap := (selectedQuad false).heap.reverse }]
+  )
+  LSpec.itCheck "reject an earlier pair controller" (fun () =>
+    !quadIdentity quadKeysFixture [{ selectedQuad false with name := pairName true }, selectedQuad true]
+  )
+  LSpec.itCheck "preserve two identical pairs in order" (fun () =>
+    quadRows [selectedQuad false, vmCall, aggrCall, vmCall, aggrCall] ==
+      some ((vmWords, aggrWords), (vmWords, aggrWords))
+  )
+  LSpec.itCheck "distinguish the swapped middle children" (fun () =>
+    quadRows [vmCall, vmCall, aggrCall, aggrCall] !=
+      some ((vmWords, aggrWords), (vmWords, aggrWords))
+  )
+  LSpec.itCheck "preserve four identical children" (fun () =>
+    quadRows [vmCall, vmCall, vmCall, vmCall] == some ((vmWords, vmWords), (vmWords, vmWords))
+  )
+  LSpec.itCheck "reject three children" (fun () =>
+    (quadRows [vmCall, aggrCall, vmCall]).isNone
+  )
+  LSpec.itCheck "reject five children" (fun () =>
+    (quadRows [vmCall, aggrCall, vmCall, aggrCall, vmCall]).isNone
+  )
+  LSpec.itCheck "reject a truncated final heap" (fun () =>
+    (quadRows [vmCall, aggrCall, vmCall, { aggrCall with heap := aggrCall.heap.take 34 }]).isNone
+  )
+  LSpec.itCheck "reject absent child envelopes" (fun () =>
+    !carriesQuadBodies [vmCall, aggrCall, vmCall, aggrCall]
+      ByteArray.empty ByteArray.empty ByteArray.empty ByteArray.empty
+  )
+
+end QuadChildrenChecks
+
+namespace CatalogDispatch
+
+private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
+private def ptr (i : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) i
+private def sample (mode : Bool) : Call F :=
+  ⟨catalogName mode, [ptr 0, ptr 1, natV 7, natV 11,
+    digestValue (packDigest (Address.b2m16 keys.allowed)),
+    digestValue (packDigest (Address.b2m16 "output".toUTF8))],
+    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
+
+private def cross := sample false
+private def join := sample true
+private def other : Call F := { cross with name := "AggregationV7::aggr_quad_v7" }
+private def ordinary : Call F := { join with name := "AggregationV7::aggr_read_byte" }
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7CatalogDispatch" do
+  LSpec.itCheck "match cross-binding shape 15" (fun () =>
+    catalogShape false == 15 && catalogIdentity keys [ordinary, cross]
+  )
+  LSpec.itCheck "match catalog shape 16" (fun () =>
+    catalogShape true == 16 && catalogIdentity keys [join, ordinary]
+  )
+  LSpec.itCheck "reject an empty trace" (fun () =>
+    !catalogIdentity keys []
+  )
+  LSpec.itCheck "reject an ordinary call alone" (fun () =>
+    !catalogIdentity keys [ordinary]
+  )
+  LSpec.itCheck "reject cross before join" (fun () =>
+    !catalogIdentity keys [cross, join]
+  )
+  LSpec.itCheck "reject join before cross" (fun () =>
+    !catalogIdentity keys [join, cross]
+  )
+  LSpec.itCheck "reject quad before join" (fun () =>
+    !catalogIdentity keys [other, join]
+  )
+  LSpec.itCheck "reject quad after cross" (fun () =>
+    !catalogIdentity keys [cross, other]
+  )
+  LSpec.itCheck "reject quad alone" (fun () =>
+    !catalogIdentity keys [other]
+  )
+  LSpec.itCheck "reject reversed heap cells" (fun () =>
+    !catalogIdentity keys [{ cross with heap := cross.heap.reverse }]
+  )
+  LSpec.itCheck "reject a missing heap cell" (fun () =>
+    !catalogIdentity keys [{ join with heap := join.heap.take 1 }]
+  )
+  LSpec.itCheck "reject a changed VM pointer" (fun () =>
+    !catalogIdentity keys [{ join with args := join.args.set 0 (ptr 1) }]
+  )
+  LSpec.itCheck "reject a changed VM index" (fun () =>
+    !catalogIdentity keys [{ cross with args := cross.args.set 2 (natV 11) }]
+  )
+  LSpec.itCheck "reject a changed aggregate index" (fun () =>
+    !catalogIdentity keys [{ join with args := join.args.set 3 (natV 7) }]
+  )
+  LSpec.itCheck "reject an invalid allowed digest" (fun () =>
+    !catalogIdentity keys [{ join with args := join.args.set 4 (natV 0) }]
+  )
+  LSpec.itCheck "reject a missing statement argument" (fun () =>
+    !catalogIdentity keys [{ cross with args := cross.args.take 5 }]
+  )
+
+end CatalogDispatch
+
+namespace DischargeDispatch
+
+private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
+private def ptr (n : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) n
+private def sample (kind : ChildKind) : Call F :=
+  ⟨"AggregationV7::aggr_discharge_binding",
+    [natV kind.code, ptr 0, ptr 1, natV 7, natV 11,
+      digestValue (packDigest (Address.b2m16 keys.allowed)),
+      digestValue (packDigest (Address.b2m16 "output".toUTF8))],
+    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
+
+private def leaf := sample .ixvm
+private def recursive := sample .aggr
+private def other : Call F := { recursive with name := "AggregationV7::aggr_discharge_eval" }
+private def ordinary : Call F := { leaf with name := "AggregationV7::aggr_read_byte" }
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7DischargeDispatch" do
+  LSpec.itCheck "match IxVM discharge shape 13" (fun () =>
+    dischargeShapeCode .ixvm == 13 && dischargeIdentity keys [ordinary, leaf]
+  )
+  LSpec.itCheck "match aggregate discharge shape 14" (fun () =>
+    dischargeShapeCode .aggr == 14 && dischargeIdentity keys [recursive, ordinary]
+  )
+  LSpec.itCheck "reject an empty trace" (fun () =>
+    !dischargeIdentity keys []
+  )
+  LSpec.itCheck "reject an ordinary call alone" (fun () =>
+    !dischargeIdentity keys [ordinary]
+  )
+  LSpec.itCheck "reject evaluation before recursive discharge" (fun () =>
+    !dischargeIdentity keys [other, recursive]
+  )
+  LSpec.itCheck "reject evaluation after leaf discharge" (fun () =>
+    !dischargeIdentity keys [leaf, other]
+  )
+  LSpec.itCheck "reject two binding controllers" (fun () =>
+    !dischargeIdentity keys [leaf, recursive]
+  )
+  LSpec.itCheck "reject reversed key cells" (fun () =>
+    !dischargeIdentity keys [{ leaf with heap := leaf.heap.reverse }]
+  )
+  LSpec.itCheck "reject a third child kind" (fun () =>
+    !dischargeIdentity keys [{ leaf with args := leaf.args.set 0 (natV 2) }]
+  )
+  LSpec.itCheck "reject a changed VM index" (fun () =>
+    !dischargeIdentity keys [{ leaf with args := leaf.args.set 3 (natV 11) }]
+  )
+  LSpec.itCheck "reject a changed aggregate index" (fun () =>
+    !dischargeIdentity keys [{ recursive with args := recursive.args.set 4 (natV 7) }]
+  )
+  LSpec.itCheck "reject an invalid allowed digest" (fun () =>
+    !dischargeIdentity keys [{ recursive with args := recursive.args.set 5 (natV 0) }]
+  )
+  LSpec.itCheck "reject a missing first argument" (fun () =>
+    !dischargeIdentity keys [{ recursive with args := recursive.args.drop 1 }]
+  )
+
+end DischargeDispatch
+
+namespace RemainingDispatch
+
+private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
+private def ptr (n : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) n
+private def out := "output".toUTF8
+private def three := [ptr 0, ptr 1, digestValue (packDigest (Address.b2m16 out))]
+private def six := [ptr 0, ptr 1, natV 7, natV 11, digestValue (packDigest (Address.b2m16 keys.allowed)),
+  digestValue (packDigest (Address.b2m16 out))]
+private def sample (n : String) (args : List Val) : Call F :=
+  ⟨n, args, [keyCell keys.vmKey, keyCell keys.selfKey]⟩
+private def leaf := sample "AggregationV7::aggr_range_leaf" three
+private def join := sample "AggregationV7::aggr_range_join" six
+private def root := sample "AggregationV7::aggr_range_root" six
+private def link := sample "AggregationV7::aggr_dynamic_link" six
+private def discharge := sample "AggregationV7::aggr_discharge_eval" six
+private def other := sample "AggregationV7::aggr_catalog_join" six
+private def ordinary := sample "AggregationV7::aggr_read_byte" []
+private def observed (events : Calls) := remainingSelection keys out events
+private def code (c : Call F) := (observed [ordinary, c]).map RemainingShape.code
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7RemainingDispatch" do
+  LSpec.itCheck "select range leaf 10" (fun () =>
+    code leaf == some 10
+  )
+  LSpec.itCheck "select range join 11" (fun () =>
+    code join == some 11
+  )
+  LSpec.itCheck "select range root 12" (fun () =>
+    code root == some 12
+  )
+  LSpec.itCheck "select dynamic link 17" (fun () =>
+    code link == some 17
+  )
+  LSpec.itCheck "select evaluation discharge 18" (fun () =>
+    code discharge == some 18
+  )
+  LSpec.itCheck "reject an empty trace" (fun () =>
+    (observed []).isNone
+  )
+  LSpec.itCheck "reject an ordinary call alone" (fun () =>
+    (observed [ordinary]).isNone
+  )
+  LSpec.itCheck "reject catalog join" (fun () =>
+    (observed [other]).isNone
+  )
+  LSpec.itCheck "reject catalog before range join" (fun () =>
+    (observed [other, join]).isNone
+  )
+  LSpec.itCheck "reject catalog after dynamic link" (fun () =>
+    (observed [link, other]).isNone
+  )
+  LSpec.itCheck "reject two distinct remaining controllers" (fun () =>
+    (observed [discharge, link]).isNone
+  )
+  LSpec.itCheck "reject duplicate range leaves" (fun () =>
+    (observed [leaf, leaf]).isNone
+  )
+  LSpec.itCheck "reject six arguments on a leaf" (fun () =>
+    (observed [{ leaf with args := six }]).isNone
+  )
+  LSpec.itCheck "reject three arguments on a join" (fun () =>
+    (observed [{ join with args := three }]).isNone
+  )
+  LSpec.itCheck "reject the wrong root VM index" (fun () =>
+    (observed [{ root with args := six.set 2 (natV 8) }]).isNone
+  )
+  LSpec.itCheck "reject the wrong discharge aggregate index" (fun () =>
+    (observed [{ discharge with args := six.set 3 (natV 7) }]).isNone
+  )
+  LSpec.itCheck "reject an invalid link digest" (fun () =>
+    (observed [{ link with args := six.set 4 (natV 1) }]).isNone
+  )
+  LSpec.itCheck "reject reversed leaf key cells" (fun () =>
+    (observed [{ leaf with heap := leaf.heap.reverse }]).isNone
+  )
+  LSpec.itCheck "reject a missing join key" (fun () =>
+    (observed [{ join with heap := join.heap.take 1 }]).isNone
+  )
+  LSpec.itCheck "reject a changed leaf statement" (fun () =>
+    !remainingIdentity keys "different".toUTF8 [leaf]
+  )
+  LSpec.itCheck "reject a changed link statement" (fun () =>
+    !remainingIdentity keys "different".toUTF8 [link]
+  )
+
+end RemainingDispatch
+
+namespace DischargeReceipt
+open _root_.Ix.Cert.Aggr.V7Child.BindingDischarge (Subject matchesStatements)
+
+private def sample : Subject := ⟨Address.zero, Address.zero, none, Address.zero, none⟩
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7DischargeReceipt" do
+  LSpec.itCheck "match a transition from assumed to discharged" (fun () =>
+    matchesStatements sample (sample.checkEnv true).ser (sample.checkEnv false).ser
+  )
+  LSpec.itCheck "reject a reversed transition" (fun () =>
+    !(matchesStatements sample (sample.checkEnv false).ser (sample.checkEnv true).ser)
+  )
+  LSpec.itCheck "reject an unchanged assumption" (fun () =>
+    !(matchesStatements sample (sample.checkEnv true).ser (sample.checkEnv true).ser)
+  )
+  LSpec.itCheck "reject a role claim as a source" (fun () =>
+    !(matchesStatements sample sample.role.ser (sample.checkEnv false).ser)
+  )
+  LSpec.itCheck "reject an empty binding address" (fun () =>
+    !({ sample with binding := ⟨ByteArray.empty⟩ } : Subject).wellFormed
+  )
+
+end DischargeReceipt
+
+namespace ReceiptChecks
+
+private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
+private def ptr (n : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) n
+private def sample : Call F :=
+  ⟨"AggregationV7::aggr_wrap",
+    wrapArgs 0 (ptr 0) (ptr 1) 7 11 (packDigest (Address.b2m16 keys.allowed))
+      (packDigest (Address.b2m16 "output".toUTF8)),
+    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
+private def nested : Call F := { sample with name := pairName false }
+
+private def vm (n : UInt8) : ReceiptTree := .leaf (.contains Address.zero Address.zero) ⟨#[n]⟩
+private def r : EntryReceipt := ⟨"output".toUTF8, ByteArray.empty, [], [sample]⟩
+private def tree : ReceiptTree :=
+  .wrap r (.quad r (.pair r (vm 0) (vm 1)) (vm 1) (.wrap r (vm 2)) (vm 3))
+private def marker (path : List Nat) :=
+  (tree.atPath path).map fun child => child.output.envelope
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7ReceiptAudit" do
+  LSpec.itCheck "match a top-level wrap" (fun () =>
+    wrapIdentity keys 0 "output".toUTF8 [sample]
+  )
+  LSpec.itCheck "reject a missing wrap" (fun () =>
+    !wrapIdentity keys 0 "output".toUTF8 []
+  )
+  LSpec.itCheck "reject a nested call before the wrap" (fun () =>
+    !wrapIdentity keys 0 "output".toUTF8 [nested, sample]
+  )
+  LSpec.itCheck "reject a nested call after the wrap" (fun () =>
+    !wrapIdentity keys 0 "output".toUTF8 [sample, nested]
+  )
+  LSpec.itCheck "reject a changed wrap kind" (fun () =>
+    !wrapIdentity keys 1 "output".toUTF8 [sample]
+  )
+  LSpec.itCheck "reject a changed wrap statement" (fun () =>
+    !wrapIdentity keys 0 "other".toUTF8 [sample]
+  )
+  LSpec.itCheck "reject a reversed wrap heap" (fun () =>
+    !wrapIdentity keys 0 "output".toUTF8 [{ sample with heap := sample.heap.reverse }]
+  )
+  LSpec.itCheck "preserve duplicate leaves and order" (fun () =>
+    tree.leaves.map Prod.snd == [⟨#[0]⟩, ⟨#[1]⟩, ⟨#[1]⟩, ⟨#[2]⟩, ⟨#[3]⟩]
+  )
+  LSpec.itCheck "select the second child of the nested pair" (fun () =>
+    marker [0,0,1] == some ⟨#[1]⟩
+  )
+  LSpec.itCheck "select the repeated leaf at its own path" (fun () =>
+    marker [0,1] == some ⟨#[1]⟩
+  )
+  LSpec.itCheck "select the wrapped third child" (fun () =>
+    marker [0,2,0] == some ⟨#[2]⟩
+  )
+  LSpec.itCheck "select the fourth child" (fun () =>
+    marker [0,3] == some ⟨#[3]⟩
+  )
+  LSpec.itCheck "reject out-of-range paths" (fun () =>
+    (marker [0,0,2]).isNone && (marker [0,4]).isNone && (marker [1]).isNone
+  )
+  LSpec.itCheck "reject an empty transparent leaf envelope" (fun () =>
+    !(vm 0).checkReceipts keys ByteArray.empty false
+  )
+  LSpec.itCheck "reject an empty ZK leaf envelope" (fun () =>
+    !(vm 0).checkReceipts keys ByteArray.empty true
+  )
+  LSpec.itCheck "reject a tree with missing receipts" (fun () =>
+    !tree.checkReceipts keys ByteArray.empty false
+  )
+
+end ReceiptChecks
+
+namespace ReceiptRequests
+open _root_.Ix.Cert.Aggr.V7Child.ReceiptTree (Request walk)
+open _root_.Ix.Cert.Aggr.V7Child.ReceiptTree.Request (Plan root)
+
+private def sample : Request Unit := root () true ("s".toUTF8, "proof".toUTF8)
+
+private def repeated : PairChild := .leaf (.contains Address.zero Address.zero) ByteArray.empty
+
+private def testPlan : Plan Unit Nat Nat where
+  queries n := match n.revPath with
+    | [] => [(0, 4)]
+    | i :: _ => [(i+1, i+5)]
+  openJoin _ _ := ⟨[], [], .pair repeated repeated⟩
+
+private def answers (x : Nat) := some (x + 4)
+private def testWalk (credit depth : Nat) (db : Nat → Option Nat) :=
+  walk testPlan.next testPlan.queries ⟨1, credit⟩ db sample depth
+
+def spec : LSpec.Spec := LSpec.describe "Ix.Cert.Aggr.V7ReceiptRequests" do
+  LSpec.itCheck "distinguish equal outputs by slot" (fun () =>
+    (testPlan.children sample).map (·.revPath) == [[0], [1]]
+  )
+  LSpec.itCheck "select transparent children" (fun () =>
+    (testPlan.children sample).all (fun n => !n.mode)
+  )
+  LSpec.itCheck "retain query order and remaining credit" (fun () =>
+    testWalk 4 1 answers == some ([(0,4), (1,5), (2,6)], 1)
+  )
+  LSpec.itCheck "reject insufficient credit" (fun () =>
+    (testWalk 2 1 answers).isNone
+  )
+  LSpec.itCheck "reject insufficient depth" (fun () =>
+    (testWalk 4 0 answers).isNone
+  )
+  LSpec.itCheck "reject a missing answer" (fun () =>
+    (testWalk 4 1 (fun i => if i == 2 then none else answers i)).isNone
+  )
+  LSpec.itCheck "reject a changed answer" (fun () =>
+    (testWalk 4 1 (fun i => if i == 1 then some 6 else answers i)).isNone
+  )
+  LSpec.itCheck "read complete entries" (fun () =>
+    (testPlan.read answers sample).isSome
+  )
+  LSpec.itCheck "reject a missing entry" (fun () =>
+    (testPlan.read (fun _ => none) sample).isNone
+  )
+
+end ReceiptRequests
+
+def suite : LSpec.Spec := do
+  ChildChecks.spec
+  ChildChainChecks.spec
+  PairChecks.spec
+  QuadChecks.spec
+  QuadChildrenChecks.spec
+  CatalogDispatch.spec
+  DischargeDispatch.spec
+  RemainingDispatch.spec
+  DischargeReceipt.spec
+  ReceiptChecks.spec
+  ReceiptRequests.spec
+
+end V7Checks
+
+/-- All 323 compiled regression checks. -/
 def suite : LSpec.Spec := do
   claimsBytesSpec
   Ep1WhirTerminalChecks.spec
@@ -1701,5 +2432,6 @@ def suite : LSpec.Spec := do
   VerifierChecks.spec
   WireChecks.spec
   formalAiurSpec
+  V7Checks.suite
 
 end Tests.Ix.FormalProdGuards

@@ -767,6 +767,93 @@ fn build_option_c_single_circuit_fixture(rows: usize) -> (Vec<u8>, Vec<u8>) {
   (serde_json::to_vec(&layout_json).expect("serialize layout"), fixed_bin)
 }
 
+/// Vary only the layout metadata. Even at the production limits this fixture
+/// allocates no tall fixed columns, packed witness, or LDE.
+fn shape_only_single(k: usize, cubic: bool) -> Vec<u8> {
+  let (bytes, _) = build_option_c_single_circuit_fixture(512);
+  let mut layout: Value = serde_json::from_slice(&bytes).unwrap();
+  let rows = 1usize << k;
+  layout["places"] = json!(rows);
+  layout["ids_per_shard"] = json!(rows);
+  layout["caps"][0] = json!(rows);
+  let sc = &mut layout["single_circuit"];
+  sc["rows"] = json!(rows);
+  sc["constituents"][0]["rows"] = json!(rows);
+  if cubic {
+    // Existing node 23 has degree two. Multiplying by column 1 gives
+    // degree three, requiring a two-chunk transparent quotient.
+    sc["circuit"]["nodes"].as_array_mut().unwrap().push(json!(["mul", 23, 1]));
+    sc["circuit"]["zeros"] = json!([25]);
+    sc["num_constraints"] = json!(1);
+  }
+  serde_json::to_vec(&layout).unwrap()
+}
+
+#[test]
+fn v7_preflight_trace_and_quotient_boundaries() {
+  for (params, cap) in [
+    (stark_shrinker::v7::V7_INNER_LB3_PARAMS, 25),
+    (TILING2_V7_DEFAULT_PARAMS, 23),
+    (stark_shrinker::v7::V7_EP1_PARAMS, 23),
+  ] {
+    let cfg = Tiling2V7Config::new(params);
+    let check = |k, cubic| {
+      let layout = Tiling2Layout::parse(&shape_only_single(k, cubic)).unwrap();
+      cfg.check_layout(&layout)
+    };
+    check(cap, false).expect("linear quotient at trace cap");
+    check(cap - 1, true).expect("two quotient chunks at domain cap");
+    assert!(check(cap + 1, false).unwrap_err().contains("outside admissible"));
+    let bytes = shape_only_single(cap, true);
+    let err =
+      Tiling2V7Prover::prepare_from_bytes(&bytes, &[], None, cfg.clone())
+        .err()
+        .expect("quotient over cap must fail before reading fixed.bin");
+    assert!(err.contains("quotient log degree"), "{err}");
+    let unchecked = Tiling2V7Config { enforce_cdhz25_floor: false, ..cfg };
+    assert!(
+      unchecked.check_layout(&Tiling2Layout::parse(&bytes).unwrap()).is_err()
+    );
+  }
+}
+
+#[test]
+fn v7_preflight_keeps_below_floor_cpu_geometry_separate() {
+  let params = V7Parameters {
+    num_queries: 8,
+    query_proof_of_work_bits: 0,
+    ..TILING2_V7_DEFAULT_PARAMS
+  };
+  let layout = Tiling2Layout::parse(&shape_only_single(24, false)).unwrap();
+  let mut cfg = Tiling2V7Config::new(params);
+  assert!(cfg.check_layout(&layout).is_err());
+  cfg.enforce_cdhz25_floor = false;
+  cfg.check_layout(&layout).expect("small CPU profile uses field geometry");
+}
+
+#[test]
+fn v7_preflight_mixed_heights_and_tensor_shape() {
+  let (bytes, _, _) = build_option_b_a1d_fixture(2, 256, 512, 512, false);
+  let mut layout: Value = serde_json::from_slice(&bytes).unwrap();
+  let cfg = Tiling2V7Config::hop25_default(None);
+  let check = |layout: &Value| {
+    let parsed =
+      Tiling2Layout::parse(&serde_json::to_vec(layout).unwrap()).unwrap();
+    cfg.check_layout(&parsed)
+  };
+  check(&layout).expect("the five-circuit production-profile shape fits");
+  layout["wide_units"][0]["cap"] = json!(1usize << 24);
+  assert!(check(&layout).unwrap_err().contains("mixed-compact max height"));
+  layout["wide_units"][0]["cap"] = json!(512);
+  // Five active fixed circuits at one height yield 45 openings (k_open=6).
+  // This tests shape arithmetic only, before wire-width and RAM checks.
+  layout["wide_units"][0]["circuit"]["width"] = json!(1usize << 26);
+  check(&layout).expect("k_col + k_open = 32");
+  layout["wide_units"][0]["circuit"]["width"] = json!((1usize << 26) + 1);
+  let err = check(&layout).unwrap_err();
+  assert!(err.contains("linear tensor-PCS cap"), "{err}");
+}
+
 #[test]
 fn option_b_a1d_pure_v7_production_cdhz25_e2e_verify_and_tamper_reject() {
   // 5-circuit Option B `A1d` shape:

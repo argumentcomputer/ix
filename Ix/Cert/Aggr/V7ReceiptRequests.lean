@@ -167,32 +167,6 @@ theorem of_walk {s : Checked} {k : WrapKeys} {zkKey : ByteArray}
   obtain ⟨t, _, out, ok, runs⟩ := reconstructed full found good
   exact ⟨log, used, t, out, ok, runs⟩
 
-/- Two identical outputs have different path indices. The left and right
-requests use different recorded answers, in order, and both count. -/
-private def sample : Request Unit := root () true ("s".toUTF8, "proof".toUTF8)
-
-private def repeated : PairChild := .leaf (.contains Address.zero Address.zero) ByteArray.empty
-
-private def testPlan : Plan Unit Nat Nat where
-  queries n := match n.revPath with
-    | [] => [(0, 4)]
-    | i :: _ => [(i+1, i+5)]
-  openJoin _ _ := ⟨[], [], .pair repeated repeated⟩
-
-private def answers (x : Nat) := some (x + 4)
-private def testWalk (credit depth : Nat) (db : Nat → Option Nat) :=
-  walk testPlan.next testPlan.queries ⟨1, credit⟩ db sample depth
-
-#guard (testPlan.children sample).map (·.revPath) == [[0], [1]]
-#guard (testPlan.children sample).all (fun n => !n.mode)
-#guard testWalk 4 1 answers == some ([(0,4), (1,5), (2,6)], 1)
-#guard (testWalk 2 1 answers).isNone
-#guard (testWalk 4 0 answers).isNone
-#guard (testWalk 4 1 (fun i => if i == 2 then none else answers i)).isNone
-#guard (testWalk 4 1 (fun i => if i == 1 then some 6 else answers i)).isNone
-#guard (testPlan.read answers sample).isSome
-#guard (testPlan.read (fun _ => none) sample).isNone
-
 /-- info: 'Ix.Cert.Aggr.V7Child.ReceiptTree.Request.read_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms read_iff

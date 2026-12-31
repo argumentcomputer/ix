@@ -1242,7 +1242,7 @@ local macro "good_segG_entry" L:term "," hm:ident "," hle:ident "," hb:ident ","
           (by exact List.IsInfix.trans (by solve_log_infix) $lg))
     | (intro _ _; exact scoped_of_inner (innerSeg_of_obsG (by assumption) (by decide +kernel))))))
 
-set_option maxHeartbeats 16000000 in
+set_option maxHeartbeats 8000000 in
 /-- Every accepting `MultiStark::ix_aggr` execution under `ObsFnV6 W G` satisfying a downward-closed
 trace predicate `P` checks every child against the allowed blob's digests, with each child's
 `verify_batch` sub-log embedded as an infix of the parent log. -/

@@ -8,7 +8,7 @@ root verification use distinct generic and fixed-key bodies.
 
 set_option autoImplicit false
 set_option maxRecDepth 16384
-set_option maxHeartbeats 12000000
+set_option maxHeartbeats 8000000
 
 open Ix.Cert.Aggr.V7Child in
 run_cmd do

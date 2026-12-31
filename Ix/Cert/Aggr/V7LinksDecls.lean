@@ -8,7 +8,7 @@ and fixed programs before generating its path eliminator.
 
 set_option autoImplicit false
 set_option maxRecDepth 16384
-set_option maxHeartbeats 12000000
+set_option maxHeartbeats 8000000
 
 namespace Ix.Cert.Aggr.V7Child
 open Aiur Generic SourceSemantics

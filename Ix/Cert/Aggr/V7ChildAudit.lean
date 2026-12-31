@@ -4,7 +4,7 @@ import Ix.Cert.Aggr.V7ChildBounds
 
 Check both production preparations. Deleting a comparison while keeping the
 function name and signature must invalidate the selected-function check.
-The heap controls exercise the actual call filter and canonical byte encoding.
+The compiled heap controls are in `Tests.Ix.FormalProdGuards`.
 -/
 
 set_option autoImplicit false
@@ -23,22 +23,6 @@ run_cmd do
     let actual := ready.environment.source
     unless check actual do throwError "the shipped v7 child path was rejected"
     if check (removeComparison actual) then throwError "the digest-comparison mutation was accepted"
-
-private def fixtureCalls (xs : List F) : Calls :=
-  let ptr (i : Nat) : Val := .ptr (.enum wordNode) i
-  let cells : Heap F := xs.zipIdx.map fun (x, i) =>
-    .construct wordNode "Cons" [wordV x, ptr (i + 1)]
-  [⟨decoder, [.field 0, ptr 0, .field 7, .field 11, IxVM.Refinement.digestValue
-    (0 : Ix.Cert.IxVMBridge.Digest16)], cells ++ [.construct wordNode "Nil" []]⟩]
-
-private def leafWords : List F := ([(1 : F), 7] ++ (List.range 16).map fun i => ((i + 1 : Nat) : F))
-
-#guard carriesRow (fixtureCalls leafWords) leafWords
-#guard !carriesRow [] leafWords
-#guard !carriesRow (fixtureCalls leafWords) (leafWords.take 10)
-#guard !carriesRow (fixtureCalls leafWords) (leafWords.set 17 0)
-#guard !carriesRow (fixtureCalls (leafWords ++ [0])) leafWords
-#guard !carriesRow (fixtureCalls (leafWords.set 17 (2^32 + 16))) leafWords
 
 /-- info: 'Ix.Cert.Aggr.V7Child.checkedChild' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

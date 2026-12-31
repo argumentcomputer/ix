@@ -184,47 +184,4 @@ theorem remainingDispatch {s : Checked} {k : WrapKeys} {statement : ByteArray}
 #guard_msgs (whitespace := lax) in
 #print axioms remainingDispatch
 
-namespace RemainingDispatchTests
-
-private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
-private def ptr (n : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) n
-private def out := "output".toUTF8
-private def three := [ptr 0, ptr 1, digestValue (packDigest (Address.b2m16 out))]
-private def six := [ptr 0, ptr 1, natV 7, natV 11, digestValue (packDigest (Address.b2m16 keys.allowed)),
-  digestValue (packDigest (Address.b2m16 out))]
-private def sample (n : String) (args : List Val) : Call F :=
-  ⟨n, args, [keyCell keys.vmKey, keyCell keys.selfKey]⟩
-private def leaf := sample "AggregationV7::aggr_range_leaf" three
-private def join := sample "AggregationV7::aggr_range_join" six
-private def root := sample "AggregationV7::aggr_range_root" six
-private def link := sample "AggregationV7::aggr_dynamic_link" six
-private def discharge := sample "AggregationV7::aggr_discharge_eval" six
-private def other := sample "AggregationV7::aggr_catalog_join" six
-private def ordinary := sample "AggregationV7::aggr_read_byte" []
-private def observed (events : Calls) := remainingSelection keys out events
-private def code (c : Call F) := (observed [ordinary, c]).map RemainingShape.code
-
-#guard code leaf == some 10
-#guard code join == some 11
-#guard code root == some 12
-#guard code link == some 17
-#guard code discharge == some 18
-#guard (observed []).isNone
-#guard (observed [ordinary]).isNone
-#guard (observed [other]).isNone
-#guard (observed [other, join]).isNone
-#guard (observed [link, other]).isNone
-#guard (observed [discharge, link]).isNone
-#guard (observed [leaf, leaf]).isNone
-#guard (observed [{ leaf with args := six }]).isNone
-#guard (observed [{ join with args := three }]).isNone
-#guard (observed [{ root with args := six.set 2 (natV 8) }]).isNone
-#guard (observed [{ discharge with args := six.set 3 (natV 7) }]).isNone
-#guard (observed [{ link with args := six.set 4 (natV 1) }]).isNone
-#guard (observed [{ leaf with heap := leaf.heap.reverse }]).isNone
-#guard (observed [{ join with heap := join.heap.take 1 }]).isNone
-#guard !remainingIdentity keys "different".toUTF8 [leaf]
-#guard !remainingIdentity keys "different".toUTF8 [link]
-
-end RemainingDispatchTests
 end Ix.Cert.Aggr.V7Child

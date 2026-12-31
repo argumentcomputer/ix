@@ -6,6 +6,7 @@ import IxCCAiurTests.StarkAndAggrTests
 import IxCCAiurTests.LowerAndIntrinsicsTests
 import IxCCAiurTests.IxVMGuardsTests
 import IxCCAiurTests.CompilerPassTests
+import IxCCAiurTests.BackendGuardsTests
 import IxCCAiurTests.PlonkVerifierTests
 import IxCCAiurTests.ExamplesTests
 
