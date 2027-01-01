@@ -142,7 +142,7 @@ private def exporter : FormalProver.Target → String × String × String × Arr
 /-- The package of `target`, compiled once and cached under `.lake/aiur`
 (`AiurArtifact.cached`), unless the flag `flag` or the variable `env` names a
 trusted one. Either is admitted against the digest pinned by `--{flag}-digest`
-or `{env}_DIGEST`. The cache key is BLAKE3 of the compiler's identity and the
+or the release. The cache key is BLAKE3 of the compiler's identity and the
 digest of the program: the program alone determines the circuit only together
 with the compiler. With the compiler linked into this executable
 (`FormalProver.compiler?`), a miss compiles in process and the identity is
@@ -163,11 +163,13 @@ def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver
   let cache ← artifactCacheDir
   if let some compiler ← FormalProver.compiler? then
     let identity := s!"ix-formal-compiler/{compiler.identity}".toUTF8
-    let key := Address.blake3 ((Address.blake3 identity).hash ++ (compiler.digest target).toUTF8)
-    let cachedPath := cache / s!"{name}-{key}.ixa"
+    let key := AiurArtifact.sourceKey identity (compiler.digest target)
     if !allowAutoBuild then
-      unless ← cachedPath.pathExists do
-        throw (IO.userError s!"verify refused cache miss for {name} (missing {cachedPath}): \
+      match ← AiurArtifact.cachedReadOnly? cache name key expected with
+      | some path => return path
+      | none =>
+        let refPath := cache / s!"{name}-{key}.ref"
+        throw (IO.userError s!"verify refused cache miss for {name} (missing cached artifact for {refPath}): \
           verification will not compile or write .ixa artifacts on the fly; supply --{flag} \
           <ARTIFACT.ixa> (or --ixvm-vk / --aggr-vk), or build/export the artifact first (IX-36)")
     return ← AiurArtifact.cached cache name key expected fun tmp => do
@@ -183,7 +185,7 @@ def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver
   command "lake" #["-q", "build", buildTarget] root
   let program ← programDigest root binary extra
   let compiler ← IO.FS.readBinFile binary
-  let key := Address.blake3 ((Address.blake3 compiler).hash ++ program.toUTF8)
+  let key := AiurArtifact.sourceKey compiler program
   AiurArtifact.cached cache name key expected fun tmp =>
     command "lake" (#["env", binary.toString, mode, tmp.toString] ++ extra) root
 
@@ -1751,7 +1753,7 @@ def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
     if let some fid := compiler.fixedIxvmIdentity then
       let progDigest ← IO.ofExcept (compiler.fixedIxvmDigest ixvmKey)
       let identity := s!"ix-formal-fixed-ixvm/{fid}".toUTF8
-      let key := Address.blake3 ((Address.blake3 identity).hash ++ progDigest.toUTF8)
+      let key := AiurArtifact.sourceKey identity progDigest
       return ← AiurArtifact.cached cache name key expected fun tmp => do
         let bytes ← phase s!"compile {name}" fun _ => compiler.compileFixedIxvm ixvmKey
         IO.FS.writeBinFile tmp bytes
@@ -1764,7 +1766,7 @@ def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
     let extra := #["--aggregate-v7", "--ixvm-vk", vkPath.toString]
     let program ← programDigest root binary extra
     let compiler ← IO.FS.readBinFile binary
-    let key := Address.blake3 ((Address.blake3 compiler).hash ++ program.toUTF8)
+    let key := AiurArtifact.sourceKey compiler program
     AiurArtifact.cached cache name key expected fun tmp =>
       command "lake" (#["env", binary.toString, "export-trace", tmp.toString] ++ extra) root
 

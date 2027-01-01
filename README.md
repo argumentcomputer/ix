@@ -88,7 +88,7 @@ checking `100%` of `safe` declarations alongside fenced `partial`/`unsafe`
 typing tiers with uniform in-kernel checked inductives — compiles through
 **IxCC** into both standalone zero-C static x86-64 binaries (`con-ix`,
 `ixck-native`) and our default **IxVM-C** circuit prover (paired with
-compiler-disjoint **IxVM-A** over **Pure Protocol `v7`** 128-bit PQ QROM STARKs
+compiler-disjoint **IxVM-A** over **Pure Protocol `v7`** STARKs
 and bound Option D2 **`CertiWHIR`** `F9 04` `< 512,000 B` Transparent / `F9 05`
 `< 560,000 B` ZK). On its native path, **IxCC**'s
 produce-and-recheck pipeline emits zero-`libc`, zero-`libgmp` Linux x86-64
@@ -166,14 +166,15 @@ ROOT_PROOF=$(tail -n 1 prove.out)
 ix verify --aggregate --ixe local.ixe --ixes local-proven.ixes "$ROOT_PROOF"
 
 # 4. Compress & verify bound Option D2 CertiWHIR v2 envelopes (F9 04 < 512,000 B Trans / F9 05 < 560,000 B ZK)
-ix compress --mode stark-zk "$ROOT_PROOF" --out shrunk.ixp
-ix verify --ixe local.ixe --ixes local-proven.ixes shrunk.ixp
+SHRUNK=$(ix compress --mode stark-zk "$ROOT_PROOF")
+ix verify --aggregate --ixe local.ixe --ixes local-proven.ixes "$SHRUNK"
 
-#    Or run GPU E2E + Hop 2.5 -> Hop 3 -> Hop 4 directly via ix-prover & pure-Lean stark-export:
+# The GPU example requires a one-shard root and a matching Hop 2.5 bundle.
 ix-prover e2e-prove --ixe local.ixe --ixes local.ixes --ixvm ixvm-c.ixa --aggr aggr-v7-c.ixa \
-  --out-dir ./out --protocol v7 --v7-arity 16 --whir-terminal zk --whir-preset cdhz25
+  --out-dir ./out --protocol v7 --v7-arity 16 --device 0 --hop25-dir "$HOP25_DIR" --whir-terminal zk --whir-preset cdhz25
 ix-prover whir-check cdhz25 zk ./out/terminal_whir_cdhz25_zk.bin
-lake -d MultiStark exe stark-export verify-v7 --tamper-test ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
+lake build multiStark/stark-export
+MultiStark/.lake/build/bin/stark-export verify-v7 --tamper-test ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
 
 # 5. Export and verify a 513-byte B2M16 Merkle margin proof (<= 256 claimable constants, <= 524 B budget)
 ix margin export --ixe local.ixe --proof "$ROOT_PROOF" --out margin256.json
@@ -200,13 +201,14 @@ certificate. Every mechanized theorem across `IxCK`, `IxCC`, `Aiur`, `IxVM-C`, `
 and `Cryptix` (`CertiFRI` / `CertiWHIR`) replays under `leanchecker` using **only** Lean's
 three standard axioms (`propext`, `Classical.choice`, `Quot.sound`) — enforced in CI with
 zero `sorry` and zero `native_decide`/`bv_decide`. **Ix 0.6.0 ("Bourbaki")** runs on
-**Pure Protocol `v7`** ($\mathbb{F}_{p^5}$ + `BLAKE2b-512` 128-bit PQ QROM `CDHZ25`,
+**Pure Protocol `v7`** ($\mathbb{F}_{p^5}$ + `BLAKE2b-512`, targeting 128-bit PQ QROM security under `CDHZ25`,
 `lb=3, mla=4, lfp=8, q=187, qpow=28`) + bound Option D2 `CertiWHIR` (`F9 04`
 `< 512,000 B` / `< 500 KiB` Transparent & `F9 05` `< 560,000 B` / `< 550 KiB`
 `m=23` ZK, verified purely in Lean by `ix verify`) and `64 B`
 `B2M16` content addressing, retiring legacy Protocol `v6` (`Fp^3` + BLAKE3),
 unbound `v1` WHIR stubs, and BN254 (`EP3`)
-fail-closed (keeping BLS12-381 `EP2` quarantined strictly under `ix legacy`). Ix is
+fail-closed (keeping BLS12-381 `EP2` quarantined strictly under `ix legacy`).
+The [end-to-end bound for the shipped routes](docs/claims.md#what-the-single-digest-result-establishes) remains open. Ix is
 currently in alpha; remaining 1.0 items (certified `v7-zk` / `CertiWHIR` prover
 hiding & full Rust prover retirement, in-verifier closure/link discharges,
 release linking for `ix elab` statement proofs,

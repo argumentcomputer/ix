@@ -80,7 +80,7 @@ ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.i
 
 ## 3. Prove a Single Constant on CPU
 
-From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it. Proving and verifying on the default route load the pinned compiled IxVM-C artifact. An `ix` run from the checkout it was built in builds and caches the artifact under `.lake/aiur/` on first use, which takes tens of minutes. An `ix` copied elsewhere needs `IX_ROOT` (a checkout of the same revision), `IX_AIUR_CACHE` (a populated artifact cache) or `--ixvm-compiled <artifact.ixa>`, and stops with a message naming these otherwise:
+From a trusted build, look up the constant's content address, persist a `Check` claim, prove it and verify it. Proving can build and cache the pinned IxVM-C artifact in `.lake/aiur/` when run in a matching checkout. This can take tens of minutes. Verification reads the cache without compiling or publishing artifacts. If the cache is empty, supply `--ixvm-compiled <artifact.ixa>` with matching authenticated pin metadata. Keep `IX_ROOT`, `IX_AIUR_CACHE` and artifact-path environment overrides out of the release verification process.
 
 ```sh
 ADDR=$(ix env addr MyModule.myTheorem --ixe mymod.ixe)
@@ -121,19 +121,19 @@ ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$ROOT_PROOF"
 
 What `ix verify` enforces by default:
 - **Pinned Pure `v7` keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys) (`parameters protocol v7 log_blowup 3 max_log_arity 4 log_final_poly_len 8 num_queries 187 query_pow_bits 28`, with `vk-b2m16`, `*-vk64`, and `*-zk-vk64` 64-byte digests). Legacy Protocol `v6` (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F8 00 00 06`, `mla=1`) envelopes are rejected fail-closed.
-- **Lean-checked verification:** Runs in `BatchVerifier.Mode.lean` against pinned Pure `v7` keys. To run the **pure-Lean zero-FFI verification path with zero Rust verifier**, pass `--ixvm-vk <vk>` / `--aggr-vk <vk>` or run `lake -d MultiStark exe stark-export verify-v7 --tamper-test <vk> <claims> <env>`.
+- **Lean verification** uses `BatchVerifier.Mode.lean` with pinned keys. For transparent v7 verification, the explicit `--ixvm-vk` and `--aggr-vk` paths use the appropriate layout-8 keys. The supplied-key tools below check a different boundary.
 - **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
 
 ## 6. Compress to Bound Option D2 `CertiWHIR` (`F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` ZK)
 
 The v7 compression path uses bound Option D2 CertiWHIR envelopes. The transparent size limit is 512,000 bytes and the ZK limit is 560,000 bytes. The end-to-end 128-bit QROM claim remains [open](claims.md#what-the-single-digest-result-establishes). Legacy Protocol v6 compression is retired.
 
-The GPU example requires a one-shard v7 root and a matching Hop 2.5 bundle. The fixed verifier checks the artifact and its bus layout. A multi-shard root cannot be passed to this bundle. Direct Hop 3 admission also depends on the key fitting the verifier ROM.
+For the GPU example, put a CUDA-enabled `ix-prover` binary on `PATH` and set `HOP25_DIR` to the matching bundle directory. The example requires a one-shard v7 root. The fixed verifier checks the artifact and its bus layout. A multi-shard root cannot be passed to this bundle. Direct Hop 3 admission also depends on the key fitting the verifier ROM.
 
 ```sh
 # Compress and verify a compatible root
-ix compress --mode stark-zk "$ROOT_PROOF" --out shrunk_zk.ixp
-ix verify --ixe mymod.ixe --ixes mymod-proven.ixes shrunk_zk.ixp
+SHRUNK=$(ix compress --mode stark-zk "$ROOT_PROOF")
+ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$SHRUNK"
 
 # Generate a root and both WHIR envelopes on the GPU
 ix-prover e2e-prove --ixe mymod.ixe --ixes mymod.ixes \
@@ -143,7 +143,8 @@ ix-prover e2e-prove --ixe mymod.ixe --ixes mymod.ixes \
 
 # Independently verify the Pure v7 F9 00 root (Rust + pure-Lean zero-FFI)
 ix-prover v7-check ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
-lake -d MultiStark exe stark-export verify-v7 --tamper-test \
+lake build multiStark/stark-export
+MultiStark/.lake/build/bin/stark-export verify-v7 --tamper-test \
   ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
 
 # Check the terminal proofs under the requested preset and mode
@@ -151,10 +152,12 @@ ix-prover whir-check cdhz25 zk ./out/terminal_whir_cdhz25_zk.bin
 ix-prover whir-check cdhz25 transparent ./out/terminal_whir_cdhz25_transparent.bin
 ```
 
-`ix-prover v7-check` verifies the batch body against the supplied key and the exact framed claim rows. Authenticate both inputs independently. The command does not select the release key or establish the intended Ix statement. For a run that also emitted a hiding v7 root, use its layout-9 key and F9 02 envelope. A ZK WHIR terminal alone does not imply a hiding v7 root.
+Both `ix-prover v7-check` and `stark-export verify-v7` verify the batch body against the supplied key and framed claim rows. Authenticate both inputs independently. The `whir-check` diagnostic verifies a bound v2 envelope against the digests in its own header. Its optional `--qpow N` requires an exact match with the validated header. Use `ix verify` to check a stored proof against an independently chosen environment.
+
+A ZK WHIR terminal and a hiding v7 root are separate options. To check a hiding v7 root, run the producer with `--protocol v7-zk` and a fresh `--out-dir ./out-zk`. Use that run's layout-9 key and F9 02 envelope.
 
 ```sh
-ix-prover v7-check --zk ./out/aggr_zk.vk.bin ./out/root_claims.bin ./out/root_v7_zk_envelope.bin
+ix-prover v7-check --zk ./out-zk/aggr_zk.vk.bin ./out-zk/root_claims.bin ./out-zk/root_v7_zk_envelope.bin
 ```
 
 *(Legacy BLS12-381 pairing proofs remain quarantined strictly under `ix legacy`; legacy BN254/`EP3` was removed in Ix 0.6.0. See [legacy-pairing.md](legacy-pairing.md).)*

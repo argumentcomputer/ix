@@ -5241,6 +5241,20 @@ pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   device: Option<i32>,
 }
 
+// Match the hiding quotient domain used by multi-stark. A degree-three
+// constraint needs four extension chunks here, versus two in transparent mode.
+fn v7_zk_lde_cells(c: &Circuit<Val>, height: usize, blowup: u128) -> u128 {
+  let quotient = v7_as_u128(EXTENSION_DEGREE_V7)
+    .saturating_mul(v7_as_u128(c.quotient_degree_for(true)));
+  let cols = v7_as_u128(c.main_width)
+    .saturating_add(v7_as_u128(c.stage_2_width))
+    .saturating_add(quotient);
+  v7_as_u128(height)
+    .saturating_mul(2)
+    .saturating_mul(blowup)
+    .saturating_mul(cols)
+}
+
 impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
   /// Build a CPU Protocol `v7-zk` backend enforcing the 128-bit QROM-Q1 floor.
   pub fn new(
@@ -5656,16 +5670,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
         v7_padded_height(r, min_active_height)?
       };
       let c = &self.system.circuits[ci];
-      let cols = (c.main_width as u128)
-        .saturating_add(c.stage_2_width as u128)
-        .saturating_add(
-          (EXTENSION_DEGREE_V7 as u128)
-            .saturating_mul(c.quotient_degree() as u128),
-        );
-      let lde_cells = (h as u128)
-        .saturating_mul(2)
-        .saturating_mul(blowup)
-        .saturating_mul(cols);
+      let lde_cells = v7_zk_lde_cells(c, h, blowup);
       total_zk_lde_bytes =
         total_zk_lde_bytes.saturating_add(lde_cells.saturating_mul(8));
     }
@@ -8355,6 +8360,24 @@ mod tests {
     gpu_v7.release_device_memory();
     gpu_zk.release_device_memory();
     batch_gpu.release_device_memory();
+  }
+
+  #[test]
+  fn v7_zk_lde_budget_uses_hiding_quotient_width() {
+    let (program, artifact) = fixture();
+    let plan =
+      TracePlan::new(&program, crate::trace::tests::activate(artifact))
+        .expect("trace plan");
+    let mut zk = V7ZkBackend::new_below_floor(&plan, fast_v7_params())
+      .expect("v7-zk");
+    let c = &mut zk.system.circuits[0];
+    let widths = v7_as_u128(c.main_width) + v7_as_u128(c.stage_2_width);
+    for (degree, chunks) in [(2, 2u128), (3, 4), (4, 4), (5, 8)] {
+      c.max_constraint_degree = degree;
+      assert_eq!(v7_zk_lde_cells(c, 4096, 8), 4096 * 2 * 8 * (widths + chunks * 5));
+    }
+    assert_eq!(v7_zk_lde_cells(c, 0, 8), 0);
+    assert_eq!(v7_zk_lde_cells(c, usize::MAX, u128::MAX), u128::MAX);
   }
 
   #[test]

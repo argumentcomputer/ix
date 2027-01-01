@@ -211,19 +211,32 @@ fn codegen_cmd(
   Ok(())
 }
 
+/// Read the production geometry from the envelope. In particular, transparent
+/// M24 uses 32 bits even though the direct M23 default is 28. An explicit
+/// --qpow is an expectation, never an override of the verifier parameters.
+fn whir_check_qpow(bytes: &[u8], expected: Option<usize>) -> Result<usize, String> {
+  let header = ix_prover::whir_d2::WhirEnvelopeHeaderV2::decode(bytes, true, true)
+    .map_err(|e| e.to_string())?;
+  let actual = usize::from(header.query_pow_bits);
+  if let Some(want) = expected
+    && want != actual
+  {
+    return Err(format!("--qpow expected {want} bits, envelope requires {actual}"));
+  }
+  Ok(actual)
+}
+
 fn whir_check(
   preset_arg: &str,
   mode_arg: &str,
   proof_path: &Path,
-  qpow_override: Option<usize>,
+  expected_qpow: Option<usize>,
 ) -> Result<(), String> {
   let preset = whir::WhirPreset::parse(preset_arg)?;
   let mode = whir::WhirMode::parse(mode_arg)?;
-  let qpow = qpow_override.unwrap_or_else(|| {
-    usize::from(preset.to_d2_preset().expected_prod_query_pow_bits(mode.is_zk()))
-  });
-  let cfg = whir::WhirConfig::from_preset(preset, mode, qpow);
   let bytes = std::fs::read(proof_path).map_err(|e| e.to_string())?;
+  let qpow = whir_check_qpow(&bytes, expected_qpow)?;
+  let cfg = whir::WhirConfig::from_preset(preset, mode, qpow);
   let (root0, verify_ms) = whir::verify_hop4(&cfg, &bytes)?;
 
   // Negative control 1: flip a bit at the end of the proof; must be rejected.
@@ -254,6 +267,7 @@ fn whir_check(
       "preset": preset.name(),
       "mode": mode.label(),
       "qpow": qpow,
+      "checks_external_claim": false,
       "proof_bytes": bytes.len(),
       "cap_bytes": mode.max_envelope_bytes(),
       "under_mode_cap": bytes.len() < mode.max_envelope_bytes(),
@@ -543,12 +557,42 @@ fn main() {
       .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
     },
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 16|8 | --v7-params arity16|arity8|ep1]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover shard ENV.ixe OUT.ixes [--shards N | --max-ram GIB] [--balance PCT] [--ixvm-a]\n  ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk] [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--v7-max-cells N] [--quad-joins off|hybrid|full] [--lanes N] [--device D|cpu] [--max-ram-gib G] [--whir-terminal zk|transparent|off] [--whir-preset cdhz25|v7-j|both]\n  ix-prover bench-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--out-json PATH]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-vk ARTIFACT.ixa OUT.vk.bin [--v7-arity 16|8 | --v7-params arity16|arity8|ep1]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover shard ENV.ixe OUT.ixes [--shards N | --max-ram GIB] [--balance PCT] [--ixvm-a]\n  ix-prover e2e-prove --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa --aggr AGGR.ixa --out-dir DIR [--protocol v7|v7-zk] [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--v7-max-cells N] [--quad-joins off|hybrid|full] [--lanes N] [--device D|cpu] [--max-ram-gib G] [--hop25-dir DIR | --no-hop25] [--whir-terminal zk|transparent|both|off] [--whir-preset cdhz25|v7-j|both]\n  ix-prover bench-v7 --ixe ENV.ixe --ixes MANIFEST.ixes --ixvm IXVM.ixa [--v7-arity 16|8] [--v7-params arity16|arity8|ep1] [--shards 0,1,...] [--max-shards K] [--device D|cpu] [--out-json PATH]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };
   if let Err(error) = result {
     eprintln!("ix-prover: {error}");
     std::process::exit(1);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::whir_check_qpow;
+  use ix_prover::whir_d2::{Hop3Tier, Hop4Preset, PinnedAggrV7Vk, WhirEnvelopeHeaderV2};
+
+  #[test]
+  fn whir_cli_uses_envelope_qpow_and_rejects_conflicting_expectations() {
+    let vk = PinnedAggrV7Vk::Hop25Tiling2V7A.digest64();
+    for preset in [Hop4Preset::V7J, Hop4Preset::Cdhz25] {
+      for (zk, tier, expected) in [
+        (false, Hop3Tier::Shard1, 28),
+        (false, Hop3Tier::Shards5, 32),
+        (false, Hop3Tier::Shards8, 32),
+        (true, Hop3Tier::Shards5, if preset == Hop4Preset::V7J { 32 } else { 34 }),
+      ] {
+        let header = WhirEnvelopeHeaderV2::new_prod(zk, preset, tier, vk, vk);
+        let bytes = header.encode(true).unwrap();
+        assert_eq!(whir_check_qpow(&bytes, None), Ok(expected));
+        assert_eq!(whir_check_qpow(&bytes, Some(expected)), Ok(expected));
+        for bad in [0, 28, 32, 34, usize::MAX] {
+          if bad != expected {
+            assert!(whir_check_qpow(&bytes, Some(bad)).is_err());
+          }
+        }
+        assert!(whir_check_qpow(&bytes[1..], None).is_err());
+      }
+    }
   }
 }

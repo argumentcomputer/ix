@@ -809,12 +809,23 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
       ctx.aggr.key ctx.vcfg
     PureStarkVerifier.verifyProtocolV7Raw ctx.aggr.key claimsBytes raw ctx.vcfg.hooks.pureV7Stark?
 
+/-- Typed aggregate wrappers carry an environment or catalog root.
+The raw dynamic-claim path has its own admission rules. -/
+def checkAggrClaimKind : Ix.Claim → Except String Unit
+  | .checkEnv .. | .catalog _ => .ok ()
+  | _ => .error "aggregate must carry CheckEnv or Catalog"
+
+/-- This guard checks only the outer claim kind. Environment binding and
+catalog membership are checked separately. -/
+theorem checkAggrClaimKind_iff (c : Ix.Claim) :
+    checkAggrClaimKind c = .ok () ↔
+      (∃ ctx root asm, c = .checkEnv ctx root asm) ∨ (∃ members, c = .catalog members) := by
+  cases c <;> simp [checkAggrClaimKind]
+
 /-- Verify an aggregation proof of `wrapper.claim` (`verifyAggrRaw` on the root statement
 `VerifyContext.statementBytes`). -/
 def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
-  match wrapper.claim with
-  | .checkEnv .. | .catalog _ => pure ()
-  | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
+  IO.ofExcept (checkAggrClaimKind wrapper.claim)
   let raw ← rawProof .aggr wrapper.proof
   verifyAggrRaw ctx s!"aggregation proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
     (Ix.Claim.ser wrapper.claim) raw
@@ -1762,6 +1773,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
         (an aggregate root alone names no verified constant set); pass --ixe FILE [--ixes MANIFEST] \
         to bind the root to a local environment, or pass --root-only to verify only the root hash")
     if isWhirV2 then
+      IO.ofExcept (checkAggrClaimKind wrapper.claim)
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
           ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)

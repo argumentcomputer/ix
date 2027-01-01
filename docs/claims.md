@@ -235,7 +235,17 @@ probability of invalid acceptance to a recorded event after `Q + cap`
 queries, with additive error `2 * cap / 2^512`. The cap includes host
 work. The recorded event retains the selected result and all requested
 digests in the same compressed database. It still needs a probability
-bound for the intended kernel predicate. The existing component estimates
+bound for the intended kernel predicate.
+
+These jobs start at the verifier callbacks after key selection. The fixed
+WHIR job models the bus-1 Hop 2.5 transformation. The CLI must select
+the correct A or C pair and authenticate both the program and the key.
+An aggregate job derives the allowed identity from both key preimages.
+A path that loads a committed digest directly needs a separate argument
+connecting it to that identity. The reduction does not cover CLI claim
+policy, raw proof wrappers, catalog members or dynamic claims.
+
+The existing component estimates
 for a vector of digest answers concern a different experiment.
 
 A route-level result would separately need an ideal-oracle interpretation
@@ -441,10 +451,10 @@ ix verify "$PROOF"
 #      and prints how many constants are covered vs. excluded (constants that transitively use
 #      `sorryAx`, `Lean.ofReduceBool`, `trustCompiler`, or are unsafe/partial are excluded from
 #      the claimable set). For bound Option D2 CertiWHIR v2 proofs (F9 04 < 512,000 B Trans /
-#      F9 05 < 560,000 B m=23 ZK), compress with `ix compress` and verify zero-FFI with `ix verify`;
-#      for standalone m=20 PCS proximity proofs (482–493 KiB), run `ix-prover whir-check --qpow 28`;
-#      for zero-FFI pure-Lean F9 00 checking, run
-#      `lake -d MultiStark exe stark-export verify-v7 --tamper-test`.
+#      F9 05 < 560,000 B m=23 ZK), compress with ix compress and verify the
+#      resulting proof address against the same environment with ix verify --aggregate.
+#      ix-prover whir-check checks the terminal envelope against its header digests.
+#      For supplied-key v7 diagnostics, see docs/quickstart.md.
 #    (`ix check vm --ixe mymod.ixe MyModule.myTheorem` re-executes IxVM on the constant. It verifies no proof.)
 ```
 
