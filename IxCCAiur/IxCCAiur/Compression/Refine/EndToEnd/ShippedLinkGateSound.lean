@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16Sound
+import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16AdapterSound
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverDirect
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 -- The driver-form lemmas (`strictOk` under an allowlist, the grouped call depth cap). Nothing
@@ -580,6 +580,54 @@ theorem pack16_of_shippedV7LinkGate
 /-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms pack16_of_shippedV7LinkGate
+
+open IxCC.AiurBackend.StreamBindings (checkLinkedB2M16_29 checkLinkedB2M16_29_sound)
+open IxCC.AiurBackend.StreamBindings.Pack16 (Implements implements)
+open IxCC.AiurBackend.ShippedLinkGate (fuelEraseMin)
+
+private theorem pack16_stream {fr : Front} {l : TypedLinked}
+    (strict : (evaluateCertifiedCutoverChecks l fuelEraseMin true 0 (some fr) none
+       IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName true true true true).strictOk = true)
+    (bound : checkLinkedB2M16_29 fr.levels.src l = true)
+    (slope slack cap : Nat) : Implements fr.levels.src l slope (slack + 1) cap := by
+  have elim := (checkLinkedB2M16_29_sound bound).2.1
+  have mandatory := (IxCCAiur.IxVM.CompiledDriverBridge.strictOk_parts_fusedStream_cdb strict).1
+  have cut := IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_fusedStream_implies_hyps
+    l fuelEraseMin 0 (some fr) true elim mandatory
+  exact implements cut bound (Nat.succ_le_succ (Nat.zero_le _))
+
+/-- The installed per-chip checks imply bounded execution on the packer in
+the virtual stream world computed from this link's pre-fusion functions. -/
+theorem pack16_stream_of_okV7Metadata
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (ok : IxCC.AiurBackend.ShippedLinkGate.okV7Metadata ci fr l pc ex pins = true)
+    (slope slack cap : Nat) : Implements fr.levels.src l slope (slack + 1) cap := by
+  have checks := allTrue_of_allHold ok
+  exact pack16_stream checks.2.2.2.2.2.2.1 checks.2.2.2.2.2.2.2.2.1 slope slack cap
+
+/-- The same part of the execution hook follows from a successful full
+v7 gate, independently of any assumptions about the other bindings. -/
+theorem pack16_stream_of_shippedV7LinkGate
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {vk : ByteArray} {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (ok : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vk pins = true)
+    (slope slack cap : Nat) : Implements fr.levels.src l slope (slack + 1) cap := by
+  obtain ⟨_, _, strict, checked, _⟩ := v7Hyps_of_shippedV7LinkGate ok
+  exact pack16_stream strict checked slope slack cap
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pack16_stream_of_okV7Metadata
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pack16_stream_of_shippedV7LinkGate
+
 /-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 41-Chip Horizontally Vectorized Gate
 Soundness Capstone (`shippedV7LinkGate_sound`):**
 Wires `ShippedLinkGate.shippedV7LinkGate = true` directly to:

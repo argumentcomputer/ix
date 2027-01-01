@@ -6223,14 +6223,7 @@ impl FormalV7 {
 
     let t_total = Instant::now();
     lane.warm_aggr();
-    let pool_limit = self
-      .max_ram_bytes
-      .and_then(|n| usize::try_from(n).ok())
-      .filter(|&n| n > 0)
-      .or_else(|| record_pool::host::default_budget_for_lanes(1))
-      .unwrap_or(64usize << 30)
-      .max(64usize << 30);
-    let pool = record_pool::RecordPool::new(pool_limit, 16usize << 20);
+    let pool = root_shrink_record_pool(self.device, self.max_ram_bytes);
     let mut cur_proof = root_proof.clone();
     let mut cur_claims_bytes = root_claims_bytes.to_vec();
     let mut hop_shards = vec![cur_proof.shards];
@@ -6416,6 +6409,22 @@ impl FormalV7 {
 pub const MAX_ROOT_SHRINK_HOPS: usize = 4;
 /// Maximum trace shard count supported by `Hop3Tier::select_for_shards`.
 pub const MAX_WHIR_HOP3_SHARDS: usize = 8;
+
+// CPU shrink must honor the host budget even below the GPU record floor.
+fn root_shrink_record_pool(
+  device: Option<i32>,
+  max_ram_bytes: Option<u64>,
+) -> record_pool::RecordPool {
+  const GPU_FLOOR: usize = 64 << 30;
+  let budget = max_ram_bytes
+    .and_then(|n| usize::try_from(n).ok())
+    .filter(|&n| n > 0)
+    .or_else(|| record_pool::host::default_budget_for_lanes(1))
+    .unwrap_or(GPU_FLOOR);
+  let limit =
+    if device.is_some() { budget.max(GPU_FLOOR) } else { budget.max(1) };
+  record_pool::RecordPool::new(limit, limit.min(16 << 20))
+}
 
 /// Outcome of [`FormalV7::shrink_root_to_single_shard`].
 #[derive(Clone, Debug)]
@@ -10279,6 +10288,25 @@ mod tests {
       dropper.defer(vec![0u8; 1024]);
     }
     drop(dropper);
+  }
+
+  #[test]
+  fn root_shrink_record_pool_respects_cpu_budget() {
+    // Exercise actual accounting without allocating the charged bytes.
+    for cap in [1usize << 20, 8usize << 30, 80usize << 30] {
+      let pool = root_shrink_record_pool(None, Some(cap as u64));
+      assert_eq!(pool.limit(), cap);
+      let reservation = pool.try_admit().unwrap().unwrap();
+      reservation.reserve(cap).unwrap();
+      assert_eq!(
+        reservation.reserve(1),
+        Err(BudgetError::Exceeded { bytes: cap + 1, cap })
+      );
+    }
+    for (ram, expected) in [(8, 64), (80, 80)] {
+      let pool = root_shrink_record_pool(Some(0), Some(ram << 30));
+      assert_eq!(pool.limit(), expected << 30);
+    }
   }
 
   #[test]

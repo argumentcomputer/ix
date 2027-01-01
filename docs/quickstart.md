@@ -126,27 +126,35 @@ What `ix verify` enforces by default:
 
 ## 6. Compress to Bound Option D2 `CertiWHIR` (`F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` ZK)
 
-In Ix 0.6.0, legacy Protocol `v6` (`IXSTARK6` v3 / `lean-tiling2-v1`) compression is retired fail-closed. Active **128-bit PQ QROM Pure Protocol `v7` + bound Option D2 `CertiWHIR` `v2` (`WHIR-in-WHIR`, `WhirEnvelopeHeaderV2`)** compression emits `< 512,000 B` (`< 500 KiB`) Transparent (`F9 04`) or `< 560,000 B` (`< 550 KiB`, Option D2 `m=23`, `~526–530 KiB`) ZOOK MSB ZK (`F9 05`) envelopes, wired end-to-end into `ix compress` / zero-FFI pure-Lean `ix verify` and GPU `ix-prover`:
+The v7 compression path uses bound Option D2 CertiWHIR envelopes. The transparent size limit is 512,000 bytes and the ZK limit is 560,000 bytes. The end-to-end 128-bit QROM claim remains [open](claims.md#what-the-single-digest-result-establishes). Legacy Protocol v6 compression is retired.
+
+The GPU example requires a one-shard v7 root and a matching Hop 2.5 bundle. The fixed verifier checks the artifact and its bus layout. A multi-shard root cannot be passed to this bundle. Direct Hop 3 admission also depends on the key fitting the verifier ROM.
 
 ```sh
-# Option A: Compress a proved Pure v7 root via `ix compress` and verify purely in Lean via `ix verify`
+# Compress and verify a compatible root
 ix compress --mode stark-zk "$ROOT_PROOF" --out shrunk_zk.ixp
 ix verify --ixe mymod.ixe --ixes mymod-proven.ixes shrunk_zk.ixp
 
-# Option B: End-to-end GPU Pure v7 proving + aggregation + Hop 2.5 -> Hop 3 -> Hop 4 CertiWHIR wrap
+# Generate a root and both WHIR envelopes on the GPU
 ix-prover e2e-prove --ixe mymod.ixe --ixes mymod.ixes \
   --ixvm ixvm-c.ixa --aggr aggr-v7-c.ixa --out-dir ./out \
   --protocol v7 --v7-arity 16 --device 0 --max-ram-gib 180 \
-  --whir-terminal zk --whir-preset cdhz25
+  --hop25-dir "$HOP25_DIR" --whir-terminal both --whir-preset cdhz25
 
 # Independently verify the Pure v7 F9 00 root (Rust + pure-Lean zero-FFI)
-ix-prover v7-check ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
+ix-prover v7-check ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
 lake -d MultiStark exe stark-export verify-v7 --tamper-test \
-  ./out/aggr.v7.vk.bin ./out/root.claims ./out/root.f900
+  ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
 
-# Independently verify the bound Option D2 CertiWHIR F9 05 ZK (< 560,000 B) / F9 04 Trans (< 512,000 B) proof (~4 ms Rust)
+# Check the terminal proofs under the requested preset and mode
 ix-prover whir-check cdhz25 zk ./out/terminal_whir_cdhz25_zk.bin
 ix-prover whir-check cdhz25 transparent ./out/terminal_whir_cdhz25_transparent.bin
+```
+
+`ix-prover v7-check` verifies the batch body against the supplied key and the exact framed claim rows. Authenticate both inputs independently. The command does not select the release key or establish the intended Ix statement. For a run that also emitted a hiding v7 root, use its layout-9 key and F9 02 envelope. A ZK WHIR terminal alone does not imply a hiding v7 root.
+
+```sh
+ix-prover v7-check --zk ./out/aggr_zk.vk.bin ./out/root_claims.bin ./out/root_v7_zk_envelope.bin
 ```
 
 *(Legacy BLS12-381 pairing proofs remain quarantined strictly under `ix legacy`; legacy BN254/`EP3` was removed in Ix 0.6.0. See [legacy-pairing.md](legacy-pairing.md).)*

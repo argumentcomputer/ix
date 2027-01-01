@@ -141,10 +141,12 @@ pub fn v7_params_label(params: V7Parameters) -> &'static str {
     "arity16 (lb=3, mla=4, lfp=8)"
   } else if params == V7Parameters::INNER_HIGH_ARITY_DEFAULT {
     "arity8 (lb=3, mla=3, lfp=8)"
-  } else if params == V7Parameters::INNER_DEFAULT {
-    "inner (lb=3, mla=1, lfp=0)"
   } else if params == V7Parameters::INNER_LB4_DEFAULT {
-    "inner-lb4 (lb=4, mla=1, lfp=0)"
+    "inner-lb4 (lb=4, mla=4, lfp=8)"
+  } else if params == V7Parameters::RETIRED_BINARY_LB3 {
+    "retired-binary-lb3 (lb=3, mla=1, lfp=0)"
+  } else if params == V7Parameters::RETIRED_BINARY_LB4 {
+    "retired-binary-lb4 (lb=4, mla=1, lfp=0)"
   } else if params == V7Parameters::EP1_DEFAULT {
     "ep1 (lb=4, mla=3, lfp=8)"
   } else {
@@ -2858,7 +2860,10 @@ mod tests {
 
     assert!(v7_params_label(V7Parameters::INNER_ARITY16_DEFAULT).contains("mla=4"));
     assert!(v7_params_label(V7Parameters::INNER_HIGH_ARITY_DEFAULT).contains("mla=3"));
-    assert!(v7_params_label(V7Parameters::INNER_DEFAULT).contains("mla=1"));
+    assert!(v7_params_label(V7Parameters::INNER_DEFAULT).contains("mla=4"));
+    assert!(v7_params_label(V7Parameters::INNER_LB4_DEFAULT).contains("mla=4"));
+    assert!(v7_params_label(V7Parameters::RETIRED_BINARY_LB3).contains("mla=1"));
+    assert!(v7_params_label(V7Parameters::RETIRED_BINARY_LB4).contains("mla=1"));
 
     let gib = 1u64 << 30;
     // CPU auto-sizing stays bounded by DEFAULT_V7_SHARD_MAX_CELLS and host RAM.

@@ -23,7 +23,7 @@ use multi_stark::{
 };
 use serde_json::json;
 use stark_shrinker::{
-  TILING2_V7_DEFAULT_PARAMS, Tiling2FixedMatrices, Tiling2Layout,
+  TILING2_V7_DEFAULT_PARAMS, Tiling2ClaimShape, Tiling2FixedMatrices, Tiling2Layout,
   Tiling2V7Config, Tiling2V7Prover, Tiling2V7VkStats, Tiling2V7Witness,
   decode_v7_claims_bytes, encode_v7_claims_bytes, v7_claim_digest_64,
 };
@@ -263,7 +263,7 @@ fn load_hop25_ixa(
 fn resolve_hop25_entry_index(
   program: &aiur::bytecode::CheckedProgram<NativeField<Val>>,
 ) -> Result<usize, String> {
-  program
+  let index = program
     .program()
     .entries
     .iter()
@@ -271,7 +271,39 @@ fn resolve_hop25_entry_index(
     .map(|e| e.function)
     .ok_or_else(|| {
       format!("Hop 2.5 .ixa missing required entry `{HOP25_ENTRYPOINT}`")
-    })
+    })?;
+  if program.input_width(index) != Some(16) || program.output_width(index) != Some(0) {
+    return Err(format!(
+      "Hop 2.5 {HOP25_ENTRYPOINT} must take 16 public words and return unit"
+    ));
+  }
+  Ok(index)
+}
+
+// The generic tiling format supports split requests and optional artifact
+// digests. The v7 Hop 2.5 verifier reconstructs a single W=20 row on bus 1.
+// Require that ABI and the exact package used by the exporter in both paths.
+fn check_hop25_binding(
+  shape: &Tiling2ClaimShape,
+  expected: Option<&str>,
+  actual: &str,
+) -> Result<(), String> {
+  let expected = expected
+    .filter(|s| !s.is_empty())
+    .ok_or("Hop 2.5 layout missing artifact_blake3")?;
+  if expected != actual {
+    return Err(format!(
+      "Hop 2.5 .ixa BLAKE3 mismatch: layout expects {expected}, got {actual}"
+    ));
+  }
+  let mut request = [0u64; HOP25_DEFAULT_WIDTH];
+  request[0] = HOP25_DEFAULT_BUS_CODE;
+  if shape.shard_width != HOP25_DEFAULT_WIDTH
+    || !matches!(shape.request_template.as_slice(), [row] if row.as_slice() == request)
+  {
+    return Err("Hop 2.5 requires one W=20 request on bus 1 with zero payload".into());
+  }
+  Ok(())
 }
 
 /// Execute `FixedHopV7Full::verify_root` on a 1-shard Pure Protocol `v7` root
@@ -306,14 +338,8 @@ pub fn prove_hop25_for_root(
   cfg.check_layout(&layout)?;
 
   let (ixa_blake3, program, trace_artifact) = load_hop25_ixa(&bundle.ixa_path)?;
-  if let Some(expected_b3) = layout.artifact_blake3()
-    && !expected_b3.is_empty()
-    && expected_b3 != ixa_blake3
-  {
-    return Err(format!(
-      "Hop 2.5 .ixa BLAKE3 mismatch: layout expects {expected_b3}, got {ixa_blake3}"
-    ));
-  }
+  let claim_shape = layout.claim_shape()?;
+  check_hop25_binding(&claim_shape, layout.artifact_blake3(), &ixa_blake3)?;
   let entry_idx = resolve_hop25_entry_index(&program)?;
 
   // 2. Execute `FixedHopV7Full::verify_root(claim_digest_words)` on the 1-shard root proof.
@@ -349,16 +375,6 @@ pub fn prove_hop25_for_root(
   //    and drop ALL wide Aiur execution structures (`trace`, `record`, `plan`,
   //    `program`) BEFORE `Tiling2V7Prover::prepare_with_config` commits the
   //    preprocessed LDEs — cutting Full-`Mathlib` Peak Host RSS by ~100 GiB!
-  let claim_shape = layout.claim_shape()?;
-  claim_shape.validate()?;
-  if claim_shape.request_template.len() != 1
-    || claim_shape.request_template[0].first().copied() != Some(HOP25_DEFAULT_BUS_CODE)
-  {
-    return Err(format!(
-      "Hop 2.5 layout claim_shape must have 1 request template with bus_code={HOP25_DEFAULT_BUS_CODE}, got {:?}",
-      claim_shape.request_template
-    ));
-  }
   let fixed = Tiling2FixedMatrices::load_from_paths(
     &layout,
     &bundle.fixed_path,
@@ -386,8 +402,7 @@ pub fn prove_hop25_for_root(
   let pack_ms = t_pack.elapsed().as_secs_f64() * 1000.0;
 
   // Verify narrow claims match the deterministic `Tiling2ClaimShape` binding.
-  let expected_narrow =
-    layout.claim_shape()?.encode_claims(&claim_digest_words)?;
+  let expected_narrow = claim_shape.encode_claims(&claim_digest_words)?;
   if narrow_claims != expected_narrow {
     return Err(
       "Hop 2.5 packed narrow claims disagree with Tiling2ClaimShape::encode_claims"
@@ -493,6 +508,20 @@ fn ceil_log2(n: usize) -> usize {
   if n <= 1 { 0 } else { n.next_power_of_two().trailing_zeros() as usize }
 }
 
+// Narrow caps are already per shard. The exporter computes places from
+// cap * template.rows.len() before replicating the layout across shards.
+// Here we can only estimate the template height from its width.
+fn estimate_narrow_shard(
+  entries: &[(String, usize, usize, usize)],
+  width: usize,
+) -> (usize, usize) {
+  let rows = entries
+    .iter()
+    .map(|(_, _, w, cap)| cap.saturating_mul(w.div_ceil(width).max(1)))
+    .sum();
+  (rows, ceil_log2(rows))
+}
+
 /// CLI `ix-prover hop25-size --ixa HOP25.ixa --claims CLAIMS.bin --proof PROOF.bin --out-dir DIR [...]`
 ///
 /// Executes `FixedHopV7Full::verify_root` on a real 1-shard Pure `v7` proof,
@@ -551,6 +580,9 @@ pub fn run_hop25_size(
     }
   }
 
+  if width == 0 || shards == 0 {
+    return Err("Hop 2.5 --width and --shards must be positive".into());
+  }
   let ixa_path = ixa_path.ok_or("--ixa is required")?;
   let claims_path = claims_path.ok_or("--claims is required")?;
   let proof_path = proof_path.ok_or("--proof is required")?;
@@ -616,7 +648,7 @@ pub fn run_hop25_size(
     } else {
       // `tiling_export2` interprets narrow `cap` per shard (`total = shards * cap`).
       let per_shard_cap = total_cap
-        .div_ceil(shards.max(1))
+        .div_ceil(shards)
         .max(if is_entry { 1 } else { 4 });
       narrow_entries.push((m.chip.clone(), rows, w, per_shard_cap));
     }
@@ -688,10 +720,8 @@ pub fn run_hop25_size(
   let wide_cap_rows: usize = wide_entries.iter().map(|(_, _, _, c)| *c).sum();
   let rom_exec_rows: usize = roms.iter().map(|(_, r, _)| *r).sum();
   let rom_cap_rows: usize = roms.iter().map(|(_, _, c)| *c).sum();
-  let est_narrow_rows: usize = narrow_entries
-    .iter()
-    .map(|(_, _, w, cap)| cap.saturating_mul(w.div_ceil(width).max(1)))
-    .sum();
+  let (est_narrow_rows, est_narrow_per_shard_log2) =
+    estimate_narrow_shard(&narrow_entries, width);
   let mut by_work: Vec<(String, usize, usize, usize)> = all_chip_rows
     .iter()
     .map(|(n, r, w)| (n.clone(), *r, *w, r.saturating_mul(*w)))
@@ -717,7 +747,7 @@ pub fn run_hop25_size(
     "wide_exec_rows": wide_exec_rows,
     "wide_cap_rows": wide_cap_rows,
     "est_narrow_rows": est_narrow_rows,
-    "est_narrow_per_shard_log2": ceil_log2(est_narrow_rows.div_ceil(shards.max(1))),
+    "est_narrow_per_shard_log2": est_narrow_per_shard_log2,
     "rom_exec_rows": rom_exec_rows,
     "rom_cap_rows": rom_cap_rows,
     "rom_widths": roms.iter().map(|(w, r, c)| json!({
@@ -779,16 +809,10 @@ pub fn run_hop25_vk(
   let mut cfg = Tiling2V7Config::hop25_default(device);
   cfg.keep_prover_key = device.is_some();
   cfg.check_layout(&layout)?;
-  let claim_shape = layout.claim_shape()?;
-  claim_shape.validate()?;
-  if claim_shape.request_template.len() != 1
-    || claim_shape.request_template[0].first().copied() != Some(HOP25_DEFAULT_BUS_CODE)
-  {
-    return Err(format!(
-      "Hop 2.5 layout claim_shape must have 1 request template with bus_code={HOP25_DEFAULT_BUS_CODE}, got {:?}",
-      claim_shape.request_template
-    ));
-  }
+  let (ixa_blake3, program, trace) = load_hop25_ixa(&bundle.ixa_path)?;
+  resolve_hop25_entry_index(&program)?;
+  check_hop25_binding(&layout.claim_shape()?, layout.artifact_blake3(), &ixa_blake3)?;
+  drop((program, trace));
   let fixed = Tiling2FixedMatrices::load_from_paths(
     &layout,
     &bundle.fixed_path,
@@ -826,6 +850,7 @@ pub fn run_hop25_vk(
   let out_json = json!({
     "hop25_dir": dir.display().to_string(),
     "ixa": bundle.ixa_path.display().to_string(),
+    "artifact_blake3": ixa_blake3,
     "layout": bundle.layout_path.display().to_string(),
     "elapsed_s": t0.elapsed().as_secs_f64(),
     "params": {
@@ -875,6 +900,63 @@ pub fn run_hop25_vk(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn hop25_requires_the_exported_program_and_exact_claim_abi() {
+    let digest = blake3::hash(b"fixed-hop").to_hex().to_string();
+    let other = blake3::hash(b"other").to_hex().to_string();
+    let mut row = vec![0; 20];
+    row[0] = 1;
+    let good = Tiling2ClaimShape { shard_width: 20, request_template: vec![row.clone()] };
+    let check = |shape: &Tiling2ClaimShape| {
+      check_hop25_binding(shape, Some(&digest), &digest)
+    };
+    check(&good).unwrap();
+    for pin in [None, Some(""), Some(other.as_str())] {
+      assert!(check_hop25_binding(&good, pin, &digest).is_err());
+    }
+    for width in [16, 17, 19, 21] {
+      let mut bad = good.clone();
+      bad.shard_width = width;
+      assert!(check(&bad).is_err());
+      let mut bad = good.clone();
+      bad.request_template[0].resize(width, 0);
+      assert!(check(&bad).is_err());
+    }
+    for requests in [vec![], vec![row.clone(), row]] {
+      let mut bad = good.clone();
+      bad.request_template = requests;
+      assert!(check(&bad).is_err());
+    }
+    for i in 0..20 {
+      let mut bad = good.clone();
+      bad.request_template[0][i] ^= 1;
+      assert!(check(&bad).is_err());
+    }
+  }
+
+  #[test]
+  fn hop25_size_rejects_zero_dimensions_before_loading_the_trace() {
+    for option in ["--width", "--shards"] {
+      let err = run_hop25_size([option, "0"].into_iter().map(str::to_owned)).unwrap_err();
+      assert!(err.contains("must be positive"));
+    }
+  }
+
+  #[test]
+  fn hop25_size_counts_narrow_caps_once_per_shard() {
+    // Match build_option_b_a1d_fixture in stark-shrinker/tests/tiling2_v7.rs:
+    // verify_root has 23 columns and two template rows at W = 20.
+    let estimate = |total: usize, shards: usize| {
+      let cap = total.div_ceil(shards);
+      let entry = (HOP25_ENTRYPOINT.to_owned(), 1, 23, cap);
+      estimate_narrow_shard(&[entry], HOP25_DEFAULT_WIDTH)
+    };
+    assert_eq!(estimate(8192, 2), (8192, 13));
+    assert_eq!(estimate(256, 1), (512, 9));
+    // Four copies each need room for 257 instances after rounding up.
+    assert_eq!(estimate(1025, 4), (514, 10));
+  }
 
   #[test]
   fn digest64_to_16_u32_vals_matches_le_limbs() {

@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGateSound
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedLegacy
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMLegacyLink
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
@@ -47,7 +48,7 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (466 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (471 roots)
 
 The inventory includes historical v6 statements. The 19-shape fixed traversal
 recovers ten-field leaf rows. Its semantic results require an explicit `hLeaf8`
@@ -58,7 +59,7 @@ program, root and execution premises. This manifest alone establishes no
 release-route security bound.
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 466 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 471 compiled-IxVM end-to-end headline roots across:
 * `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
 * `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal`, `CompiledIxVMAggrWitness` and `CompiledIxVMAggrExecution` (whole-batch witness trees),
 * `CompiledIxVMGuarded` (guarded field soundness through the compiled driver),
@@ -623,14 +624,19 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls,
-  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11,
+  ``IxCC.AiurBackend.StreamBindings.V7.catalogue,
+  ``IxCC.AiurBackend.StreamBindings.Pack16.implements,
+  ``Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata,
+  ``Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_pack16_execution
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "e56cdefc9355f9888231efc51be5b87121080df067e6786437bb46d362132c94"
+def pinnedDigest : String := "de3c5cf97c7c585cdfabca30ed2498a20ee5d29a4c98aec793503537679fc493"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

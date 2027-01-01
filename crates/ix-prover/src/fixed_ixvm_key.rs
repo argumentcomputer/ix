@@ -1899,10 +1899,10 @@ mod tests {
     let grouping_prog = crate::load_program(Path::new(GROUPING_FIXTURE)).unwrap();
     let memory_prog = crate::load_program(Path::new(MEMORY_FIXTURE)).unwrap();
     let grouping_v6 = load_system(GROUPING_FIXTURE);
-    // Retired binary FRI (`mla = 1`, `INNER_DEFAULT`) must fail closed.
+    // Retired binary FRI (`mla = 1`, `RETIRED_BINARY_LB3`) must fail closed.
     assert!(
-      V7System::prepare(&grouping_prog, V7Parameters::INNER_DEFAULT).is_err(),
-      "retired binary mla=1 V7Parameters::INNER_DEFAULT must be rejected"
+      V7System::prepare(&grouping_prog, V7Parameters::RETIRED_BINARY_LB3).is_err(),
+      "retired binary mla=1 V7Parameters::RETIRED_BINARY_LB3 must be rejected"
     );
     // Contractive CDHZ25 parameters: arity-16 (`mla=4, lfp=8`) and arity-8 (`mla=3, lfp=8`).
     let grouping_v7 =

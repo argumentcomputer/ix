@@ -28,7 +28,6 @@ use aiur::{
 use multi_stark::{
   p3_field::PrimeCharacteristicRing,
   types::{
-    V7_INNER_LB4_COMMIT_PARAMS, V7_INNER_LB4_FRI_PARAMS,
     V7_MAX_BATCH_SHARDS_FP5, V7_MAX_BATCH_SHARDS_FP6, V7_ZK_FIXED_OUTER_SHAPE,
     V7_ZK_LEAF_SALT_BYTES, Val,
   },
@@ -84,14 +83,7 @@ pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_ARITY16_DEFAUL
 
 /// Canonical Protocol `v7-128` inner-layer `lb = 4` contractive `CDHZ25`
 /// parameters: `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, log_final_poly_len=8)`.
-pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
-  log_blowup: V7_INNER_LB4_COMMIT_PARAMS.log_blowup,
-  num_queries: V7_INNER_LB4_FRI_PARAMS.num_queries,
-  commit_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.commit_proof_of_work_bits,
-  query_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.query_proof_of_work_bits,
-  max_log_arity: V7_INNER_LB4_FRI_PARAMS.max_log_arity,
-  log_final_poly_len: V7_INNER_LB4_FRI_PARAMS.log_final_poly_len,
-};
+pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters::INNER_LB4_DEFAULT;
 
 /// Batch limits shared by the prover and the v7 envelope checks.
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
@@ -686,10 +678,10 @@ mod tests {
     fp3_raw[4] = 3;
     let err_fp3 = V7EnvelopeHeader::from_bytes(&fp3_raw).unwrap_err();
     assert!(err_fp3.contains("Fp^3") && err_fp3.contains("retired"), "{err_fp3}");
-    let err_mla1 = check_cdhz25_params(&V7Parameters::INNER_DEFAULT).unwrap_err();
+    let err_mla1 = check_cdhz25_params(&V7Parameters::RETIRED_BINARY_LB3).unwrap_err();
     assert!(err_mla1.contains("max_log_arity=1") && err_mla1.contains("retired"), "{err_mla1}");
     let err_mla1_lb4 =
-      check_cdhz25_params(&V7Parameters::INNER_LB4_DEFAULT).unwrap_err();
+      check_cdhz25_params(&V7Parameters::RETIRED_BINARY_LB4).unwrap_err();
     assert!(
       err_mla1_lb4.contains("max_log_arity=1") && err_mla1_lb4.contains("retired"),
       "{err_mla1_lb4}"

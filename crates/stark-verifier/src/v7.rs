@@ -23,7 +23,7 @@ use multi_stark::{
   system::{Circuit, System, compute_vk_digest_v7},
   types::{
     CommitmentParameters, ExtVal5, FriParameters, GoldilocksBlake2b512V7Config,
-    GoldilocksBlake2b512V7ZkConfig, V7_ZK_LEAF_SALT_BYTES, Val,
+    GoldilocksBlake2b512V7ZkConfig, V7_ZK_LEAF_SALT_BYTES, V7_ZK_RANDOMIZER_WIDTH, Val,
   },
 };
 
@@ -701,8 +701,17 @@ fn v7_decode_circuit(r: &mut V7Cursor<'_>) -> Result<Circuit<Val>, String> {
       if (id.0 as usize) >= lookup_prefix_len {
         return Err("v7 vk: lookup node outside lookup_prefix_len".into());
       }
+      // Every referenced degree is bounded by the combined wire degree
+      // (u16). With a u8 group size this also keeps logup_max_degree's
+      // intermediate sums and products of degree multiples in u32.
+      if degrees[id.index()] as usize > max_constraint_degree {
+        return Err("v7 vk: lookup exceeds declared constraint degree".into());
+      }
     }
   }
+  // Enforce the compiler context for the whole prefix, including
+  // unused nodes that a check of reachable dependencies would miss.
+  stark_key::check_compiler_contexts(&nodes, &zeros, lookup_prefix_len)?;
   let constraint_count = zero_count
     + multi_stark::lookup::logup_constraint_count(
       num_lookups,
@@ -717,6 +726,13 @@ fn v7_decode_circuit(r: &mut V7Cursor<'_>) -> Result<Circuit<Val>, String> {
     lookup_prefix_len,
     max_constraint_degree: user_max_degree,
   };
+  let combined = user_max_degree.max(multi_stark::lookup::logup_max_degree(
+    &graph,
+    lookup_group_size,
+  ));
+  if combined as usize != max_constraint_degree {
+    return Err("v7 vk: inconsistent max_constraint_degree".into());
+  }
   Ok(Circuit {
     graph,
     main_width,
@@ -739,11 +755,57 @@ pub fn v7_vk_from_bytes_with_floor(
   bytes: &[u8],
   enforce_cdhz25_floor: bool,
 ) -> Result<(System<GoldilocksBlake2b512V7Config>, V7Parameters), String> {
+  decode_dense_v7(
+    bytes,
+    V7Mode::Transparent,
+    enforce_cdhz25_floor,
+    |_, cp, fp| Ok(GoldilocksBlake2b512V7Config::new(cp, fp)),
+  )
+}
+
+/// Decode a layout-9 key under the production FRI admission checks. Rebuild
+/// the hiding challenger from the wire width and require the encoded shape
+/// and minimum height to match the actual configuration.
+pub fn v7_zk_vk_from_bytes(
+  bytes: &[u8],
+) -> Result<(System<GoldilocksBlake2b512V7ZkConfig>, V7Parameters), String> {
+  decode_dense_v7(bytes, V7Mode::Zk, true, |r, cp, fp| {
+    let fixed = r.u16()?;
+    let width = usize::from(r.u16()?);
+    let min_degree = usize::from(r.u16()?);
+    if fixed != 1 || width < V7_ZK_RANDOMIZER_WIDTH {
+      return Err("v7-zk vk: invalid fixed shape or randomizer width".into());
+    }
+    let config = GoldilocksBlake2b512V7ZkConfig::with_randomizer_width(cp, fp, width);
+    if !config.fixed_outer_shape() || config.min_log_degree() != min_degree {
+      return Err("v7-zk vk: inconsistent hiding configuration".into());
+    }
+    Ok(config)
+  })
+}
+
+fn decode_dense_v7<SC: ProofConfig>(
+  bytes: &[u8],
+  mode: V7Mode,
+  enforce_cdhz25_floor: bool,
+  make_config: impl FnOnce(
+    &mut V7Cursor<'_>,
+    CommitmentParameters,
+    FriParameters,
+  ) -> Result<SC, String>,
+) -> Result<(System<SC>, V7Parameters), String>
+where
+  SC::Pcs: multi_stark::traits::Pcs<F = Val, Commitment = Commitment64>,
+{
+  let (layout, domain) = match mode {
+    V7Mode::Transparent => (KEY_LAYOUT_VERSION_V7, Blake2bDomain::V7VerifyingKey),
+    V7Mode::Zk => (KEY_LAYOUT_VERSION_V7_ZK, Blake2bDomain::V7ZkVerifyingKey),
+  };
   let mut r = V7Cursor { buf: bytes, pos: 0 };
   let version = r.u16()?;
-  if version != KEY_LAYOUT_VERSION_V7 {
+  if version != layout {
     return Err(format!(
-      "v7 vk: unsupported layout version {version} (expected {KEY_LAYOUT_VERSION_V7})"
+      "v7 vk: unsupported layout version {version} (expected {layout})"
     ));
   }
   let ext_deg = r.u16()?;
@@ -791,16 +853,27 @@ pub fn v7_vk_from_bytes_with_floor(
   } else if cp.log_blowup == 0 || cp.log_blowup > Val::TWO_ADICITY {
     return Err(format!("v7 vk: invalid log_blowup {}", cp.log_blowup));
   }
+  let config = make_config(&mut r, cp, fp)?;
   let n_circuits = usize::from(r.u16()?);
   if n_circuits == 0 {
     return Err("v7 vk: circuit_count must be positive".into());
   }
   let mut circuits = Vec::with_capacity(n_circuits);
   for _ in 0..n_circuits {
-    circuits.push(v7_decode_circuit(&mut r)?);
+    let circuit = v7_decode_circuit(&mut r)?;
+    let degree = circuit.quotient_degree_for(mode.is_zk());
+    if degree > config.max_quotient_degree() {
+      return Err("v7 vk: quotient degree exceeds blowup".into());
+    }
+    // IsTransition contributes zero to the formal degree multiple but
+    // has true polynomial degree one at every trace height.
+    circuit
+      .graph
+      .quotient_fits(degree, circuit.lookup_group_size, Val::TWO_ADICITY)
+      .map_err(|k| format!("v7 vk: quotient does not fit at log height {k}"))?;
+    circuits.push(circuit);
   }
-  let computed =
-    compute_vk_digest_v7::<Val, ExtVal5>(&circuits, Blake2bDomain::V7VerifyingKey);
+  let computed = compute_vk_digest_v7::<Val, ExtVal5>(&circuits, domain);
   if computed != vk_digest_64 {
     return Err("v7 vk: vk_digest_64 mismatch".into());
   }
@@ -848,7 +921,6 @@ pub fn v7_vk_from_bytes_with_floor(
     return Err("v7 vk: preprocessed commit present with zero preprocessed circuits".into());
   }
   r.done()?;
-  let config = GoldilocksBlake2b512V7Config::new(cp, fp);
   let mut vk_digest = [0u8; 32];
   vk_digest.copy_from_slice(&vk_digest_64[..32]);
   let system = System {
@@ -1292,6 +1364,104 @@ mod tests {
         .expect("encode v7-zk vk");
     assert_eq!(u16::from_le_bytes([zk_vk[0], zk_vk[1]]), KEY_LAYOUT_VERSION_V7_ZK);
     assert_eq!(u16::from_le_bytes([zk_vk[2], zk_vk[3]]), EXTENSION_DEGREE_V7);
+    let (decoded, params) = v7_zk_vk_from_bytes(&zk_vk).expect("decode prod zk");
+    assert_eq!(params, V7Parameters::INNER_ARITY16_DEFAULT);
+    assert_eq!(decoded.vk_digest_64, v7zk.vk_digest_64());
+    assert_eq!(v7_zk_vk_to_bytes(&decoded, params).unwrap(), zk_vk);
+    assert!(v7_zk_vk_from_bytes(&vk_bytes).is_err());
+    assert!(v7_vk_from_bytes(&zk_vk).is_err());
+    // Full graph digest, stage-1 pins, fixed shape, minimum log degree.
+    for index in [69, 84, 86, 90] {
+      let mut bad = zk_vk.clone();
+      bad[index] ^= 1;
+      assert!(v7_zk_vk_from_bytes(&bad).is_err());
+    }
+    let mut bad_width = zk_vk.clone();
+    bad_width[88..90].copy_from_slice(&7u16.to_le_bytes());
+    assert!(v7_zk_vk_from_bytes(&bad_width).is_err());
+    assert!(v7_zk_vk_from_bytes(&zk_vk[..zk_vk.len() - 1]).is_err());
+    let mut trailing = zk_vk;
+    trailing.push(0);
+    assert!(v7_zk_vk_from_bytes(&trailing).is_err());
+  }
+
+  #[test]
+  fn v7_dense_vk_checks_true_degrees_before_the_digest() {
+    let (program, trace) = synthetic_v7_program();
+    let plan = TracePlan::new(&program, trace).unwrap();
+    let p = V7Parameters::INNER_ARITY16_DEFAULT;
+    let plain = V7Backend::for_verification(&plan, p).unwrap();
+    let zk = V7ZkBackend::for_verification(&plan, p).unwrap();
+    let plain_bytes = v7_vk_to_bytes(plain.system(), p).unwrap();
+    let zk_bytes = v7_zk_vk_to_bytes(zk.system(), p).unwrap();
+    let (mut system, _) = v7_vk_from_bytes(&plain_bytes).unwrap();
+    let (mut hidden, _) = v7_zk_vk_from_bytes(&zk_bytes).unwrap();
+    // A graph digest computed from inconsistent metadata must not suffice.
+    system.circuits[0].max_constraint_degree += 1;
+    system.vk_digest_64 = compute_vk_digest_v7::<Val, ExtVal5>(
+      &system.circuits,
+      Blake2bDomain::V7VerifyingKey,
+    );
+    let bad = v7_vk_to_bytes(&system, p).unwrap();
+    assert!(v7_vk_from_bytes(&bad).err().unwrap().contains("max_constraint_degree"));
+    hidden.circuits[0].max_constraint_degree += 1;
+    hidden.vk_digest_64 = compute_vk_digest_v7::<Val, ExtVal5>(
+      &hidden.circuits,
+      Blake2bDomain::V7ZkVerifyingKey,
+    );
+    let bad = v7_zk_vk_to_bytes(&hidden, p).unwrap();
+    assert!(v7_zk_vk_from_bytes(&bad).err().unwrap().contains("max_constraint_degree"));
+
+    // Exercise the wire checks directly with a tiny one-root graph.
+    let c = &mut system.circuits[0];
+    c.graph.lookup_prefix_len = 0;
+    c.graph.lookups.clear();
+    c.graph.nodes = vec![Node::IsTransition, Node::Mul(NodeId(0), NodeId(0))];
+    c.graph.zeros = vec![NodeId(1)];
+    c.max_constraint_degree = 1;
+    let bad = v7_vk_to_bytes(&system, p).unwrap();
+    assert!(v7_vk_from_bytes(&bad).err().unwrap().contains("quotient does not fit"));
+
+    let c = &mut system.circuits[0];
+    c.graph.nodes = vec![Node::IsFirstRow];
+    for i in 0..4 {
+      c.graph.nodes.push(Node::Mul(NodeId(i), NodeId(i)));
+    }
+    c.graph.zeros = vec![NodeId(4)];
+    c.max_constraint_degree = 16;
+    let bad = v7_vk_to_bytes(&system, p).unwrap();
+    assert!(v7_vk_from_bytes(&bad).err().unwrap().contains("exceeds blowup"));
+  }
+
+  #[test]
+  fn v7_dense_vk_rejects_unused_forbidden_lookup_prefix_nodes() {
+    let (program, trace) = synthetic_v7_program();
+    let plan = TracePlan::new(&program, trace).unwrap();
+    let p = V7Parameters::INNER_ARITY16_DEFAULT;
+    let plain = V7Backend::for_verification(&plan, p).unwrap();
+    let bytes = v7_vk_to_bytes(plain.system(), p).unwrap();
+    let (mut system, _) = v7_vk_from_bytes(&bytes).unwrap();
+    for node in [
+      Node::Public(0),
+      Node::IsFirstRow,
+      Node::IsLastRow,
+      Node::IsTransition,
+      Node::Var(ColRef {
+        source: Source::Stage2,
+        index: 0,
+        offset: RowOffset::Current,
+      }),
+    ] {
+      let c = &mut system.circuits[0];
+      c.graph.nodes = vec![node];
+      c.graph.lookup_prefix_len = 1;
+      c.graph.lookups.clear();
+      c.graph.zeros.clear();
+      c.max_constraint_degree = 1;
+      let bad = v7_vk_to_bytes(&system, p).unwrap();
+      assert!(v7_vk_from_bytes(&bad).err().unwrap().contains("lookup prefix node"));
+    }
+    assert!(stark_key::check_compiler_contexts(&[], &[], 1).is_err());
   }
 
   #[test]

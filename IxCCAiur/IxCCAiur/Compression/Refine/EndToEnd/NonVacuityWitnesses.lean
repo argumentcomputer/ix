@@ -11,6 +11,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrRootedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedRootedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
+import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGateSound
 import IxCCAiur.Compression.Refine.EndToEnd.FrontendLinkGate
 import IxCCAiur.Compression.Refine.EndToEnd.FrontendBindingsSound
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
@@ -2060,5 +2061,61 @@ theorem certifiedBindings23_concrete_evaluated :
 #print axioms certifiedBindings23_concrete_evaluated
 
 end FixedControls
+
+/-- The result layout emitted for the sixteen-byte intrinsic on the checked C link. -/
+private def packResult : IxCC.Fir.CtorInfo :=
+  ⟨.src 8881, 0, 4, 0, [.shared, .shared, .shared, .shared]⟩
+
+private def packFunction : IxCC.Fir.Fun :=
+  { key := .const 0 default, params := (List.range 16).map fun i => (i, .obj)
+    body := StreamBindings.Pack16.code packResult, vars := 57 }
+
+private def packProgram : IxCC.Fir.Program :=
+  { funs := IxCC.Src.NatMap.empty.insert 0 packFunction, size := 1, exports := [0]
+    ctors := [⟨.src 8881, 0, 4⟩], known := {} }
+
+private def packInput : List IxCC.Fir.Val :=
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255].map
+    fun n : Nat => .lit (.nat n)
+
+private def packChanged : IxCC.Fir.Code :=
+  .bind 16 (.prim .natMod [.var 0, .lit (.nat 255)])
+    (match packFunction.body with
+     | .bind _ _ k => k
+     | _ => .trap)
+
+private def packFri : Cryptix.CertiFRI.FriParams :=
+  { logBlowup := 3, numQueries := 187, commitPowBits := 0,
+    queryPowBits := 28, maxLogArity := 4, logFinalPolyLen := 8 }
+
+/-- Run the exact packing expression as a one-function FIR program.
+Use different bytes in every slot and a high bit in the last word.
+The link driver independently checks the body emitted for the full link.
+This fixture exercises the binding and parameter checks only. -/
+theorem nonempty_pack16_execution :
+    Nonempty (
+      StreamBindings.shipped29B2M16KindOfSymbol "ixvm.bytes.pack16_mod" = some .bytesPack16Mod ∧
+      StreamBindings.expectedB2M16BindingArity "ixvm.bytes.pack16_mod" = some 16 ∧
+      StreamBindings.Pack16.checkedResult packFunction.body = some packResult ∧
+      StreamBindings.Pack16.checkedResult packChanged = none ∧
+      IxCC.Fir.run packProgram 1 0 packInput =
+        .ok (CodecBytesBoundSound.firQuad4 packResult 0x03020100 0x07060504 0x0b0a0908 0xff0e0d0c) ∧
+      ShippedLinkGate.checkV7FriParams packFri = true ∧
+      MultiStark.V7.PureVerifierV7.meetsCdhz25FloorFri 0 packFri = true ∧
+      ShippedLinkGate.checkV7FriParams { packFri with numQueries := 186 } = false) := by
+  obtain ⟨kind, arity⟩ := IxCC.AiurBackend.StreamBindings.V7.symbol_tables .bytesPack16Mod
+    StreamBindings.shipped29B2M16Bindings_has_b2m16.2
+  have checked : StreamBindings.Pack16.checkedResult packFunction.body = some packResult := by
+    decide +kernel
+  have ran := IxCC.AiurBackend.StreamBindings.Pack16.run
+    (P := packProgram) (fd := packFunction) (g := 0) rfl rfl checked
+    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 255
+  have fri : ShippedLinkGate.checkV7FriParams packFri = true := by decide
+  have floor := Refine.EndToEnd.ShippedLinkGateSound.meetsCdhz25Floor_of_checkV7FriParams fri
+  exact ⟨⟨kind, arity, checked, by decide +kernel, ran, fri, floor.2.1, by decide⟩⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_pack16_execution' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_pack16_execution
 
 end Refine.EndToEnd.NonVacuityWitnesses

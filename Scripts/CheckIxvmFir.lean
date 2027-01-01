@@ -145,6 +145,19 @@ def main (args : List String) : IO UInt32 := do
     {linked.lowered.program.functions.length} lowered functions, \
     {linked.boundFunIds.length} bound intrinsics, entry {linked.entry}"
   let fir := StructuredEntry.functionsOnly linked.firWork
+  -- Alter only the pre-fusion wrapper. The function ID, FIR body, pin and
+  -- argument layout still match, so the adapter itself must reject it.
+  let some packer := linked.boundFunIds.find? (fun g =>
+    StreamBindings.boundFunIntrinsic? front.levels.src linked g == some "ixvm.bytes.pack16_mod")
+    | throw <| IO.userError "missing ixvm.bytes.pack16_mod"
+  let some pre := linked.loweredPreFuse?
+    | throw <| IO.userError "missing pre-fusion program"
+  let broken := pre.program.functions.map fun f =>
+    if Lower.qualified f.name == Lower.qualified (Lower.funName packer) then
+      { f with body := .literal 0 }
+    else f
+  if StreamBindings.Pack16.checkUnfused fir linked.lowered.cert linked.bigNatPlan broken packer then
+    throw <| IO.userError "packing adapter accepted an altered pre-fusion function"
   -- Positive & negative controls on the live 29-binding B2M16 check, 128-hex digest guard, and
   -- the proved `ShippedLinkGate.checkV7KeyPin` gate (`ShippedLinkGate.checkV7KeyPin_sound`).
   if StreamBindings.checkLinkedB2M16_29 front.levels.src

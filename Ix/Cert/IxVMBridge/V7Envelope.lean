@@ -11,6 +11,9 @@ binding. A verified parent alone does not give an execution of the child. -/
 
 set_option autoImplicit false
 
+open private MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing
+  from MultiStark.Modules.V7.PureVerifierV7
+
 namespace Ix.Cert.IxVMBridge.V7Envelope
 
 open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
@@ -49,7 +52,8 @@ theorem accepted_parts {zk : Bool} {vk wire env : ByteArray}
      else ∃ k, decodeV7Key vk = some k ∧ env.extract 13 77 = k.vkDigest64.toBytes) := by
   change verifyV7EnvelopeBytes zk vk wire env = .ok () at ok
   cases zk <;> simp only [verifyV7EnvelopeBytes,
-    _root_.MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytesWith, Bool.false_eq_true,
+    _root_.MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytesWith,
+    MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing, Bool.false_eq_true,
     ↓reduceIte, bind_throw, except_ok_else, except_ok_then] at ok ⊢
   all_goals
     obtain ⟨_, _, _, _, cap, _, _, _, _, _, _, _, ok⟩ := ok

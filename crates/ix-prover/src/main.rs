@@ -267,132 +267,89 @@ fn whir_check(
   Ok(())
 }
 
+/// Check a supplied key and the exact external claim rows. The decoder
+/// fixes the mode and enforces canonical encoding of the pinned proof.
+fn verify_v7_batch<SC: multi_stark::config::ProofConfig>(
+  key: &(multi_stark::system::System<SC>, aiur::trace::stark::V7Parameters),
+  claims: &[Vec<multi_stark::types::Val>],
+  header: &stark_shrinker::v7::V7EnvelopeHeader,
+  proof: &multi_stark::batch::BatchProof<SC>,
+) -> Result<(usize, usize), String>
+where
+  SC::Pcs: multi_stark::traits::Pcs<F = multi_stark::types::Val>,
+  multi_stark::config::Com<SC>: PartialEq,
+  SC::Challenger: Clone,
+{
+  let (system, params) = key;
+  if header.params != *params {
+    return Err("v7 envelope params differ from VK".into());
+  }
+  if header.shrinker_vk_digest_64 != system.vk_digest_64 {
+    return Err("v7 envelope vk_digest_64 mismatch".into());
+  }
+  if header.claim_digest_64 != stark_verifier::v7::v7_claim_digest_64(claims) {
+    return Err("v7 envelope claim_digest_64 mismatch".into());
+  }
+  aiur::trace::stark::v7::validate_v7_decoded_preamble(system, claims, &proof.preamble)?;
+  let slices: Vec<_> = claims.iter().map(Vec::as_slice).collect();
+  system
+    .verify_batch_statement(&slices, &proof.preamble.messages, proof)
+    .map_err(|e| format!("v7 verify failed: {e:?}"))?;
+  Ok((system.circuits.len(), proof.proofs.len()))
+}
+
 fn v7_check(
   zk: bool,
   vk_path: &Path,
   claims_path: &Path,
   envelope_path: &Path,
 ) -> Result<(), String> {
-  use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
+  use stark_shrinker::v7::{V7_HEADER_LEN, decode_v7_envelope, decode_v7_zk_envelope};
+  use stark_verifier::v7::{V7Mode, v7_vk_from_bytes, v7_zk_vk_from_bytes};
   let vk_bytes = std::fs::read(vk_path).map_err(|e| e.to_string())?;
   let claims_raw = std::fs::read(claims_path).map_err(|e| e.to_string())?;
-  let env_bytes = std::fs::read(envelope_path).map_err(|e| e.to_string())?;
-
-  // Decode bincode fixed-int Vec<Vec<u64>> claims (`v7_aggr_claims_bytes`).
-  let decode_claims = |buf: &[u8]| -> Result<Vec<Vec<Val>>, String> {
-    if buf.len() < 8 {
-      return Err("claims file truncated".into());
+  let claims = stark_verifier::compress_wrap::decode_claims(&claims_raw)?;
+  let mut env_bytes = std::fs::read(envelope_path).map_err(|e| e.to_string())?;
+  let mode = if zk { V7Mode::Zk } else { V7Mode::Transparent };
+  let verify = |bytes: &[u8]| {
+    if zk {
+      let key = v7_zk_vk_from_bytes(&vk_bytes)?;
+      let (header, proof) = decode_v7_zk_envelope(bytes)?;
+      verify_v7_batch(&key, &claims, &header, &proof)
+    } else {
+      let key = v7_vk_from_bytes(&vk_bytes)?;
+      let (header, proof) = decode_v7_envelope(bytes)?;
+      verify_v7_batch(&key, &claims, &header, &proof)
     }
-    let count = usize::try_from(u64::from_le_bytes(buf[..8].try_into().unwrap()))
-      .map_err(|_| "claims count overflow".to_owned())?;
-    let mut pos = 8usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-      if pos + 8 > buf.len() {
-        return Err("claims row len truncated".into());
-      }
-      let len = usize::try_from(u64::from_le_bytes(
-        buf[pos..pos + 8].try_into().unwrap(),
-      ))
-      .map_err(|_| "claim len overflow".to_owned())?;
-      pos += 8;
-      let bytes_needed = len.checked_mul(8).ok_or("claim byte len overflow")?;
-      if pos + bytes_needed > buf.len() {
-        return Err("claims row words truncated".into());
-      }
-      let mut row = Vec::with_capacity(len);
-      for chunk in buf[pos..pos + bytes_needed].chunks_exact(8) {
-        row.push(Val::from_u64(u64::from_le_bytes(chunk.try_into().unwrap())));
-      }
-      pos += bytes_needed;
-      out.push(row);
-    }
-    if pos != buf.len() {
-      return Err("trailing bytes in claims file".into());
-    }
-    Ok(out)
   };
-
-  let claims = decode_claims(&claims_raw)?;
-  let expected_claim_digest = stark_verifier::v7::v7_claim_digest_64(&claims);
-  let claim_slices: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
   let t0 = std::time::Instant::now();
-
-  if zk {
-    let (header, proof) = stark_shrinker::v7::decode_v7_zk_envelope(&env_bytes)?;
-    if header.claim_digest_64 != expected_claim_digest {
-      return Err("v7-zk envelope claim_digest_64 mismatch".into());
-    }
-    // Check negative controls: wrong-mode decode + 1-bit body tamper.
-    if stark_shrinker::v7::decode_v7_envelope(&env_bytes).is_ok() {
-      return Err("CONTROL FAILED: v7 transparent decoder accepted v7-zk".into());
-    }
-    let mut bad = env_bytes.clone();
-    let mid = stark_shrinker::v7::V7_HEADER_LEN
-      + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
-    bad[mid] ^= 1;
-    let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    println!(
-      "{}",
-      json!({
-        "verified_envelope_header": true,
-        "mode": "v7-zk (F9 02)",
-        "vk_bytes": vk_bytes.len(),
-        "shards": proof.proofs.len(),
-        "envelope_bytes": env_bytes.len(),
-        "verify_ms": verify_ms,
-        "rejected_cross_mode": true,
-        "note": "use V7ZkSystem::verify_envelope or pure-Lean stark-export verify-v7 --zk for full layout-9 body verification",
-      })
-    );
-    return Ok(());
-  }
-
-  let (system, params) = stark_verifier::v7::v7_vk_from_bytes(&vk_bytes)?;
-  let (header, proof) = stark_shrinker::v7::decode_v7_envelope(&env_bytes)?;
-  if header.params != params {
-    return Err("v7 envelope params differ from VK".into());
-  }
-  if header.shrinker_vk_digest_64 != system.vk_digest_64 {
-    return Err("v7 envelope vk_digest_64 mismatch".into());
-  }
-  if header.claim_digest_64 != expected_claim_digest {
-    return Err("v7 envelope claim_digest_64 mismatch".into());
-  }
-  system
-    .verify_batch_statement(&claim_slices, &proof.preamble.messages, &proof)
-    .map_err(|e| format!("v7 verify failed: {e:?}"))?;
+  let (circuits, shards) = verify(&env_bytes)?;
   let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-  // Negative controls: 1-bit body tamper & cross-mode decode.
-  let mut bad = env_bytes.clone();
-  let mid = stark_shrinker::v7::V7_HEADER_LEN
-    + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
-  bad[mid] ^= 1;
-  let bad_rejected = match stark_shrinker::v7::decode_v7_envelope(&bad) {
-    Err(_) => true,
-    Ok((_, bad_proof)) => system
-      .verify_batch_statement(
-        &claim_slices,
-        &bad_proof.preamble.messages,
-        &bad_proof,
-      )
-      .is_err(),
+  let wrong_mode = if zk {
+    decode_v7_envelope(&env_bytes).is_ok()
+  } else {
+    decode_v7_zk_envelope(&env_bytes).is_ok()
   };
-  if !bad_rejected {
-    return Err("CONTROL FAILED: v7 verifier accepted tampered body".into());
+  if wrong_mode {
+    return Err("CONTROL FAILED: v7 decoder accepted wrong mode".into());
   }
-  if stark_shrinker::v7::decode_v7_zk_envelope(&env_bytes).is_ok() {
-    return Err("CONTROL FAILED: v7-zk decoder accepted transparent v7".into());
+  let body = env_bytes.get_mut(V7_HEADER_LEN..).ok_or("missing v7 body")?;
+  let mid = body.len() / 2;
+  *body.get_mut(mid).ok_or("empty v7 body")? ^= 1;
+  if verify(&env_bytes).is_ok() {
+    return Err("CONTROL FAILED: v7 verifier accepted tampered body".into());
   }
 
   println!(
     "{}",
     json!({
       "verified": true,
-      "mode": "v7 (F9 00)",
-      "circuits": system.circuits.len(),
-      "shards": proof.proofs.len(),
+      "verified_envelope_header": true,
+      "mode": mode.label(),
+      "vk_bytes": vk_bytes.len(),
+      "circuits": circuits,
+      "shards": shards,
       "envelope_bytes": env_bytes.len(),
       "verify_ms": verify_ms,
       "rejected_tampered_proof": true,
