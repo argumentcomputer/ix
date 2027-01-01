@@ -326,7 +326,7 @@ structure SpecAuditView where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 private def phase2NavHtml : String :=
-  "<nav><a href=\"/\">Fronts Dashboard</a> | <a href=\"/resources\">Resources &amp; Mail</a> | <span>IxDE 0.7 Strict-CSP Read-Only Audit Console (ZERO JS / ZERO JSON)</span></nav>\n"
+  "<nav><a href=\"/\">Fronts Dashboard</a> | <a href=\"/resources\">Resources &amp; Mail</a> | <a href=\"/convergence\">Convergence &amp; Milestones</a> | <span>IxDE 0.7 Strict-CSP Read-Only Audit Console (ZERO JS / ZERO JSON)</span></nav>\n"
 
 /-- Render the Phase 2 live team-visible Fronts & Pending Approvals HTML dashboard. -/
 def renderFrontsDashboardHtml (fronts : List FrontSummaryView)
@@ -539,6 +539,99 @@ def renderResourcesHtml (capResp : RpcResponse) : String :=
     (if mailRows.isEmpty then emptyRow 6 "No capability mail entries yet." else "".intercalate mailRows) ++
     "</tbody></table></section>"
   wrapHtmlDocument "Resources & Capability Mail" body
+
+/-- Render the Phase 4 Self-Hosting Convergence & Certified Milestones HTML page
+    (100% XSS-escaped via proved `htmlEscape`, zero inline `<script>`, zero JSON, strict CSP). -/
+def renderConvergenceHtml (sipResp msResp : RpcResponse) : String :=
+  let fOf (resp : RpcResponse) (k : String) (d : String := "") : String :=
+    match resp.payload.fields.find? (·.key == k) with
+    | some f => f.val
+    | none   => d
+  let shortHex (s : String) : String :=
+    if s.length ≤ 16 then s else (s.take 16).toString ++ "..."
+  let totalSvcs := fOf sipResp "total_services" "0"
+  let nativeVer := fOf sipResp "native_verified" "0"
+  let compIxsip := fOf sipResp "compiled_ixsip" "0"
+  let hostLean := fOf sipResp "host_lean" "0"
+  let msCount := fOf msResp "milestone_count" "0"
+  let latestEp := fOf msResp "latest_epoch" "0"
+  let gitSyncedCnt := fOf msResp "git_synced_count" "0"
+  let zoneAid := fOf msResp "zone_aid" "-"
+  let notaryReady := fOf msResp "notary_ready" "false"
+  let sipRows := sipResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "sip" :: sid :: dname :: sk :: _stgt :: ec :: stage :: bytes :: slabs :: runs :: dig :: logParts =>
+      let logSummary := "|".intercalate logParts
+      let stageBadge :=
+        if stage == "native-ixosd-verified" then "<span class=\"badge-good\">native-ixosd-verified</span>"
+        else if stage == "compiled-ixsip" then "<span class=\"badge-ok\">compiled-ixsip</span>"
+        else s!"<span class=\"badge-warn\">{htmlEscape stage}</span>"
+      some (s!"<tr><td><code>{htmlEscape sid}</code></td>" ++
+            s!"<td>{htmlEscape dname}</td>" ++
+            s!"<td><code>{htmlEscape sk}</code></td>" ++
+            s!"<td><code>{htmlEscape ec}</code></td>" ++
+            s!"<td>{stageBadge}</td>" ++
+            s!"<td><code>{htmlEscape bytes}</code></td>" ++
+            s!"<td><code>{htmlEscape slabs}</code></td>" ++
+            s!"<td><code>{htmlEscape runs}</code></td>" ++
+            s!"<td><code>{htmlEscape (shortHex dig)}</code></td>" ++
+            s!"<td><code>{htmlEscape logSummary}</code></td></tr>")
+    | _ => none
+  let msRows := msResp.payload.items.filterMap fun item =>
+    match item.splitOn "|" with
+    | "ms" :: mid :: fid :: ep :: decls :: clean :: synced :: fsck :: whirB :: claimDig :: _whirAddr :: _nsAddr :: nsOid :: _ =>
+      let cleanBadge :=
+        if clean == "true" then "<span class=\"badge-good\">clean</span>"
+        else "<span class=\"badge-warn\">wip</span>"
+      let syncBadge :=
+        if synced == "true" then "<span class=\"badge-good\">synced</span>"
+        else "<span class=\"badge-warn\">local</span>"
+      let fsckBadge :=
+        if fsck == "true" then "<span class=\"badge-good\">fsck-ok</span>"
+        else "<span class=\"badge-warn\">pending</span>"
+      some (s!"<tr><td><code>#{htmlEscape mid}</code></td>" ++
+            s!"<td><a href=\"/front/{htmlEscape fid}\"><strong>{htmlEscape fid}</strong></a></td>" ++
+            s!"<td><code>{htmlEscape ep}</code></td>" ++
+            s!"<td><code>{htmlEscape decls}</code></td>" ++
+            s!"<td>{cleanBadge}</td>" ++
+            s!"<td><code>{htmlEscape whirB} B</code></td>" ++
+            s!"<td>{syncBadge}</td>" ++
+            s!"<td>{fsckBadge}</td>" ++
+            s!"<td><code>{htmlEscape (shortHex claimDig)}</code></td>" ++
+            s!"<td><code>{htmlEscape (shortHex nsOid)}</code></td></tr>")
+    | _ => none
+  let emptyRow (cols : Nat) (msg : String) : String :=
+    s!"<tr><td colspan=\"{cols}\"><em>{htmlEscape msg}</em></td></tr>"
+  let notaryBadge :=
+    if notaryReady == "true" then "<span class=\"badge-good\">SLH-DSA ready</span>"
+    else "<span class=\"badge-warn\">lazy-init</span>"
+  let body :=
+    phase2NavHtml ++
+    "<h1>IxDE 0.7 — Self-Hosting Convergence &amp; Certified Milestones</h1>\n" ++
+    "<section><h2>Self-Hosting Convergence Summary</h2>\n" ++
+    s!"<p class=\"meta\">total_services: <strong>{htmlEscape totalSvcs}</strong> | " ++
+    s!"native_ixosd_verified: <strong>{htmlEscape nativeVer}</strong> | " ++
+    s!"compiled_ixsip: <strong>{htmlEscape compIxsip}</strong> | " ++
+    s!"host_lean: <strong>{htmlEscape hostLean}</strong></p>\n" ++
+    s!"<p class=\"meta\">summary: <code>{htmlEscape sipResp.payload.summary}</code></p>\n" ++
+    s!"<h3>Native IxOS SIPs &amp; Self-Hosted Services ({sipRows.length})</h3>\n" ++
+    "<table><thead><tr><th>Service ID</th><th>Display Name</th><th>Source Kind</th><th>Entry Const</th>" ++
+    "<th>Stage</th><th>Artifact Bytes</th><th>Slabs (free/total)</th><th>Verified Runs</th>" ++
+    "<th>Digest</th><th>Log Summary</th></tr></thead><tbody>" ++
+    (if sipRows.isEmpty then emptyRow 10 "No tracked self-hosting services registered." else "".intercalate sipRows) ++
+    "</tbody></table></section>\n" ++
+    "<section><h2>Certified Milestones (F8 03 + &lt; 500 KiB CertiWHIR F9 04 + PQ SLH-DSA IxNS EA 07 + 3B Git-Diet)</h2>\n" ++
+    s!"<p class=\"meta\">milestones: <strong>{htmlEscape msCount}</strong> | " ++
+    s!"latest_epoch: <strong>{htmlEscape latestEp}</strong> | " ++
+    s!"git_synced: <strong>{htmlEscape gitSyncedCnt}</strong> | " ++
+    s!"zone_aid: <code>{htmlEscape (shortHex zoneAid)}</code> | " ++
+    s!"pq_notary: {notaryBadge}</p>\n" ++
+    "<table><thead><tr><th>Milestone</th><th>Front</th><th>Epoch</th><th>Decls</th>" ++
+    "<th>Clean Specs</th><th>WHIR Bytes</th><th>Git Synced</th><th>git fsck</th>" ++
+    "<th>Claim Digest</th><th>NS Commit OID</th></tr></thead><tbody>" ++
+    (if msRows.isEmpty then emptyRow 10 "No certified milestones sealed yet." else "".intercalate msRows) ++
+    "</tbody></table></section>"
+  wrapHtmlDocument "Convergence & Milestones" body
 
 /-- Serve static CSS under loopback-only, read-only, strict-CSP headers (`style-src 'self'`). -/
 def renderCssProjection (bindHost : String) (method : HttpMethod) : Except String HttpResponse :=

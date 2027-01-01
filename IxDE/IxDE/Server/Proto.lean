@@ -210,6 +210,15 @@ inductive RpcOp where
   | capMailOffer (borrower resource : String) (ttl : Nat)
   | capMailRead (addr? : Option String) (unreadOnly : Bool)
   | capMailClaim (mailId : Nat)
+  -- Phase 4 Self-Hosting Convergence, Certified Milestones, PQ IxNS & 3B Git-Diet Sync
+  | sipStatus
+  | sipRegister (serviceId displayName sourceKind sourceTarget entryConst : String)
+  | sipVerify (serviceId : String) (expectedMarker? : Option String)
+  | milestoneStatus (frontId? : Option String)
+  | milestoneSeal (frontId : String) (requireCleanSpecs : Bool)
+  | milestoneSync (milestoneId : Nat) (gitDir? : Option String) (includeBuildCache : Bool)
+  | milestoneVerify (milestoneId : Nat) (gitDir? : Option String)
+  | dogfoodImport (laneId repoRelPath destRelPath : String)
   deriving BEq, Repr, Inhabited
 
 /-- Canonical binary `IxON v6` RPC request envelope (`EA 13 00 06 01`). -/
@@ -371,6 +380,21 @@ private def encRpcOp : RpcOp → List UInt8
   | .capMailOffer bor res ttl => 68 :: (encString bor ++ encString res ++ encNat ttl)
   | .capMailRead addr? uo => 69 :: (encOpt encString addr? ++ encBoolP uo)
   | .capMailClaim mid => 70 :: encNat mid
+  | .sipStatus => [71]
+  | .sipRegister sid dname sk stgt ec =>
+    72 :: (encString sid ++ encString dname ++ encString sk ++ encString stgt ++ encString ec)
+  | .sipVerify sid exp? =>
+    73 :: (encString sid ++ encOpt encString exp?)
+  | .milestoneStatus fid? =>
+    74 :: encOpt encString fid?
+  | .milestoneSeal fid rcs =>
+    75 :: (encString fid ++ encBoolP rcs)
+  | .milestoneSync mid gdir? inc =>
+    76 :: (encNat mid ++ encOpt encString gdir? ++ encBoolP inc)
+  | .milestoneVerify mid gdir? =>
+    77 :: (encNat mid ++ encOpt encString gdir?)
+  | .dogfoodImport lid rp dp =>
+    78 :: (encString lid ++ encString rp ++ encString dp)
 
 private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
   | 0 :: r => some (.ping, r)
@@ -542,6 +566,32 @@ private def decRpcOp : List UInt8 → Option (RpcOp × List UInt8)
     let (addr?, r1) ← decOpt decString r; let (uo, r2) ← decBoolP r1
     pure (.capMailRead addr? uo, r2)
   | 70 :: r => do let (mid, r1) ← decNat r; pure (.capMailClaim mid, r1)
+  | 71 :: r => some (.sipStatus, r)
+  | 72 :: r => do
+    let (sid, r1) ← decString r; let (dname, r2) ← decString r1
+    let (sk, r3) ← decString r2; let (stgt, r4) ← decString r3
+    let (ec, r5) ← decString r4
+    pure (.sipRegister sid dname sk stgt ec, r5)
+  | 73 :: r => do
+    let (sid, r1) ← decString r; let (exp?, r2) ← decOpt decString r1
+    pure (.sipVerify sid exp?, r2)
+  | 74 :: r => do
+    let (fid?, r1) ← decOpt decString r
+    pure (.milestoneStatus fid?, r1)
+  | 75 :: r => do
+    let (fid, r1) ← decString r; let (rcs, r2) ← decBoolP r1
+    pure (.milestoneSeal fid rcs, r2)
+  | 76 :: r => do
+    let (mid, r1) ← decNat r; let (gdir?, r2) ← decOpt decString r1
+    let (inc, r3) ← decBoolP r2
+    pure (.milestoneSync mid gdir? inc, r3)
+  | 77 :: r => do
+    let (mid, r1) ← decNat r; let (gdir?, r2) ← decOpt decString r1
+    pure (.milestoneVerify mid gdir?, r2)
+  | 78 :: r => do
+    let (lid, r1) ← decString r; let (rp, r2) ← decString r1
+    let (dp, r3) ← decString r2
+    pure (.dogfoodImport lid rp dp, r3)
   | _ => none
 
 private def encRpcField (f : RpcField) : List UInt8 :=
@@ -875,7 +925,30 @@ def commands : List CommandSpec := [
     summary := "Read capability mail entries (non-owners are strictly confined to their own mailbox)." },
   { name := "mail.claim", group := "Resource Capabilities & Mail", takesLane := false, workerAllowed := true, mutates := true
     args := "<mailId>"
-    summary := "Claim an unexpired unread offerLease addressed to the caller, activating the lease." }
+    summary := "Claim an unexpired unread offerLease addressed to the caller, activating the lease." },
+  { name := "sip.status", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := true
+    summary := "Inspect self-hosting SIP convergence stages, slab telemetry, and verified digests." },
+  { name := "sip.register", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := false, mutates := true
+    args := "<serviceId> <sourceKind> <sourceTarget> <entryConst> <displayName...>"
+    summary := "Register a tracked self-hosting service in the convergence registry." },
+  { name := "sip.verify", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := false, mutates := true
+    args := "<serviceId> [--expect <marker>]"
+    summary := "Run live native-binary or 4-core ixosd-native SIP verification and promote on zero-leak receipt." },
+  { name := "milestone.status", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := true
+    args := "[--front <frontId>]"
+    summary := "Inspect sealed certified milestones, monotonic PQ IxNS epochs, and 3B Git-Diet sync status." },
+  { name := "milestone.seal", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := false, mutates := true
+    args := "<frontId> [--allow-wip]"
+    summary := "Audit a Front workspace and seal an F8 03 + <500 KiB CertiWHIR F9 04 + PQ SLH-DSA IxNS milestone." },
+  { name := "milestone.sync", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := false, mutates := true
+    args := "<milestoneId> [--git-dir <path>] [--no-cache]"
+    summary := "Sync a sealed milestone to a SHA-256 + reftable Git repo under Class-Based 3B Git-Diet." },
+  { name := "milestone.verify", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := true
+    args := "<milestoneId> [--git-dir <path>]"
+    summary := "Verify git fsck, PQ SLH-DSA IxNS signature, inline CertiWHIR proof, and IXPT v1.0 cache hydration." },
+  { name := "dogfood.import", group := "Self-Hosting Convergence & Milestones", takesLane := false, workerAllowed := true, mutates := true
+    args := "<laneId> <repoRelPath> <destRelPath>"
+    summary := "Import a confined repository source file into a disjoint agent lane for dogfooding." }
 ]
 
 def find? (name : String) : Option CommandSpec :=

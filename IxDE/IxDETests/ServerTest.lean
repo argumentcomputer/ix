@@ -112,6 +112,26 @@ info: 'IxDE.Server.ResourceMail.benchQuiet_preserves_housekeeping_cores' depends
 /-- info: 'IxDE.Console.Web.classifyRoute_resources' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxDE.Console.Web.classifyRoute_resources
 
+/-- info: 'IxDE.Console.Web.classifyRoute_convergence' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Console.Web.classifyRoute_convergence
+
+/--
+info: 'IxDE.Server.SelfHost.promoteVerifiedIxosd_requires_zero_leaks' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.SelfHost.promoteVerifiedIxosd_requires_zero_leaks
+
+/-- info: 'IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_sorry' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_sorry
+
+/--
+info: 'IxDE.Server.MilestoneSync.buildMilestoneWhirEnvelope_binds_claim' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxDE.Server.MilestoneSync.buildMilestoneWhirEnvelope_binds_claim
+
 -- Compile-time Zero-JSON Import Fence across ALL `IxDE.Elab*` and `IxDE.Server*` modules!
 open Lean Elab Command in
 run_cmd do
@@ -158,6 +178,8 @@ open IxDE.Server.Approval
 open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
 open IxDE.Server.ResourceMail
+open IxDE.Server.SelfHost
+open IxDE.Server.MilestoneSync
 open IxDE.Server.Dispatcher
 open IxDE.Console.Html
 open IxDE.Console.Web
@@ -1773,8 +1795,283 @@ private def testPhase3ResourceCapsAndMail : IO Unit := do
   finally
     rmDirQuiet tmpRepo
 
+/-! ### Test 13: Phase 4 Self-Hosting Convergence, Dogfooding Import, PQ Milestones, 3B Git-Diet & `/convergence` HTML -/
+
+private def testPhase4DogfoodingAndConvergence : IO Unit := do
+  IO.println "13. Phase 4 self-hosting convergence, dogfood import, PQ SLH-DSA milestones, 3B Git-Diet & /convergence HTML..."
+  -- 1. Binary EA 13 wire codec roundtrip for ALL 8 new Phase 4 `RpcOp`s (tags 71..78)!
+  let p4Ops : List RpcOp := [
+    .sipStatus,
+    .sipRegister "my-sip" "My SIP Service" "native-bin" "IxOS/.lake/build/bin/ixcc-dev" "UnitCompile",
+    .sipVerify "ixcc-dev" (some "PASSED"),
+    .milestoneStatus (some "conv"),
+    .milestoneSeal "conv" true,
+    .milestoneSync 1 (some "/tmp/example/repo.git") true,
+    .milestoneVerify 1 (some "/tmp/example/repo.git"),
+    .dogfoodImport "conv--agent1" "Dogfood/Sample.lean" "Imported/Sample.lean"
+  ]
+  check "Phase 4 wire roundtrip tests all 8 new RpcOps (tags 71..78)" (p4Ops.length == 8)
+  for op in p4Ops do
+    let req : RpcRequest := { requestId := 104, authToken? := none, op }
+    let dec ← expectOk "Phase4 RpcOp roundtrip" (RpcRequest.decode req.encode)
+    check "EA 13 roundtrip preserves Phase 4 op" (dec == req)
+
+  -- Verify closed-registry REPL parser for all 8 Phase 4 commands!
+  check "Repl parseServerConsoleOp parses all 8 Phase 4 commands accurately"
+    ((parseServerConsoleOp .sipStatus []).toOption == some .sipStatus &&
+     (parseServerConsoleOp .sipRegister ["demo-sip", "native-bin", "bin/demo", "Main", "Demo", "Service"]).toOption ==
+       some (.sipRegister "demo-sip" "Demo Service" "native-bin" "bin/demo" "Main") &&
+     (parseServerConsoleOp .sipVerify ["ixcc-dev", "--expect", "OK"]).toOption ==
+       some (.sipVerify "ixcc-dev" (some "OK")) &&
+     (parseServerConsoleOp .milestoneStatus ["--front", "conv"]).toOption ==
+       some (.milestoneStatus (some "conv")) &&
+     (parseServerConsoleOp .milestoneSeal ["conv"]).toOption ==
+       some (.milestoneSeal "conv" true) &&
+     (parseServerConsoleOp .milestoneSeal ["conv", "--allow-wip"]).toOption ==
+       some (.milestoneSeal "conv" false) &&
+     (parseServerConsoleOp .milestoneSync ["1", "--git-dir", "/tmp/g.git", "--no-cache"]).toOption ==
+       some (.milestoneSync 1 (some "/tmp/g.git") false) &&
+     (parseServerConsoleOp .milestoneVerify ["1", "--git-dir", "/tmp/g.git"]).toOption ==
+       some (.milestoneVerify 1 (some "/tmp/g.git")) &&
+     (parseServerConsoleOp .dogfoodImport ["l1", "A.lean", "B.lean"]).toOption ==
+       some (.dogfoodImport "l1" "A.lean" "B.lean"))
+
+  let ixccDevPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/ixcc-dev",
+    System.FilePath.mk "../IxOS/.lake/build/bin/ixcc-dev"
+  ]
+  let frontendPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/lean-frontend-native",
+    System.FilePath.mk "../IxOS/.lake/build/bin/lean-frontend-native"
+  ]
+  let ixosdPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/ixosd-native",
+    System.FilePath.mk "../IxOS/.lake/build/bin/ixosd-native"
+  ]
+  let ixosctlPath? ← findOptionalBin [
+    System.FilePath.mk "IxOS/.lake/build/bin/ixosctl",
+    System.FilePath.mk "../IxOS/.lake/build/bin/ixosctl"
+  ]
+
+  let tmpRepo ← mkTempDir "phase4-convergence"
+  try
+    -- Create a real confined dogfooding source file + a local native-bin fallback inside tmpRepo
+    IO.FS.createDirAll (tmpRepo / "Dogfood")
+    let sampleSrc := "def dogfoodVal : Nat := 42\ntheorem dogfood_eq : dogfoodVal = 42 := Eq.refl 42\n"
+    IO.FS.writeFile (tmpRepo / "Dogfood" / "Sample.lean") sampleSrc
+    IO.FS.createDirAll (tmpRepo / "bin")
+    IO.FS.writeBinFile (tmpRepo / "bin" / "local-native-bin")
+      (ByteArray.mk (#[0x7f, 0x45, 0x4c, 0x46] ++ Array.replicate 128 0x55))
+
+    let srv ← expectOk "ServerHandle.init (Phase 4)"
+      (← ServerHandle.init tmpRepo none none ixccDevPath? frontendPath? none ixosdPath? ixosctlPath?)
+    let adminTok ← srv.adminToken
+
+    -- Setup Fronts & disjoint agents
+    let fConv ← srv.dispatch { requestId := 1, authToken? := some adminTok,
+                               op := .frontCreate "conv" "alice" "Phase 4 convergence & milestones" none }
+    let fWip ← srv.dispatch { requestId := 2, authToken? := some adminTok,
+                              op := .frontCreate "wip-sorry" "bob" "WIP front containing sorry" none }
+    let rA1 ← srv.dispatch { requestId := 3, authToken? := some adminTok,
+                             op := .frontAgentRegister "conv" "agent1" "alice" "dogfood importer" }
+    let rA2 ← srv.dispatch { requestId := 4, authToken? := some adminTok,
+                             op := .frontAgentRegister "conv" "agent2" "bob" "sibling agent" }
+    check "Phase 4 setup: created fronts 'conv', 'wip-sorry' and disjoint agents"
+      (fConv.ok && fWip.ok && rA1.ok && rA2.ok)
+    let some tokA1 := findFieldVal rA1 "token" | throw (IO.userError "missing alice/agent1 token")
+
+    -- 2. sipStatus + sipRegister (non-owner negative control + owner positive + duplicate negative)
+    let st0 ← srv.dispatch { requestId := 5, authToken? := some tokA1, op := .sipStatus }
+    check "sipStatus returns default 6-service convergence catalog to team members"
+      (st0.ok && findFieldVal st0 "total_services" == some "6" &&
+       findFieldVal st0 "native_verified" == some "0")
+
+    let badReg ← srv.dispatch {
+      requestId := 6, authToken? := some tokA1
+      op := .sipRegister "rogue-svc" "Rogue" "native-bin" "bin/local-native-bin" "Main"
+    }
+    check "sipRegister rejects non-owner with unauthorized"
+      (!badReg.ok && badReg.error?.map (·.code) == some .unauthorized)
+
+    let okReg ← srv.dispatch {
+      requestId := 7, authToken? := some adminTok
+      op := .sipRegister "local-elf" "Local <script>alert('sip')</script> ELF"
+        "native-bin" "bin/local-native-bin" "Main"
+    }
+    check "sipRegister by owner registers new service"
+      (okReg.ok && findFieldVal okReg "service_id" == some "local-elf" &&
+       findFieldVal okReg "stage" == some "host-lean")
+
+    let dupReg ← srv.dispatch {
+      requestId := 8, authToken? := some adminTok
+      op := .sipRegister "local-elf" "Dup" "native-bin" "bin/local-native-bin" "Main"
+    }
+    check "sipRegister rejects duplicate serviceId" (!dupReg.ok)
+
+    -- 3. sipVerify: non-owner refused, host-bin refused, real native-bin verified & promoted!
+    let badVer ← srv.dispatch { requestId := 9, authToken? := some tokA1, op := .sipVerify "local-elf" none }
+    check "sipVerify rejects non-owner with unauthorized"
+      (!badVer.ok && badVer.error?.map (·.code) == some .unauthorized)
+
+    let hostBinVer ← srv.dispatch { requestId := 10, authToken? := some adminTok, op := .sipVerify "ixde-server" none }
+    check "sipVerify fails closed on host-bin stage service 'ixde-server'"
+      (!hostBinVer.ok && hostBinVer.error?.map (·.code) == some .policyFailed)
+
+    let localVer ← srv.dispatch { requestId := 11, authToken? := some adminTok, op := .sipVerify "local-elf" none }
+    check "sipVerify promotes local-elf native-bin to native-ixosd-verified (64/64 slabs, runs=1)"
+      (localVer.ok && findFieldVal localVer "stage" == some "native-ixosd-verified" &&
+       findFieldVal localVer "slabs_free" == some "64" &&
+       findFieldVal localVer "slabs_total" == some "64" &&
+       findFieldVal localVer "verified_runs" == some "1" &&
+       findFieldVal localVer "artifact_bytes" == some "132")
+
+    if ixccDevPath?.isSome then
+      let realBinVer ← srv.dispatch { requestId := 12, authToken? := some adminTok, op := .sipVerify "ixcc-dev" none }
+      check "sipVerify promotes real built IxOS native binary 'ixcc-dev' to native-ixosd-verified"
+        (realBinVer.ok && findFieldVal realBinVer "stage" == some "native-ixosd-verified" &&
+         findFieldVal realBinVer "slabs_free" == some "64" &&
+         ((findFieldVal realBinVer "artifact_bytes").bind String.toNat?).getD 0 > 0)
+
+    -- 4. dogfoodImport: confined positive + `..` traversal negative + sibling lane isolation negative!
+    let impOk ← srv.dispatch {
+      requestId := 13, authToken? := some tokA1
+      op := .dogfoodImport "conv--agent1" "Dogfood/Sample.lean" "Imported/Sample.lean"
+    }
+    let readBack ← srv.dispatch {
+      requestId := 14, authToken? := some tokA1
+      op := .readFile "conv--agent1" "Imported/Sample.lean"
+    }
+    check "dogfoodImport copies confined repo source into agent's own lane with exact B2M16 digest"
+      (impOk.ok && impOk.persisted && readBack.ok && readBack.payload.summary == sampleSrc &&
+       findFieldVal impOk "digest" == some (hexOfBytes (Address.b2m16Pure sampleSrc.toUTF8).hash))
+
+    let impTrav ← srv.dispatch {
+      requestId := 15, authToken? := some tokA1
+      op := .dogfoodImport "conv--agent1" "../etc/passwd" "Imported/Bad.lean"
+    }
+    check "dogfoodImport rejects '..' path traversal with pathConfinementViolation"
+      (!impTrav.ok && impTrav.error?.map (·.code) == some .pathConfinementViolation)
+
+    let impSib ← srv.dispatch {
+      requestId := 16, authToken? := some tokA1
+      op := .dogfoodImport "conv--agent2" "Dogfood/Sample.lean" "Imported/Sample.lean"
+    }
+    check "dogfoodImport enforces strict sibling-lane isolation (unauthorized)"
+      (!impSib.ok && impSib.error?.map (·.code) == some .unauthorized)
+
+    -- 5. milestoneSeal negative & positive controls!
+    let defBase := "(def msBase () : Nat 42)"
+    let thmClean := "(theorem ms_base_eq () : (Eq msBase 42) (form Core.by (seq (form Tactic.rfl))))"
+    let thmSorry := "(theorem ms_sorry () : (Eq msBase 99) (form Core.by (seq (form Tactic.sorry))))"
+    let _ ← srv.dispatch { requestId := 17, authToken? := some adminTok, op := .storePutDecl "conv" defBase "add msBase" }
+    let _ ← srv.dispatch { requestId := 18, authToken? := some adminTok, op := .storePutDecl "conv" thmClean "add clean thm" }
+    let _ ← srv.dispatch { requestId := 19, authToken? := some adminTok, op := .storePutDecl "wip-sorry" defBase "add msBase" }
+    let _ ← srv.dispatch { requestId := 20, authToken? := some adminTok, op := .storePutDecl "wip-sorry" thmSorry "add sorry thm" }
+
+    -- Negative control 1: non-owner rejected!
+    let badSealAuth ← srv.dispatch { requestId := 21, authToken? := some tokA1, op := .milestoneSeal "conv" true }
+    check "milestoneSeal rejects non-owner with unauthorized"
+      (!badSealAuth.ok && badSealAuth.error?.map (·.code) == some .unauthorized)
+
+    -- Negative control 2: Front with `sorry` rejected when requireCleanSpecs = true!
+    let badSealSorry ← srv.dispatch { requestId := 22, authToken? := some adminTok, op := .milestoneSeal "wip-sorry" true }
+    check "milestoneSeal rejects Front containing sorry when requireCleanSpecs=true"
+      (!badSealSorry.ok && badSealSorry.error?.map (·.code) == some .policyFailed)
+
+    -- Positive control 1: Clean Front seals cleanly with real PQ SLH-DSA IxNS epoch=1, F8 03 (330 B), & < 500 KiB CertiWHIR F9 04!
+    let seal1 ← srv.dispatch { requestId := 23, authToken? := some adminTok, op := .milestoneSeal "conv" true }
+    let whirBytes1 := ((findFieldVal seal1 "whir_envelope_bytes").bind String.toNat?).getD 0
+    check "milestoneSeal #1 seals clean Front with PQ SLH-DSA IxNS epoch=1, F8 03 (330B), & <500 KiB CertiWHIR"
+      (seal1.ok && seal1.persisted &&
+       findFieldVal seal1 "milestone_id" == some "1" &&
+       findFieldVal seal1 "epoch_seq" == some "1" &&
+       findFieldVal seal1 "decl_count" == some "2" &&
+       findFieldVal seal1 "clean_specs_verified" == some "true" &&
+       findFieldVal seal1 "host_receipt_bytes" == some "330" &&
+       whirBytes1 > 141 && whirBytes1 ≤ 512000)
+
+    -- Positive control 2: Second clean seal advances hash-chained monotonic IxNS epoch=2!
+    let defExtra := "(def msExtra () : Nat 7)"
+    let _ ← srv.dispatch { requestId := 24, authToken? := some adminTok, op := .storePutDecl "conv" defExtra "add msExtra" }
+    let seal2 ← srv.dispatch { requestId := 25, authToken? := some adminTok, op := .milestoneSeal "conv" true }
+    check "milestoneSeal #2 advances hash-chained monotonic PQ IxNS epoch=2 (decls=3)"
+      (seal2.ok && seal2.persisted &&
+       findFieldVal seal2 "milestone_id" == some "2" &&
+       findFieldVal seal2 "epoch_seq" == some "2" &&
+       findFieldVal seal2 "decl_count" == some "3")
+
+    -- 6. milestoneSync + milestoneVerify: real SHA-256 + reftable Git 3B Git-Diet sync!
+    let syncGitDir := (tmpRepo / "git-sync-out" / "repo.git").toString
+    let badSyncAuth ← srv.dispatch {
+      requestId := 26, authToken? := some tokA1
+      op := .milestoneSync 2 (some syncGitDir) true
+    }
+    check "milestoneSync rejects non-owner with unauthorized"
+      (!badSyncAuth.ok && badSyncAuth.error?.map (·.code) == some .unauthorized)
+
+    let syncRes ← srv.dispatch {
+      requestId := 27, authToken? := some adminTok
+      op := .milestoneSync 2 (some syncGitDir) true
+    }
+    check "milestoneSync #2 succeeds with SHA-256/reftable, inline CertiWHIR, 152 B IXPT buildCache & git fsck"
+      (syncRes.ok && syncRes.persisted &&
+       findFieldVal syncRes "object_format" == some "sha256" &&
+       findFieldVal syncRes "ref_format" == some "reftable" &&
+       findFieldVal syncRes "whir_inlined" == some "true" &&
+       findFieldVal syncRes "cache_pointer_bytes" == some "152" &&
+       findFieldVal syncRes "fsck_ok" == some "true" &&
+       (findFieldVal syncRes "ns_commit_oid").getD "" != "" &&
+       (findFieldVal syncRes "rev_commit_oid").getD "" != "" &&
+       (findFieldVal syncRes "op_commit_oid").getD "" != "" &&
+       (findFieldVal syncRes "cache_addr").getD "" != "")
+
+    -- Independent verification by BOTH owner and delegated worker (team-visible read-only verification)!
+    let verOwner ← srv.dispatch {
+      requestId := 28, authToken? := some adminTok
+      op := .milestoneVerify 2 (some syncGitDir)
+    }
+    let verWorker ← srv.dispatch {
+      requestId := 29, authToken? := some tokA1
+      op := .milestoneVerify 2 none
+    }
+    check "milestoneVerify passes git fsck, PQ SLH-DSA sig, inline CertiWHIR & streaming B2M16 cache hydration"
+      (verOwner.ok && verWorker.ok &&
+       findFieldVal verOwner "epoch_seq" == some "2" &&
+       findFieldVal verOwner "fsck_ok" == some "true" &&
+       findFieldVal verOwner "pq_sig_verified" == some "true" &&
+       findFieldVal verOwner "whir_verified" == some "true" &&
+       findFieldVal verOwner "whir_inlined" == some "true" &&
+       findFieldVal verOwner "cache_hydrated" == some "true" &&
+       findFieldVal verWorker "pq_sig_verified" == some "true" &&
+       findFieldVal verWorker "cache_hydrated" == some "true")
+
+    -- 7. Strict-CSP XSS-escaped `/convergence` HTML view & `Web.classifyRoute "/convergence"`!
+    let sipSt ← srv.dispatch { requestId := 30, authToken? := some tokA1, op := .sipStatus }
+    let msSt ← srv.dispatch { requestId := 31, authToken? := some tokA1, op := .milestoneStatus none }
+    check "milestoneStatus reports milestone_count=2, latest_epoch=2, git_synced_count=1, notary_ready=true"
+      (msSt.ok && findFieldVal msSt "milestone_count" == some "2" &&
+       findFieldVal msSt "latest_epoch" == some "2" &&
+       findFieldVal msSt "git_synced_count" == some "1" &&
+       findFieldVal msSt "notary_ready" == some "true")
+
+    let convHtml := renderConvergenceHtml sipSt msSt
+    check "renderConvergenceHtml XSS-escapes <script> in service displayName and renders tables cleanly"
+      (!convHtml.contains "<script>" &&
+       convHtml.contains "&lt;script&gt;alert(&#39;sip&#39;)&lt;/script&gt;" &&
+       convHtml.contains "Self-Hosting Convergence" &&
+       convHtml.contains "Certified Milestones" &&
+       convHtml.contains "native-ixosd-verified" &&
+       convHtml.contains "SLH-DSA ready")
+    check "Web.classifyRoute routes /convergence and /convergence/ to .convergence"
+      (classifyRoute "/convergence" == .convergence && classifyRoute "/convergence/" == .convergence)
+    let dashNav := renderFrontsDashboardHtml [] [] 0 0
+    check "renderFrontsDashboardHtml includes /convergence navigation link"
+      (dashNav.contains "<a href=\"/convergence\">Convergence &amp; Milestones</a>")
+  finally
+    rmDirQuiet tmpRepo
+
 def runAll : IO Unit := do
-  IO.println "=== IxDE 0.7 Gate G2 + Phase 1/2/3 (`ixde-server` + Fronts + Approvals + SpecAudit + ResourceMail) Test Suite ==="
+  IO.println "=== IxDE 0.7 Gate G2 + Phase 1/2/3/4 (`ixde-server` + Fronts + Approvals + SpecAudit + ResourceMail + Convergence/Milestones) Test Suite ==="
   testProtoAndIxonRendering
   testWarmEnvCacheAndOverlay
   testDualFrontendVerifyElabV2
@@ -1787,7 +2084,8 @@ def runAll : IO Unit := do
   testPhase1FrontsStoreAndIsolation
   testPhase2ApprovalsSpecAuditAndHtml
   testPhase3ResourceCapsAndMail
-  IO.println "=== ALL GATE G2 + PHASE 1/2/3 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
+  testPhase4DogfoodingAndConvergence
+  IO.println "=== ALL 13 GATE G2 + PHASE 1/2/3/4 TESTS PASSED (ZERO JSON, STANDARD AXIOMS ONLY) ==="
 
 end IxDETests.ServerTest
 

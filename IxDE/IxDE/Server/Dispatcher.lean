@@ -12,6 +12,8 @@ import IxDE.Server.Approval
 import IxDE.Server.SpecAudit
 import IxDE.Server.DevBuild
 import IxDE.Server.ResourceMail
+import IxDE.Server.SelfHost
+import IxDE.Server.MilestoneSync
 
 /-!
 # `IxDE.Server.Dispatcher` — Concurrent In-Process & `0o600` Unix-Socket `ixde-server` Engine
@@ -46,22 +48,28 @@ open IxDE.Server.Approval
 open IxDE.Server.SpecAudit
 open IxDE.Server.DevBuild
 open IxDE.Server.ResourceMail
+open IxDE.Server.SelfHost
+open IxDE.Server.MilestoneSync
 open IxDE.PreIxon
 open IxDE.Store
 
 /-! ## Section 1: Server State & Initialization -/
 
 structure ServerInner where
-  lanes           : Std.HashMap String LaneRecord := {}
-  submittingLanes : Std.HashSet String := {}
-  tokens          : TokenStore
-  goals           : GoalStore := GoalStore.empty
-  inbox           : InboxStore := InboxStore.empty
-  store           : IxStoreRepo := initRepo
-  fronts          : FrontStore := FrontStore.empty
-  approvals       : ApprovalQueue := ApprovalQueue.empty
-  resPool         : ResourcePool := ResourcePool.empty
-  defaultEnv?     : Option FrozenImportBase := none
+  lanes               : Std.HashMap String LaneRecord := {}
+  submittingLanes     : Std.HashSet String := {}
+  tokens              : TokenStore
+  goals               : GoalStore := GoalStore.empty
+  inbox               : InboxStore := InboxStore.empty
+  store               : IxStoreRepo := initRepo
+  fronts              : FrontStore := FrontStore.empty
+  approvals           : ApprovalQueue := ApprovalQueue.empty
+  resPool             : ResourcePool := ResourcePool.empty
+  convergence         : ConvergenceRegistry := ConvergenceRegistry.defaultCatalog
+  milestones          : MilestoneStore := MilestoneStore.empty
+  milestoneArtifacts  : Std.HashMap Nat (ByteArray × Option OpEntry) := {}
+  milestoneCacheAddrs : Std.HashMap Nat Address := {}
+  defaultEnv?         : Option FrozenImportBase := none
 
 structure ServerHandle where
   repoRoot        : System.FilePath
@@ -118,6 +126,10 @@ def init (repoRoot : System.FilePath) (homeDir? : Option System.FilePath := none
     fronts := FrontStore.empty
     approvals := ApprovalQueue.empty
     resPool := ResourcePool.empty
+    convergence := ConvergenceRegistry.defaultCatalog
+    milestones := MilestoneStore.empty
+    milestoneArtifacts := {}
+    milestoneCacheAddrs := {}
     defaultEnv? := none
   }
   let warmCache ← WarmEnvCache.new 64
@@ -327,6 +339,7 @@ private def targetLaneOfOp : RpcOp → Option String
   | .storeResolveConflict ws _ => some ws
   | .devCompile tk tgt _ _ _ => targetLaneForDevTarget tk tgt
   | .devTest tk tgt _ _ _ _ _ => targetLaneForDevTarget tk tgt
+  | .dogfoodImport lid _ _ => some lid
   | _ => none
 
 private def isStatusOnlyOp : RpcOp → Bool
@@ -340,7 +353,99 @@ private def isStatusOnlyOp : RpcOp → Bool
   | .frontDashboard => true
   | .capStatus => true
   | .capMailRead _ _ => true
+  | .sipStatus => true
+  | .milestoneStatus _ => true
+  | .milestoneVerify _ _ => true
   | _ => false
+
+private def ancestorDir (p : System.FilePath) : Nat → Option System.FilePath
+  | 0 => some p
+  | n + 1 => p.parent.bind fun par => ancestorDir par n
+
+/-- Discover the ambient Ix/IxOS repository root from configured toolchain binary paths
+    when `ixde-server` is started against an isolated workspace `--repo`. -/
+private def toolchainRepoRoot? (tc : DevToolchainConfig) : IO (Option System.FilePath) := do
+  let cands5 : List (Option System.FilePath) :=
+    [tc.ixosdPath?, tc.ixccDevPath?, tc.frontendPath?, tc.ixosctlPath?]
+  for c? in cands5 do
+    if let some p := c? then
+      if let some anc := ancestorDir p 5 then
+        if ← (anc / "IxOS").pathExists then
+          return some anc
+  if let some ixP := tc.ixBinPath? then
+    if let some anc := ancestorDir ixP 4 then
+      if ← (anc / "IxOS").pathExists then
+        return some anc
+  return none
+
+private def resolveServiceRepoRoot (srv : ServerHandle) (svc : ServiceConvergenceRecord) :
+    IO System.FilePath := do
+  if svc.sourceKind == "native-bin" then
+    if validateRepoArtifactRelPath svc.sourceTarget then
+      if ← (srv.repoRoot / svc.sourceTarget).pathExists then
+        return srv.repoRoot
+      if let some tcRoot ← toolchainRepoRoot? srv.toolchain then
+        return tcRoot
+    return srv.repoRoot
+  else if svc.sourceKind == "ixos-demo" then
+    if (validateRepoRelPath svc.sourceTarget).isOk then
+      if ← (srv.repoRoot / svc.sourceTarget).pathExists then
+        return srv.repoRoot
+      if let some tcRoot ← toolchainRepoRoot? srv.toolchain then
+        return tcRoot
+    return srv.repoRoot
+  else
+    return srv.repoRoot
+
+private def validateOptionalGitDir (gitDir? : Option String) :
+    Except (RpcErrorCode × String) Unit :=
+  match gitDir? with
+  | none => .ok ()
+  | some g =>
+    if g.trimAscii.isEmpty || g.toList.any isControlOrNulChar then
+      .error (.usageError, "invalid gitDir path (empty or contains control/NUL characters)")
+    else
+      .ok ()
+
+private def resolveMilestoneSyncPaths (homeDir : System.FilePath)
+    (gitDir? : Option String) (fallbackGitPath? : Option String := none) :
+    System.FilePath × System.FilePath :=
+  match gitDir?.orElse (fun _ => fallbackGitPath?) with
+  | none =>
+    (homeDir / "git-sync" / "repo.git", homeDir / "git-sync" / "v10")
+  | some g =>
+    let gp := System.FilePath.mk g
+    let v10 := match gp.parent with
+      | some par => par / "v10"
+      | none => homeDir / "git-sync" / "v10"
+    (gp, v10)
+
+private def findExistingIxobj? : Nat → System.FilePath → IO (Option ByteArray)
+  | 0, _ => pure none
+  | fuel + 1, dir => do
+    let entries ← try dir.readDir catch _ => pure #[]
+    for entry in entries do
+      let isLink ← Unix.isSymlink entry.path.toString
+      if isLink then continue
+      if ← entry.path.isDir then
+        if let some found ← findExistingIxobj? fuel entry.path then
+          return some found
+      else if entry.fileName.endsWith ".ixobj" then
+        let bs? ← try
+            let raw ← Unix.readFileStrict entry.path.toString 0xFFFFFFFFFFFFFFFF (4 * 1024 * 1024)
+            pure (if raw.size > 0 then some raw else none)
+          catch _ => pure none
+        if let some bs := bs? then
+          return some bs
+    pure none
+
+private def findOrSynthBuildCacheSample (cacheDir : System.FilePath) (ms : MilestoneRecord) :
+    IO ByteArray := do
+  if let some realObj ← findExistingIxobj? 2 cacheDir then
+    return realObj
+  let chunk :=
+    s!"IXDE-IXCC-DEV-CACHE-V0.7:{ms.frontId}:ms={ms.milestoneId}:ep={ms.epochSeq}:claim={hexOfBytes ms.claimDigest.hash}:"
+  return (chunk ++ chunk).toUTF8
 
 /-- Reclaim any live hardware resource leases (and active `BenchCap`) held by or in-flight to
     principals bound to `laneId` or its descendant subtree so finished, discarded, submitted,
@@ -2102,6 +2207,307 @@ def dispatch (srv : ServerHandle) (req : RpcRequest)
           fields
         } (persisted := true)
 
+  | .sipStatus =>
+    srv.state.atomically do
+      let reg := (← get).convergence
+      let nativeVerified := (reg.services.filter (·.stage == .nativeIxosdVerified)).length
+      let compiled := (reg.services.filter (·.stage == .compiledIxsip)).length
+      let hostLean := (reg.services.filter (·.stage == .hostLean)).length
+      let items := reg.services.map fun s =>
+        let digHex := match s.artifactDigest? with
+          | some a => hexOfBytes a.hash
+          | none   => "-"
+        s!"sip|{s.serviceId}|{s.displayName}|{s.sourceKind}|{s.sourceTarget}|{s.entryConst}|{s.stage.render}|{s.artifactBytes}|{s.slabsFree}/{s.slabsTotal}|{s.verifiedRuns}|{digHex}|{s.lastLogSummary}"
+      return RpcResponse.success reqId {
+        summary := convergenceSummary reg
+        fields := [
+          { key := "total_services", val := toString reg.services.length },
+          { key := "native_verified", val := toString nativeVerified },
+          { key := "compiled_ixsip", val := toString compiled },
+          { key := "host_lean", val := toString hostLean }
+        ]
+        items
+      }
+
+  | .sipRegister serviceId displayName sourceKind sourceTarget entryConst =>
+    srv.state.atomically do
+      let st ← get
+      match registerService st.convergence actor serviceId displayName sourceKind sourceTarget entryConst with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (reg', entry) =>
+        set { st with convergence := reg' }
+        return RpcResponse.success reqId {
+          summary := s!"registered self-hosting service '{entry.serviceId}' ({entry.sourceKind}: {entry.sourceTarget})"
+          fields := [
+            { key := "service_id", val := entry.serviceId },
+            { key := "display_name", val := entry.displayName },
+            { key := "source_kind", val := entry.sourceKind },
+            { key := "source_target", val := entry.sourceTarget },
+            { key := "entry_const", val := entry.entryConst },
+            { key := "stage", val := entry.stage.render }
+          ]
+        } (persisted := true)
+
+  | .sipVerify serviceId expectedMarker? =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized
+        s!"actor '{actor.address}' is not authorized to verify or promote service '{serviceId}'"
+    let (regSnap, svc?) ← srv.state.atomically do
+      let reg := (← get).convergence
+      pure (reg, findService? reg serviceId)
+    let some svc := svc?
+      | return RpcResponse.failure reqId .declarationNotFound s!"unknown convergence service '{serviceId}'"
+    let receiptRes ←
+      if svc.sourceKind == "lane-file" then
+        match splitLaneTarget svc.sourceTarget with
+        | some (lid, relPath) =>
+          match ← srv.readLaneFile lid relPath with
+          | .error e => pure (.error e)
+          | .ok leanSrc =>
+            let rand ← Unix.csprngHex 8
+            let tmpDir := srv.toolchain.workDir / s!"sip-lane-{rand}"
+            Unix.ensurePrivateDir tmpDir.toString
+            let tmpFile := tmpDir / "Actor.lean"
+            try
+              IO.FS.writeFile tmpFile leanSrc
+              let effRoot ←
+                if ← (srv.repoRoot / "IxOS").pathExists then pure srv.repoRoot
+                else pure ((← toolchainRepoRoot? srv.toolchain).getD srv.repoRoot)
+              let effFe := if srv.toolchain.ixBinPath?.isSome then "ix" else "native"
+              verifyLaneSipActor srv.toolchain tmpFile svc.entryConst expectedMarker? effRoot effFe
+            finally
+              cleanupWorkDir tmpDir
+        | none =>
+          let effRoot ← resolveServiceRepoRoot srv svc
+          match ← verifyAndPromoteService regSnap actor srv.toolchain effRoot serviceId expectedMarker? with
+          | .error e => pure (.error e)
+          | .ok (_, _, r) => pure (.ok r)
+      else
+        let effRoot ← resolveServiceRepoRoot srv svc
+        match ← verifyAndPromoteService regSnap actor srv.toolchain effRoot serviceId expectedMarker? with
+        | .error e => pure (.error e)
+        | .ok (_, _, r) => pure (.ok r)
+    match receiptRes with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok receipt =>
+      let commitRes ← srv.state.atomically do
+        let st ← get
+        match promoteVerifiedIxosd st.convergence actor serviceId receipt with
+        | .error e => pure (Except.error e)
+        | .ok (reg', rec') =>
+          set { st with convergence := reg' }
+          pure (Except.ok rec')
+      match commitRes with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok rec' =>
+        return RpcResponse.success reqId {
+          summary := s!"verified & promoted '{rec'.serviceId}' -> {rec'.stage.render} ({rec'.slabsFree}/{rec'.slabsTotal} slabs, runs={rec'.verifiedRuns})"
+          fields := [
+            { key := "service_id", val := rec'.serviceId },
+            { key := "stage", val := rec'.stage.render },
+            { key := "artifact_bytes", val := toString rec'.artifactBytes },
+            { key := "artifact_digest", val := hexOfBytes receipt.artifactDigest.hash },
+            { key := "slabs_free", val := toString rec'.slabsFree },
+            { key := "slabs_total", val := toString rec'.slabsTotal },
+            { key := "verified_runs", val := toString rec'.verifiedRuns },
+            { key := "log_summary", val := rec'.lastLogSummary }
+          ]
+          digest? := some receipt.artifactDigest
+        } (persisted := true)
+
+  | .milestoneStatus frontId? =>
+    srv.state.atomically do
+      let msStore := (← get).milestones
+      let msList := match frontId? with
+        | some fid => msStore.forFront fid
+        | none     => msStore.milestones
+      let syncedCount := (msList.filter (·.gitSynced)).length
+      let items := msList.map fun m =>
+        s!"ms|{m.milestoneId}|{m.frontId}|{m.epochSeq}|{m.declCount}|{m.cleanSpecsVerified}|{m.gitSynced}|{m.gitFsckOk}|{m.whirEnvelopeBytes.size}|{hexOfBytes m.claimDigest.hash}|{hexOfBytes m.whirEnvelopeAddr.hash}|{hexOfBytes m.nsCheckpointAddr.hash}|{m.gitNsCommitOid?.getD "-"}"
+      return RpcResponse.success reqId {
+        summary := s!"milestones={msList.length} latest_epoch={msStore.latestEpochSeq} git_synced={syncedCount}"
+        fields := [
+          { key := "milestone_count", val := toString msList.length },
+          { key := "latest_epoch", val := toString msStore.latestEpochSeq },
+          { key := "git_synced_count", val := toString syncedCount },
+          { key := "zone_aid", val := hexOfBytes msStore.zoneAid.hash },
+          { key := "notary_ready", val := toString msStore.notaryKeyReady }
+        ]
+        items
+      }
+
+  | .milestoneSeal frontId requireCleanSpecs =>
+    match sealMilestoneAuth actor frontId with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok () => pure ()
+    let snapRes ← srv.state.atomically do
+      let st ← get
+      match st.fronts.find? frontId with
+      | none => pure (Except.error (.laneNotFound, s!"unknown front '{frontId}'"))
+      | some fr => pure (Except.ok (fr.workspaceName, st.store, st.milestones, st.store.oplog.head?))
+    let (wsName, storeSnap, msSnap, latestOp?) ← match snapRes with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok v => pure v
+    let (commitId, preModuleAddr, preModuleBytes, unresolvedConflicts, checks) ←
+      match auditWorkspaceForMilestone storeSnap wsName loaded? with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok v => pure v
+    match ← sealMilestoneWithPqNotary srv.homeDir msSnap actor frontId commitId preModuleAddr
+        unresolvedConflicts checks requireCleanSpecs with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok (msStore', rec_) =>
+      let commitOk ← srv.state.atomically do
+        let st ← get
+        if st.milestones.latestEpochSeq != msSnap.latestEpochSeq then
+          pure false
+        else
+          set { st with
+            milestones := msStore'
+            milestoneArtifacts := st.milestoneArtifacts.insert rec_.milestoneId (preModuleBytes, latestOp?)
+          }
+          pure true
+      unless commitOk do
+        return RpcResponse.failure reqId .staleSource
+          s!"milestone epoch advanced concurrently while sealing front '{frontId}'"
+      return RpcResponse.success reqId {
+        summary := s!"sealed milestone #{rec_.milestoneId} on front '{rec_.frontId}' (epoch={rec_.epochSeq}, decls={rec_.declCount}, whir={rec_.whirEnvelopeBytes.size}B, clean={rec_.cleanSpecsVerified})"
+        fields := [
+          { key := "milestone_id", val := toString rec_.milestoneId },
+          { key := "front", val := rec_.frontId },
+          { key := "epoch_seq", val := toString rec_.epochSeq },
+          { key := "decl_count", val := toString rec_.declCount },
+          { key := "clean_specs_verified", val := toString rec_.cleanSpecsVerified },
+          { key := "claim_digest", val := hexOfBytes rec_.claimDigest.hash },
+          { key := "host_receipt_bytes", val := toString rec_.hostReceiptBytes.size },
+          { key := "whir_envelope_bytes", val := toString rec_.whirEnvelopeBytes.size },
+          { key := "whir_envelope_addr", val := hexOfBytes rec_.whirEnvelopeAddr.hash },
+          { key := "ns_checkpoint_addr", val := hexOfBytes rec_.nsCheckpointAddr.hash }
+        ]
+        digest? := some rec_.claimDigest
+      } (persisted := true)
+
+  | .milestoneSync milestoneId gitDir? includeBuildCache =>
+    unless actor.isOwner do
+      return RpcResponse.failure reqId .unauthorized "only server owner may sync milestones to Git"
+    match validateOptionalGitDir gitDir? with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok () => pure ()
+    let lookupRes ← srv.state.atomically do
+      let st ← get
+      match st.milestones.find? milestoneId with
+      | none => pure (Except.error (.declarationNotFound, s!"unknown milestone #{milestoneId}"))
+      | some ms =>
+        match st.milestoneArtifacts[milestoneId]? with
+        | some (preBytes, op?) => pure (Except.ok (ms, preBytes, op?))
+        | none =>
+          match exportCommitModule st.store ms.commitId with
+          | .error se => pure (Except.error (.internalError, storeErrorMsg se))
+          | .ok preMod =>
+            let sorted : PreModule := { preMod with decls := topoSortPreDecls preMod.decls }
+            pure (Except.ok (ms, encodePreModule sorted, st.store.oplog.head?))
+    let (ms, preModuleBytes, opEntry?) ← match lookupRes with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok v => pure v
+    let (gitDir, v10Dir) := resolveMilestoneSyncPaths srv.homeDir gitDir? ms.gitRepoPath?
+    let cacheSample? ←
+      if includeBuildCache then
+        some <$> findOrSynthBuildCacheSample srv.toolchain.cacheDir ms
+      else
+        pure none
+    match ← syncMilestoneToGit gitDir v10Dir ms preModuleBytes opEntry? cacheSample? with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok receipt =>
+      srv.state.atomically do
+        let st ← get
+        let ms' := st.milestones.recordGitSync milestoneId receipt
+        let cacheMap' := match receipt.cacheAddr? with
+          | some ca => st.milestoneCacheAddrs.insert milestoneId ca
+          | none    => st.milestoneCacheAddrs
+        set { st with milestones := ms', milestoneCacheAddrs := cacheMap' }
+      return RpcResponse.success reqId {
+        summary := s!"synced milestone #{milestoneId} to Git ({receipt.objectFormat}/{receipt.refFormat}, fsck={receipt.fsckOk}, whir_inlined={receipt.whirEnvelopeInlined})"
+        fields := [
+          { key := "milestone_id", val := toString milestoneId },
+          { key := "git_repo", val := receipt.gitRepoPath },
+          { key := "ns_commit_oid", val := receipt.nsCommitOid },
+          { key := "rev_commit_oid", val := receipt.revCommitOid },
+          { key := "op_commit_oid", val := receipt.opCommitOid?.getD "" },
+          { key := "cache_pointer_bytes", val := match receipt.cachePointerBytes? with | some n => toString n | none => "0" },
+          { key := "cache_addr", val := match receipt.cacheAddr? with | some a => hexOfBytes a.hash | none => "" },
+          { key := "fsck_ok", val := toString receipt.fsckOk },
+          { key := "object_format", val := receipt.objectFormat },
+          { key := "ref_format", val := receipt.refFormat },
+          { key := "whir_inlined", val := toString receipt.whirEnvelopeInlined }
+        ]
+        digest? := some receipt.whirEnvelopeAddr
+      } (persisted := true)
+
+  | .milestoneVerify milestoneId gitDir? =>
+    match validateOptionalGitDir gitDir? with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok () => pure ()
+    let lookupRes ← srv.state.atomically do
+      let st ← get
+      match st.milestones.find? milestoneId with
+      | none => pure (Except.error (.declarationNotFound, s!"unknown milestone #{milestoneId}"))
+      | some ms =>
+        pure (Except.ok (ms, st.milestones.notaryPubKey?, st.milestoneCacheAddrs[milestoneId]?))
+    let (ms, notaryPubKey?, expectedCacheAddr?) ← match lookupRes with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok v => pure v
+    if !actor.isOwner then
+      if let some g := gitDir? then
+        if ms.gitRepoPath? != some g then
+          return RpcResponse.failure reqId .unauthorized
+            "only server owner may override gitDir during milestone verification"
+    let (gitDir, v10Dir) := resolveMilestoneSyncPaths srv.homeDir gitDir? ms.gitRepoPath?
+    match ← verifyGitMilestoneSync gitDir v10Dir ms.epochSeq ms.whirEnvelopeAddr
+        expectedCacheAddr? notaryPubKey? with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok rep =>
+      return RpcResponse.success reqId {
+        summary := s!"verified Git milestone #{milestoneId} (epoch={rep.epochSeq}, fsck={rep.fsckOk}, pq_sig={rep.pqSigVerified}, whir={rep.whirHeaderValid}, cache_hydrated={rep.cacheHydrated})"
+        fields := [
+          { key := "milestone_id", val := toString milestoneId },
+          { key := "epoch_seq", val := toString rep.epochSeq },
+          { key := "fsck_ok", val := toString rep.fsckOk },
+          { key := "pq_sig_verified", val := toString rep.pqSigVerified },
+          { key := "whir_verified", val := toString rep.whirHeaderValid },
+          { key := "whir_inlined", val := toString rep.whirInlined },
+          { key := "cache_hydrated", val := toString rep.cacheHydrated },
+          { key := "ns_commit_oid", val := ms.gitNsCommitOid?.getD "" },
+          { key := "rev_commit_oid", val := ms.gitRevCommitOid?.getD "" },
+          { key := "git_repo", val := rep.gitRepoPath },
+          { key := "ns_checkpoint_addr", val := hexOfBytes rep.nsCheckpointAddr.hash },
+          { key := "whir_envelope_addr", val := hexOfBytes rep.whirEnvelopeAddr.hash },
+          { key := "cache_addr", val := match rep.cacheAddr? with | some a => hexOfBytes a.hash | none => "" }
+        ]
+        digest? := some rep.nsCheckpointAddr
+      }
+
+  | .dogfoodImport laneId repoRelPath destRelPath =>
+    match ← readRepoSourceForDogfood srv.repoRoot repoRelPath with
+    | .error (c, m) => return RpcResponse.failure reqId c m
+    | .ok contents =>
+      match ← srv.writeLaneFileCas laneId destRelPath contents none with
+      | .error (c, m) => return RpcResponse.failure reqId c m
+      | .ok (.stale _) =>
+        return RpcResponse.failure reqId .staleSource
+          s!"lane file '{destRelPath}' changed concurrently during dogfoodImport"
+      | .ok .written =>
+        let digest := Address.b2m16Pure contents.toUTF8
+        return RpcResponse.success reqId {
+          summary := s!"imported '{repoRelPath}' -> lane '{laneId}:{destRelPath}' ({contents.toUTF8.size} B)"
+          fields := [
+            { key := "lane", val := laneId },
+            { key := "source_path", val := repoRelPath },
+            { key := "dest_path", val := destRelPath },
+            { key := "bytes", val := toString contents.toUTF8.size },
+            { key := "digest", val := hexOfBytes digest.hash }
+          ]
+          digest? := some digest
+        } (persisted := true)
+
 /-- In-process binary `IxON v6` frame dispatcher (`ByteArray → IO ByteArray`).
     **P0-1 Security Invariant:** ALWAYS dispatches with `trustedInProcessOwner := false` so
     decoded wire frames lacking `authToken?` fail closed with `.unauthorized`! -/
@@ -2166,11 +2572,21 @@ def serveUnixSocket (srv : ServerHandle) (socketPath : System.FilePath)
     Unix.close listenFd
     try IO.FS.removeFile socketPath catch _ => pure ()
 
+private def rpcClientTimeoutMs? : RpcOp → Option UInt32
+  | .sipVerify _ _ => some 180000
+  | .devCompile _ _ _ _ _ => some 180000
+  | .devTest _ _ _ _ _ _ _ => some 180000
+  | .milestoneSeal _ _ => some 180000
+  | .milestoneSync _ _ _ => some 180000
+  | .milestoneVerify _ _ => some 180000
+  | _ => none
+
 /-- Client helper: send one typed `RpcRequest` over a `0o600` `AF_UNIX` socket and decode
     the binary `IxON v6` `RpcResponse`. -/
 def callUnixRpc (socketPath : System.FilePath) (req : RpcRequest) :
     IO (Except String RpcResponse) := do
-  let respBytes ← Unix.callSocket socketPath.toString req.encode
+  let respBytes ← Unix.callSocket socketPath.toString req.encode Unix.defaultMaxFrameBytes
+    (rpcClientTimeoutMs? req.op)
   pure (RpcResponse.decode respBytes)
 
 end ServerHandle

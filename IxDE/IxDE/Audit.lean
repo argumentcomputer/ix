@@ -68,6 +68,24 @@ namespace IxDE.Audit
 #guard_kernel_axioms IxDE.Server.ResourceMail.benchQuiet_preserves_housekeeping_cores [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Console.Web.classifyRoute_root [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxDE.Console.Web.classifyRoute_resources [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Console.Web.classifyRoute_convergence [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.registerService_rejects_nonOwner [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.registerService_rejects_duplicate [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.promoteVerifiedIxosd_rejects_nonOwner [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.promoteVerifiedIxosd_requires_exit_zero [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.promoteVerifiedIxosd_requires_expected_match [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.promoteVerifiedIxosd_requires_zero_leaks [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.SelfHost.parseMemstatSlabs_sample [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_conflicts [propext]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_empty [propext, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_sorry [propext, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.validateMilestoneClean_rejects_custom_axiom [propext, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.buildMilestoneWhirEnvelope_rejects_oversized [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.buildMilestoneWhirEnvelope_binds_claim [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.sealMilestoneAuth_rejects_nonOwner [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.sealMilestonePure_rejects_nonOwner [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.buildMilestoneHostReceipt_header_and_size [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxDE.Server.MilestoneSync.buildMilestoneWhirEnvelope_gitDiet_inlines [propext, Classical.choice, Quot.sound]
 
 /- Unified compile-time Zero-JSON & Zero-Mathlib import fence across 100% of `IxDE/**`! -/
 open Lean Elab Command in
@@ -93,6 +111,8 @@ run_cmd do
     `IxDE.Server.SpecAudit,
     `IxDE.Server.DevBuild,
     `IxDE.Server.ResourceMail,
+    `IxDE.Server.SelfHost,
+    `IxDE.Server.MilestoneSync,
     `IxDE.Server.Cli,
     `IxDE.Wiki,
     `IxDE.Issues,

@@ -8,10 +8,12 @@ import IxDE.Server.Approval
 import IxDE.Server.SpecAudit
 import IxDE.Server.DevBuild
 import IxDE.Server.ResourceMail
+import IxDE.Server.SelfHost
+import IxDE.Server.MilestoneSync
 import IxDE.Server.Dispatcher
 
 /-!
-# `IxDE.Server` — Gate G2 + Phase 1/2/3 Multi-Agent `ixde-server` Control-Plane Barrel Module (ZERO JSON)
+# `IxDE.Server` — Gate G2 + Phase 1/2/3/4 Multi-Agent `ixde-server` Control-Plane Barrel Module (ZERO JSON)
 
 Re-exports:
 - `IxDE.Server.Unix`: `0o600` `AF_UNIX` sockets, loopback HTTP listener, length-prefixed binary framing, `dup2(2,1)`, `fsync`, `lstat`
@@ -24,5 +26,7 @@ Re-exports:
 - `IxDE.Server.SpecAudit`: WYSIWYS Rule R1 `Ixsy` + elaborated `IxON v6` spec, axiom fence, and dependency navigator
 - `IxDE.Server.DevBuild`: Server-wide `ixcc-dev` shared-cache compiler & confined seccomp `--exe` / 4-core `ixosd-native` SIP test runner
 - `IxDE.Server.ResourceMail`: Unique linear hardware capabilities (`CoreSetCap`, `BenchCap`, `GpuExclusiveCap`), revocable leases `(LeaseCap, RevokeCap)`, and zero-race capability mail
+- `IxDE.Server.SelfHost`: Self-hosting SIP convergence registry, zero-leak `MEMSTAT` parser, live `ixosd-native` runner, and confined dogfooding importer
+- `IxDE.Server.MilestoneSync`: Certified milestone sealing (`F8 03` + `< 500 KiB` `CertiWHIR` `F9 04`), real PQ `SLH-DSA` `IxNS` (`EA 07`), and Class-Based 3B Git-Diet sync & verification
 - `IxDE.Server.Dispatcher`: Concurrent in-process & Unix-socket server engine
 -/

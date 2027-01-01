@@ -147,9 +147,12 @@ def withIsolatedProtocolStdout {α : Type} (action : UInt32 → IO α) : IO α :
 
 /-- Send one binary length-framed request over a Unix domain socket and receive one framed reply. -/
 def callSocket (socketPath : String) (reqBytes : ByteArray)
-    (maxBytes : UInt32 := defaultMaxFrameBytes) : IO ByteArray := do
+    (maxBytes : UInt32 := defaultMaxFrameBytes)
+    (timeoutMs? : Option UInt32 := none) : IO ByteArray := do
   let fd ← connect socketPath
   try
+    if let some ms := timeoutMs? then
+      setSocketTimeout fd ms
     writeFrame fd reqBytes
     readFrame fd maxBytes
   finally

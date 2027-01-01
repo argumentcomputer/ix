@@ -66,6 +66,7 @@ inductive ConsoleSubsystem where
   | store
   | dev
   | cap
+  | convergence
   | wiki
   | issues
   | agent
@@ -80,6 +81,7 @@ def ConsoleSubsystem.render : ConsoleSubsystem → String
   | .store  => "store"
   | .dev    => "dev"
   | .cap    => "cap"
+  | .convergence => "convergence"
   | .wiki   => "wiki"
   | .issues => "issues"
   | .agent  => "agent"
@@ -140,6 +142,14 @@ inductive ClosedCommandId where
   | mailOffer
   | mailRead
   | mailClaim
+  | sipStatus
+  | sipRegister
+  | sipVerify
+  | milestoneStatus
+  | milestoneSeal
+  | milestoneSync
+  | milestoneVerify
+  | dogfoodImport
   | wikiList
   | wikiRead
   | wikiBacklinks
@@ -219,6 +229,14 @@ def consoleRegistry : List ConsoleCommandSpec := [
   { id := .mailOffer,          name := "mail.offer",           subsystem := .cap,    readOnly := false, summary := "Atomically lock a resource in-transit, scrub handoff state, and offer a revocable lease via mail." },
   { id := .mailRead,           name := "mail.read",            subsystem := .cap,    summary := "Read capability mail entries (non-owners are strictly confined to their own mailbox)." },
   { id := .mailClaim,          name := "mail.claim",           subsystem := .cap,    readOnly := false, summary := "Claim an unexpired unread offerLease addressed to the caller." },
+  { id := .sipStatus,          name := "sip.status",           subsystem := .convergence, summary := "Inspect self-hosting SIP convergence stages, slab telemetry, and digests." },
+  { id := .sipRegister,        name := "sip.register",         subsystem := .convergence, readOnly := false, summary := "Register a tracked self-hosting service in the convergence registry." },
+  { id := .sipVerify,          name := "sip.verify",           subsystem := .convergence, readOnly := false, summary := "Run live native-binary or 4-core ixosd-native SIP verification and promote on zero leaks." },
+  { id := .milestoneStatus,    name := "milestone.status",     subsystem := .convergence, summary := "Inspect sealed certified milestones, monotonic PQ IxNS epochs, and 3B Git-Diet sync status." },
+  { id := .milestoneSeal,      name := "milestone.seal",       subsystem := .convergence, readOnly := false, summary := "Audit a Front and seal an F8 03 + <500 KiB CertiWHIR F9 04 + PQ SLH-DSA IxNS milestone." },
+  { id := .milestoneSync,      name := "milestone.sync",       subsystem := .convergence, readOnly := false, summary := "Sync a sealed milestone to SHA-256 + reftable Git under Class-Based 3B Git-Diet." },
+  { id := .milestoneVerify,    name := "milestone.verify",     subsystem := .convergence, summary := "Verify git fsck, PQ SLH-DSA IxNS signature, inline CertiWHIR proof, and IXPT cache hydration." },
+  { id := .dogfoodImport,      name := "dogfood.import",       subsystem := .convergence, readOnly := false, summary := "Import a confined repository source file into a disjoint agent lane for dogfooding." },
   { id := .wikiList,           name := "wiki.list",            subsystem := .wiki,   summary := "List materialized wiki pages." },
   { id := .wikiRead,      name := "wiki.read",      subsystem := .wiki,   summary := "Read a materialized wiki page." },
   { id := .wikiBacklinks, name := "wiki.backlinks", subsystem := .wiki,   summary := "Inspect deterministic wiki backlinks." },
@@ -369,7 +387,10 @@ def ClosedCommandId.isServerRpc : ClosedCommandId → Bool
   | .inboxSend | .inboxRead | .inboxAck
   | .capStatus | .capInit | .capCoreSplit | .capCoreMerge | .capBenchActivate | .capBenchDeactivate
   | .capGpuCheck | .capLeaseMint | .capLeaseReturn | .capLeaseRevoke | .capTick | .capCrash
-  | .mailRequest | .mailOffer | .mailRead | .mailClaim => true
+  | .mailRequest | .mailOffer | .mailRead | .mailClaim
+  | .sipStatus | .sipRegister | .sipVerify
+  | .milestoneStatus | .milestoneSeal | .milestoneSync | .milestoneVerify
+  | .dogfoodImport => true
   | _ => false
 
 /-- Parse a decimal `Nat` OR a `0x`/`0X`-prefixed hexadecimal bitmask (pure, total). -/
@@ -394,6 +415,14 @@ private def parseMailReadArgs (addr? : Option String) (unread : Bool) :
   | "--unread" :: rest => parseMailReadArgs addr? true rest
   | bad :: _ =>
     .error s!"mail.read: invalid argument '{bad}' (usage: mail.read [--addr <addr>] [--unread])"
+
+private def parseMilestoneSyncFlags (mid : Nat) (gitDir? : Option String) (incCache : Bool) :
+    List String → Except String RpcOp
+  | [] => .ok (.milestoneSync mid gitDir? incCache)
+  | "--git-dir" :: p :: rest => parseMilestoneSyncFlags mid (some p) incCache rest
+  | "--no-cache" :: rest => parseMilestoneSyncFlags mid gitDir? false rest
+  | bad :: _ =>
+    .error s!"milestone.sync: invalid argument '{bad}' (usage: milestone.sync <milestoneId> [--git-dir <path>] [--no-cache])"
 
 private def parseOptFlag (flag : String) : List String → Option String
   | [] => none
@@ -658,6 +687,57 @@ def parseServerConsoleOp (id : ClosedCommandId) (args : List String) : Except St
       | some mid => .ok (.capMailClaim mid)
       | none => .error s!"mail.claim: invalid mailId '{midStr}'"
     | _ => .error "usage: mail.claim <mailId>"
+  | .sipStatus =>
+    match args with
+    | [] => .ok .sipStatus
+    | _ => .error "usage: sip.status"
+  | .sipRegister =>
+    match args with
+    | sid :: sk :: stgt :: ec :: nameParts =>
+      if nameParts.isEmpty then
+        .error "usage: sip.register <serviceId> <sourceKind> <sourceTarget> <entryConst> <displayName...>"
+      else
+        .ok (.sipRegister sid (" ".intercalate nameParts) sk stgt ec)
+    | _ =>
+      .error "usage: sip.register <serviceId> <sourceKind> <sourceTarget> <entryConst> <displayName...>"
+  | .sipVerify =>
+    match args with
+    | [sid] => .ok (.sipVerify sid none)
+    | [sid, "--expect", marker] => .ok (.sipVerify sid (some marker))
+    | _ => .error "usage: sip.verify <serviceId> [--expect <marker>]"
+  | .milestoneStatus =>
+    match args with
+    | [] => .ok (.milestoneStatus none)
+    | ["--front", fid] => .ok (.milestoneStatus (some fid))
+    | _ => .error "usage: milestone.status [--front <frontId>]"
+  | .milestoneSeal =>
+    match args with
+    | [fid] => .ok (.milestoneSeal fid true)
+    | [fid, "--allow-wip"] => .ok (.milestoneSeal fid false)
+    | ["--allow-wip", fid] => .ok (.milestoneSeal fid false)
+    | _ => .error "usage: milestone.seal <frontId> [--allow-wip]"
+  | .milestoneSync =>
+    match args with
+    | midStr :: rest =>
+      match midStr.toNat? with
+      | some mid => parseMilestoneSyncFlags mid none true rest
+      | none => .error s!"milestone.sync: invalid milestoneId '{midStr}'"
+    | [] => .error "usage: milestone.sync <milestoneId> [--git-dir <path>] [--no-cache]"
+  | .milestoneVerify =>
+    match args with
+    | [midStr] =>
+      match midStr.toNat? with
+      | some mid => .ok (.milestoneVerify mid none)
+      | none => .error s!"milestone.verify: invalid milestoneId '{midStr}'"
+    | [midStr, "--git-dir", p] =>
+      match midStr.toNat? with
+      | some mid => .ok (.milestoneVerify mid (some p))
+      | none => .error s!"milestone.verify: invalid milestoneId '{midStr}'"
+    | _ => .error "usage: milestone.verify <milestoneId> [--git-dir <path>]"
+  | .dogfoodImport =>
+    match args with
+    | [lid, rp, dp] => .ok (.dogfoodImport lid rp dp)
+    | _ => .error "usage: dogfood.import <laneId> <repoRelPath> <destRelPath>"
   | _ => .error "command is not a live ixde-server RPC command"
 
 /-- Pure closed-registry console command dispatcher (non-server commands).
@@ -683,7 +763,10 @@ def dispatchPure (ctx : ConsoleContext) (cmdName : String) (args : List String :
     | .inboxSend | .inboxRead | .inboxAck
     | .capStatus | .capInit | .capCoreSplit | .capCoreMerge | .capBenchActivate | .capBenchDeactivate
     | .capGpuCheck | .capLeaseMint | .capLeaseReturn | .capLeaseRevoke | .capTick | .capCrash
-    | .mailRequest | .mailOffer | .mailRead | .mailClaim =>
+    | .mailRequest | .mailOffer | .mailRead | .mailClaim
+    | .sipStatus | .sipRegister | .sipVerify
+    | .milestoneStatus | .milestoneSeal | .milestoneSync | .milestoneVerify
+    | .dogfoodImport =>
       (ctx, { command := cmdName, ok := false,
               summary := s!"'{cmdName}' requires dispatchWithServer or --socket (live ixde-server)" })
     | .wikiList =>
