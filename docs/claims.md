@@ -148,14 +148,14 @@ here instead of repeating them.
 
 | Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
 |---|---:|---:|---|---|---|
-| `release-06-closure-manifest.txt` | 83 | 40,229 | `Ix/Cert/Release06ClosureManifest.lean` | `24ee3535` | `IX_RELEASE06_CLOSURE_MANIFEST_WRITE` |
-| `release-05-closure-manifest.txt` | 121 | 11,610 | `Ix/Cert/Security/ClosureManifest.lean` | `189de4ff` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
-| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 67,565 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `c6a96db3` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
-| `ixvm-c-closure-manifest.txt` | 55 | 48,208 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `138f1346` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
+| `release-06-closure-manifest.txt` | 83 | 40,249 | `Ix/Cert/Release06ClosureManifest.lean` | `6bf8b3b8` | `IX_RELEASE06_CLOSURE_MANIFEST_WRITE` |
+| `release-05-closure-manifest.txt` | 121 | 11,610 | `Ix/Cert/Security/ClosureManifest.lean` | `c42af2ef` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 67,572 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `6a4cc26d` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `ixvm-c-closure-manifest.txt` | 55 | 48,208 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `1cb5f6d6` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
 | `pipeline-closure-manifest.txt` | 29 | 21,535 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `77469afc` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
-| `statement-closure-manifest.txt` | 652 | 19,892 | `Ix/Cert/StatementClosureManifest.lean` | `aa5a45c9` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
+| `statement-closure-manifest.txt` | 652 | 19,892 | `Ix/Cert/StatementClosureManifest.lean` | `d1b39e56` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
 | `security-128-closure-manifest.txt` | 90 | 12,413 | `Ix/Cert/Security128ClosureManifest.lean` | `07fd174b` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
-| `aiur-compression-closure-manifest.txt` | 33 | 9,583 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `e36bd117` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
+| `aiur-compression-closure-manifest.txt` | 33 | 9,583 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `855acfcb` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
 | `compile-correct-closure-manifest.txt` | 1 | 11,456 | `Ix/Cert/ClosureManifest.lean` | `0611f4b8` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
 | `circuit-composed-closure-manifest.txt` | 1 | 9,346 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `3b0246c5` | `IXVM_CLOSURE_MANIFEST_WRITE` |
 | `check-bytes-closure-manifest.txt` | 4 | 9,557 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `7759b9e2` | `IXC_CLOSURE_MANIFEST_WRITE` |

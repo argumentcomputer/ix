@@ -5,6 +5,7 @@ import MultiStark.Modules.V7.AggregateV7Package
 import MultiStark.Modules.V7.FixedHopV7Full
 import MultiStark.Modules.V7.PureVerifierV7
 import MultiStark.FixedIxvmKey
+import MultiStark.FixedIxvmKeyV7
 import MultiStark.CompressGLBLS
 import MultiStark.StarkShrink
 import MultiStark.StarkShrinkNarrow

@@ -1,4 +1,5 @@
 import Ix.Cli.PureStarkVerifierKernel
+import Ix.Cert.Whir.EnvelopeV2Pins
 
 /-! The production WHIR envelope verifier connects a decoded v7 claim row
 to the concrete Hop 4 verifier selected by the checked header. This result

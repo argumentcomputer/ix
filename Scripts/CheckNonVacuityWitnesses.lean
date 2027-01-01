@@ -2514,6 +2514,26 @@ private def readTextOrEmpty (p : FilePath) : IO (Except String String) := do
   else
     return .error s!"missing required file: {p}"
 
+/-- Read a Lean module file plus any split submodules under its sibling directory `Foo/`
+(sorted lexicographically) so structural anti-F48 / anti-F56 checks cover both the barrel
+and every split submodule uniformly. -/
+private def readModuleTree (p : FilePath) : IO (Except String String) := do
+  let .ok rootTxt ← readTextOrEmpty p | return ← readTextOrEmpty p
+  let stem := p.withExtension ""
+  if ← stem.isDir then
+    let entries ← stem.readDir
+    let leanFiles :=
+      entries.filter (fun e => e.fileName.endsWith ".lean")
+        |>.qsort (fun a b => a.fileName < b.fileName)
+    let mut parts : Array String := #[rootTxt]
+    for e in leanFiles do
+      match ← readTextOrEmpty e.path with
+      | .ok txt => parts := parts.push txt
+      | .error err => return .error err
+    return .ok ("\n".intercalate parts.toList)
+  else
+    return .ok rootTxt
+
 def checkLiveRepo (repo : FilePath) : IO (List String) := do
   let mut ioErrs : List String := []
   let pinPath := repo / "tools" / "ixvm-c.pin.json"
@@ -2552,16 +2572,16 @@ def checkLiveRepo (repo : FilePath) : IO (List String) := do
     | .ok s => pure s | .error e => ioErrs := ioErrs ++ [e]; pure ""
   let manifestText ← match ← readTextOrEmpty manifestPath with
     | .ok s => pure s | .error e => ioErrs := ioErrs ++ [e]; pure ""
-  let aggrText ← match ← readTextOrEmpty aggrPath with
+  let aggrText ← match ← readModuleTree aggrPath with
     | .ok s => pure s | .error e => ioErrs := ioErrs ++ [e]; pure ""
-  let dlcText ← match ← readTextOrEmpty dlcPath with
+  let dlcText ← match ← readModuleTree dlcPath with
     | .ok s => pure s | .error e => ioErrs := ioErrs ++ [e]; pure ""
-  let extractText ← match ← readTextOrEmpty extractPath with
+  let extractText ← match ← readModuleTree extractPath with
     | .ok s => pure s | .error e => ioErrs := ioErrs ++ [e]; pure ""
 
   let mut extraH3 : Array (String × String) := #[]
   for rel in h3ExtraCapstoneFiles do
-    match ← readTextOrEmpty (repo / rel) with
+    match ← readModuleTree (repo / rel) with
     | .ok txt => extraH3 := extraH3.push (rel.toString, txt)
     | .error e => ioErrs := ioErrs ++ [e]
 

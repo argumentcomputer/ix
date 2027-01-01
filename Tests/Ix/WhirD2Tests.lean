@@ -1,4 +1,5 @@
 import Ix.Cert.Whir
+import Ix.Cert.Whir.EnvelopeV2Pins
 import Ix.Cli.WhirD2
 import Ix.Cli.FormalKeys
 import Ix.Cli.PureStarkVerifierKernel

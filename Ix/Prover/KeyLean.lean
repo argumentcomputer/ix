@@ -187,8 +187,8 @@ def exportPlanOf {F : Type} [Field F] [DecidableEq F] (modulus : Nat)
   let id : String → Except String Nat := fun name => match callableMap[name]? with
     | some idx => pure idx
     | none => throw s!"unknown grouped callable {name}"
-  let mut used : List String := []
-  let mut selected : List (String × List (Circuit.Chip F)) := []
+  let mut used : Std.HashSet String := {}
+  let mut selected : Array (String × List (Circuit.Chip F)) := #[]
   for (name, names) in groups do
     let names := (names.map physical.representative).dedup
     let chips := system.chips.filter fun c =>
@@ -197,12 +197,12 @@ def exportPlanOf {F : Type} [Field F] [DecidableEq F] (modulus : Nat)
     | [] => continue
     | [c] =>
       if name == c.name || c.sends.length + c.memory.length < 2 then continue
-      used := used ++ [c.name]
-      selected := selected ++ [(name, [c])]
+      used := used.insert c.name
+      selected := selected.push (name, [c])
     | _ =>
-      used := used ++ chips.map (·.name)
-      selected := selected ++ [(name, chips)]
-  let packedOpt ← selected.parMapM fun (name, chips) => do
+      used := chips.foldl (init := used) fun s c => s.insert c.name
+      selected := selected.push (name, chips)
+  let packedOpt ← selected.toList.parMapM fun (name, chips) => do
     match chips with
     | [c] =>
       let res ← Grouping.compile name id [c] (maxDegree := artifact.config.maxDegree)
@@ -280,10 +280,95 @@ def ExportPlan.keyInputsV7 (p : ExportPlan Fp) : Except String KeyInputs := do
     tables := (fixedSourceOf ZMod.val p.bytecode).fixedTables v7MinHeight
   }
 
+private inductive PrepMatSpec where
+  | lde (h width : Nat) (colTasks : Array (Task (Array Cryptix.CertiFRI.P3.Goldilocks)))
+  | bary (task : Task (Cryptix.CertiFRI.P3.FixedKeygen.RowsMatrix Cryptix.CertiFRI.P3.Goldilocks))
+
+/-- Parallel variant of `FixedKeygen.fixedMats` spawning all column `cosetLde` computations
+across all preprocessed tables via `Task.spawn` (bit-exact with `FixedKeygen.fixedMats`). -/
+private def fixedMatsPar {D : Type}
+    (sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks D)
+    (T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) :
+    List (Cryptix.CertiFRI.P3.FixedKeygen.RowsMatrix Cryptix.CertiFRI.P3.Goldilocks) :=
+  let lb := sys.fri.logBlowup
+  let specs : List PrepMatSpec :=
+    (List.range sys.circuits.size).filterMap fun ci =>
+      if (sys.preprocessedIndices.getD ci none).isNone then none
+      else
+        let width := (sys.circuits.getD ci default).preprocessedWidth
+        let k := Cryptix.CertiFRI.P3.FixedKeygen.fixedLog T ci
+        let h := k + lb
+        if h ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Cryptix.CertiFRI.P3.Goldilocks) then
+          let twInv := Cryptix.CertiFRI.P3.FixedKeygen.powers
+            (Cryptix.CertiFRI.TwoAdicOps.twoAdicGenerator (F := Cryptix.CertiFRI.P3.Goldilocks) k)⁻¹
+            (2 ^ k)
+          let twFwd := Cryptix.CertiFRI.P3.FixedKeygen.powers
+            (Cryptix.CertiFRI.TwoAdicOps.twoAdicGenerator (F := Cryptix.CertiFRI.P3.Goldilocks) h)
+            (2 ^ h)
+          let shiftPows := Cryptix.CertiFRI.P3.FixedKeygen.powers
+            (Cryptix.CertiFRI.TwoAdicOps.cosetShift (F := Cryptix.CertiFRI.P3.Goldilocks))
+            (2 ^ k)
+          let nInv :=
+            (Cryptix.CertiFRI.fieldOfNat (F := Cryptix.CertiFRI.P3.Goldilocks) (2 ^ k))⁻¹
+          let rows := Cryptix.CertiFRI.P3.FixedKeygen.fixedRows T ci
+          let colTasks := Array.ofFn (n := width) fun c =>
+            Task.spawn (prio := .default) fun _ =>
+              Cryptix.CertiFRI.P3.FixedKeygen.cosetLde k lb twInv twFwd shiftPows nInv
+                (Array.ofFn (n := 2 ^ k) fun r => (rows.getD r.val #[]).getD c.val 0)
+          some (.lde h width colTasks)
+        else
+          some (.bary (Task.spawn (prio := .default) fun _ =>
+            Cryptix.CertiFRI.P3.FixedKeygen.baryMatrix lb T ci width))
+  specs.map fun
+    | .lde h width colTasks =>
+      let cols := colTasks.map (·.get)
+      { logHeight := h
+        width := width
+        row := fun j =>
+          let rev := Cryptix.CertiFRI.reverseBitsLen j h
+          Array.ofFn fun c : Fin width => (cols.getD c.val #[]).getD rev 0 }
+    | .bary t => t.get
+
+/-- Parallel variant of `FixedKeygen.root` spawning up to 64 top-level `Tree.nodeFrom`
+subtrees via `Task.spawn` and reducing the upper levels with `Tree.injectAt` (bit-exact
+with `FixedKeygen.root`). -/
+private def rootPar {T D : Type} [Inhabited D]
+    (H : Cryptix.CertiFRI.MerkleHasher T D)
+    (ms : List (Cryptix.CertiFRI.P3.FixedKeygen.RowsMatrix T)) : D :=
+  let top := Cryptix.CertiFRI.Merkle.maxLogHeight (Cryptix.CertiFRI.P3.FixedKeygen.dims ms)
+  let parDepth := min 6 top
+  if parDepth == 0 then
+    Cryptix.CertiFRI.P3.FixedKeygen.Tree.nodeFrom H ms top 0 0
+  else
+    let dist := top - parDepth
+    let numSubtrees := 1 <<< parDepth
+    let tasks := Array.ofFn (n := numSubtrees) fun j =>
+      Task.spawn (prio := .default) fun _ =>
+        Cryptix.CertiFRI.P3.FixedKeygen.Tree.nodeFrom H ms dist parDepth j.val
+    let layer0 := tasks.map (·.get)
+    reduceUp parDepth layer0
+where
+  reduceUp : Nat → Array D → D
+    | 0, layer => layer.getD 0 default
+    | h + 1, layer =>
+      let n := 1 <<< h
+      let next := Array.ofFn (n := n) fun j =>
+        let l := layer.getD (2 * j.val) default
+        let r := layer.getD (2 * j.val + 1) default
+        Cryptix.CertiFRI.P3.FixedKeygen.Tree.injectAt H ms h j.val (H.compress l r)
+      reduceUp h next
+
+/-- Parallel variant of `FixedKeygen.fixedRootWith` (bit-exact with `FixedKeygen.fixedRootWith`). -/
+private def fixedRootWithPar {D D' : Type} [Inhabited D']
+    (H : Cryptix.CertiFRI.MerkleHasher Cryptix.CertiFRI.P3.Goldilocks D')
+    (sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks D)
+    (T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) : D' :=
+  rootPar H (fixedMatsPar sys T)
+
 /-- Encode Pure Protocol `v7` layout-8 verifying key bytes from `KeyInputs`
 (zero Rust FFI; commits fixed tables with `Blake2b8Way.v7BaseHasher`). -/
 def KeyInputs.v7KeyBytes (k : KeyInputs) : Except String ByteArray := do
-  let csList ← Ix.Cert.MultiStark.KeyGraph.keyCircuitsOf Ix.Cert.MultiStark.FormalKey.toFelt
+  let csList ← Ix.Cert.MultiStark.KeyGraph.keyCircuitsOfPar Ix.Cert.MultiStark.FormalKey.toFelt
     v7KeyParams.logBlowup v7ExtDegree k.inputs
   let circuits := csList.toArray
   unless circuits.size > 0 && circuits.size < 65536 && circuits.all (·.wireOk) do
@@ -315,8 +400,7 @@ def KeyInputs.v7KeyBytes (k : KeyInputs) : Except String ByteArray := do
       let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys0 k.tables
       unless Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys0 T do
         throw "v7 fixed trace shape check failed"
-      pure (some (Cryptix.CertiFRI.P3.FixedKeygen.fixedRootWith
-        Cryptix.Merkle.Blake2b8Way.v7BaseHasher sys0 T))
+      pure (some (fixedRootWithPar Cryptix.Merkle.Blake2b8Way.v7BaseHasher sys0 T))
     else
       pure none
   let vkBytes := encodeV7KeyBytes v7KeyParams vkDigest64 circuits prepCommit prepIndices
@@ -522,29 +606,33 @@ def ixaKeyInputs (bytes : ByteArray) : Except String KeyInputs := do
     if groupedNames.contains chipName then
       throw s!"vectorized chip {chipName} also appears in a function group"
     vecMap := vecMap.insert chipName lanes
-  let mut emitted : List String := []
-  let mut functions : List (CircuitInput Fp) := []
+  let memberToGroup : Std.HashMap String (IGroup Fp) :=
+    groups.foldl (init := {}) fun m g =>
+      g.members.foldl (init := m) fun m mem =>
+        if m.contains mem.name then m else m.insert mem.name g
+  let mut emitted : Std.HashSet String := {}
+  let mut functions : Array (CircuitInput Fp) := Array.mkEmpty chips.length
   let mut matchedVec : Std.HashSet String := {}
   for c in chips do
-    match groups.find? fun g => g.members.any (·.name == c.name) with
+    match memberToGroup[c.name]? with
     | some g =>
       if !emitted.contains g.name then
-        emitted := g.name :: emitted
-        functions := functions ++ [igroupInput g]
+        emitted := emitted.insert g.name
+        functions := functions.push (igroupInput g)
     | none =>
       match vecMap[c.name]? with
       | some lanes =>
         unless lanes * (c.width + 1) < 65536 do
           throw s!"vectorized chip {c.name} ({lanes} lanes, width {c.width}) exceeds Protocol v6 u16 main_width limit"
         matchedVec := matchedVec.insert c.name
-        functions := functions ++ [ichipVectorizedInput callableId c lanes]
+        functions := functions.push (ichipVectorizedInput callableId c lanes)
       | none =>
-        functions := functions ++ [ichipInput callableId c]
+        functions := functions.push (ichipInput callableId c)
   unless matchedVec.size == vecMap.size do
     throw "unknown vectorized chip"
   let fixedMaps ← fixedMapsOf bc
   let romWidths := romWidthsOf bc (chips.any fun c => !c.memory.isEmpty)
-  let inputs := functions ++ lowerFixedTables (F := Fp) fixedMaps keyParams.logBlowup ++
+  let inputs := functions.toList ++ lowerFixedTables (F := Fp) fixedMaps keyParams.logBlowup ++
     lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized
   pure { inputs, tables := (fixedSourceOf ZMod.val bc).fixedTables }
 
@@ -570,24 +658,28 @@ def ixaKeyInputsV7 (bytes : ByteArray) : Except String KeyInputs := do
     if groupedNames.contains chipName then
       throw s!"vectorized chip {chipName} also appears in a function group"
     vecMap := vecMap.insert chipName lanes
-  let mut emitted : List String := []
-  let mut functions : List (CircuitInput Fp) := []
+  let memberToGroup : Std.HashMap String (IGroup Fp) :=
+    groups.foldl (init := {}) fun m g =>
+      g.members.foldl (init := m) fun m mem =>
+        if m.contains mem.name then m else m.insert mem.name g
+  let mut emitted : Std.HashSet String := {}
+  let mut functions : Array (CircuitInput Fp) := Array.mkEmpty chips.length
   let mut matchedVec : Std.HashSet String := {}
   for c in chips do
-    match groups.find? fun g => g.members.any (·.name == c.name) with
+    match memberToGroup[c.name]? with
     | some g =>
       if !emitted.contains g.name then
-        emitted := g.name :: emitted
-        functions := functions ++ [igroupInput g]
+        emitted := emitted.insert g.name
+        functions := functions.push (igroupInput g)
     | none =>
       match vecMap[c.name]? with
       | some lanes =>
         unless lanes * (c.width + 1) < 65536 do
           throw s!"vectorized chip {c.name} ({lanes} lanes, width {c.width}) exceeds u16 main_width limit"
         matchedVec := matchedVec.insert c.name
-        functions := functions ++ [ichipVectorizedInput callableId c lanes]
+        functions := functions.push (ichipVectorizedInput callableId c lanes)
       | none =>
-        functions := functions ++ [ichipInput callableId c]
+        functions := functions.push (ichipInput callableId c)
   unless matchedVec.size == vecMap.size do
     throw "unknown vectorized chip"
   let fixedMaps ← fixedMapsOf bc
@@ -601,7 +693,7 @@ def ixaKeyInputsV7 (bytes : ByteArray) : Except String KeyInputs := do
         preprocessed := { c.preprocessed with height := h }
         lookupGroupSize :=
           if Aiur.MultiStarkSpec.pairLookups c.mainWidth h v7KeyParams.logBlowup then 2 else 1 }
-  let inputs := functions ++ fixed ++
+  let inputs := functions.toList ++ fixed ++
     lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized
   pure { inputs, tables := (fixedSourceOf ZMod.val bc).fixedTables v7MinHeight }
 

@@ -52,7 +52,10 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
 
 #guard_module_axioms
   Ix.Cert.V7.Params
-  Ix.Cert.MultiStark.V7PureVerifierSound
+  Ix.Cert.MultiStark.V7PureVerifierSound.KeyDecode
+  Ix.Cert.MultiStark.V7PureVerifierSound.Preamble
+  Ix.Cert.MultiStark.V7PureVerifierSound.EnvelopeAndHvzk
+  Ix.Cert.MultiStark.V7PureVerifierSound.QromSound
   Ix.Cert.Whir.BoundVerifierSound
   Ix.Cert.Aggr.AggregationV7Sound
   Ix.Cert.Aggr.RelativizedQrom
@@ -60,7 +63,9 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.MultiStark.OuterZkCompiled
   Ix.Cert.Frontend.VerifyElabSound
   Ix.HostAdmission.VerifyHostSound
-  Ix.Cert.CompileWritten
+  Ix.Cert.CompileWritten.LawfulAndMeta
+  Ix.Cert.CompileWritten.ExtendsAndWireEq
+  Ix.Cert.CompileWritten.FinalizeAndLive
   Ix.Compile.SourceContract.SemanticPresence
 
 namespace Ix.Cert.Release06ClosureManifest
@@ -177,7 +182,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-06-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_RELEASE06_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-06-closure-manifest.txt`. -/
-def pinnedDigest : String := "24ee353515c91ec04d88f320ec6be7715e169e5f1c2b4396fa4328f23e63abf0"
+def pinnedDigest : String := "6bf8b3b8704caab6cd7f90fe1cdebe31fd628469d5a1c758ab7bcfbdb6063271"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

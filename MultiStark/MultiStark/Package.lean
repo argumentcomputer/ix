@@ -1,4 +1,4 @@
-import MultiStark
+import MultiStark.Program
 import MultiStark.FunctionGroups
 import Aiur.Artifact
 import Aiur.Trace.Export

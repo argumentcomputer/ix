@@ -1,4 +1,5 @@
 import Ix.Cert.Whir.EnvelopeV2
+import Ix.Cert.Whir.EnvelopeV2Pins
 import Ix.Cert.MultiStark.V7PureVerifier
 import Cryptix.CertiWHIR.Params
 import Cryptix.CertiWHIR.Hop4Air

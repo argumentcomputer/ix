@@ -1,5 +1,7 @@
 import Ix.Cert.IxVMBridge.WhirDispatch
 import Ix.Cert.Whir.BoundVerifierSound
+import Ix.Cert.Whir.EnvelopeV2Pins
+import Cryptix.CertiWHIR.Hop3Pins
 import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # The public input at the WHIR to v7 boundary

@@ -1,4 +1,5 @@
 import Ix.Cert.Whir.V7Rom
+import Cryptix.CertiWHIR.Hop3Pins
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase1Entry
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Word
 

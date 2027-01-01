@@ -2,7 +2,7 @@ import Ix.Prover.FormalProver
 import Ix.Prover.Compiler.Identity
 import IxVM_A.Package
 import MultiStark.Modules.V7.AggregateV7Package
-import MultiStark.FixedIxvmKey
+import MultiStark.FixedIxvmKeyV7
 
 /-!
 The certified Aiur compiler linked into `ix` (Pure Protocol `v7` + `IxVM-A`). On a cache

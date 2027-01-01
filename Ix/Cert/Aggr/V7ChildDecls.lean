@@ -4,7 +4,7 @@ import Aiur.Generic.Derive.ObsExt
 import Aiur.Generic.Refinement.Obs
 import Aiur.Generic.Refinement.ExprPath
 import Aiur.Generic.ProgramLawfulBEq
-import MultiStark.FixedIxvmKey
+import MultiStark.FixedIxvmKeyV7
 
 /-! # Source checks for the v7 child decoder
 

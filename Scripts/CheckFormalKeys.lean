@@ -2410,6 +2410,31 @@ def selfTest : IO Unit := do
     "frontend pin JSON BLAKE3 detects 1-byte tamper"
   IO.println "[check-formal-keys] self-tests passed."
 
+def formalKeysBin (repoRoot : FilePath) : FilePath :=
+  repoRoot / ".lake" / "build" / "bin" / "formal-keys"
+
+def keyParityBin (repoRoot : FilePath) : FilePath :=
+  repoRoot / ".lake" / "build" / "bin" / "key-parity"
+
+def b3sumBin (repoRoot : FilePath) : FilePath :=
+  repoRoot / ".lake" / "build" / "bin" / "b3sum"
+
+/-- Build `formal-keys` and `key-parity` together once per invocation, surfacing
+diagnostics on failure. -/
+def buildFormalKeysAndParity (repoRoot : FilePath) (env : Array (String × Option String)) :
+    IO UInt32 := do
+  let buildOut ← IO.Process.output {
+    cmd := "lake"
+    args := #["build", "formal-keys", "key-parity"]
+    cwd := some repoRoot
+    env
+  }
+  unless buildOut.exitCode == 0 do
+    if !buildOut.stdout.isEmpty then IO.eprint buildOut.stdout
+    if !buildOut.stderr.isEmpty then IO.eprint buildOut.stderr
+    IO.eprintln s!"[check-formal-keys] `lake build formal-keys key-parity` failed with exit code {buildOut.exitCode}"
+  return buildOut.exitCode
+
 /-- Build `key-parity` once per invocation, surfacing diagnostics on failure. -/
 def buildKeyParity (repoRoot : FilePath) (env : Array (String × Option String)) : IO UInt32 := do
   let buildOut ← IO.Process.output {
@@ -2424,9 +2449,36 @@ def buildKeyParity (repoRoot : FilePath) (env : Array (String × Option String))
     IO.eprintln s!"[check-formal-keys] `lake build key-parity` failed"
   return buildOut.exitCode
 
-/-- Compute the pure-Lean BLAKE3 digest of `file` via `lake exe key-parity digest`. -/
+/-- Compute the pure-Lean BLAKE3 digest of `file` via direct compiled `.lake/build/bin/b3sum`
+or `.lake/build/bin/key-parity digest` (avoiding `lake exe` startup overhead), falling back
+to `lake exe key-parity digest` if neither binary is built yet. -/
 def computeFileBlake3 (repoRoot : FilePath) (env : Array (String × Option String))
     (file : FilePath) : IO (Except String String) := do
+  let b3 := b3sumBin repoRoot
+  if ← b3.pathExists then
+    let out ← IO.Process.output {
+      cmd := b3.toString
+      args := #[file.toString]
+      cwd := some repoRoot
+      env
+    }
+    unless out.exitCode == 0 do
+      return .error s!"`b3sum {file}` failed (exit {out.exitCode}): {out.stderr}"
+    let tok := ((out.stdout.trimAscii.toString.splitOn " ").headD "").trimAscii.toString
+    if isLowerHex64 tok then
+      return .ok tok
+    return .error s!"malformed b3sum output for {file}: `{out.stdout.trimAscii.toString}`"
+  let kp := keyParityBin repoRoot
+  if ← kp.pathExists then
+    let out ← IO.Process.output {
+      cmd := kp.toString
+      args := #["digest", file.toString]
+      cwd := some repoRoot
+      env
+    }
+    unless out.exitCode == 0 do
+      return .error s!"`key-parity digest {file}` failed (exit {out.exitCode}): {out.stderr}"
+    return parseKeyParityDigestOutput out.stdout
   let out ← IO.Process.output {
     cmd := "lake"
     args := #["exe", "key-parity", "digest", file.toString]
@@ -2437,16 +2489,9 @@ def computeFileBlake3 (repoRoot : FilePath) (env : Array (String × Option Strin
     return .error s!"`lake exe key-parity digest {file}` failed (exit {out.exitCode}): {out.stderr}"
   return parseKeyParityDigestOutput out.stdout
 
-/-- Require that the verifying keys Lean computes from the checkout's program sources
-(`Ix.FormalKeyLean.formalKey`) are the pinned ones: BLAKE3 of `encodeKey` of each equals the
-key digest of `tools/formal-aiur.keys` (`Tests/Ix/KeyParity.lean`, mode `pins`). The pins then
-certify keys Lean computed, not only keys the Rust backend derived. Assumes `key-parity` has
-already been built via `buildKeyParity`. Strips any `ixvm-c-pin` line into a temporary copy
-before calling `key-parity pins` (since `checkCompiledIxvmPinFile` already validates `ixvm-c-pin`). -/
-def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
-    (pinFile : FilePath := pinRelPath) : IO UInt32 := do
-  let resolved := if pinFile.isAbsolute then pinFile else repoRoot / pinFile
-  let rawText ← IO.FS.readFile resolved
+/-- Strip optional pin lines that `key-parity pins` does not consume (already validated by
+`CheckFormalKeys`), returning `(strippedText, wasModified)`. -/
+def stripPinTextForKeyParity (rawText : String) : String × Bool :=
   let (s1, stripped1) := match splitOptionalCompiledPinDigest rawText with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (rawText, false)
@@ -2462,11 +2507,25 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
   let (forKeyParity, stripped4) := match splitOptionalFrontendPins s3a with
     | .ok (stripped, fp) => (stripped, !fp.isEmpty)
     | _ => (s3a, false)
-  let needsCopy := stripped1 || stripped2 || stripped3 || stripped3a || stripped4
+  (forKeyParity, stripped1 || stripped2 || stripped3 || stripped3a || stripped4)
+
+/-- Require that the verifying keys Lean computes from the checkout's program sources
+(`Ix.FormalKeyLean.formalKey`) are the pinned ones: BLAKE3 of `encodeKey` of each equals the
+key digest of `tools/formal-aiur.keys` (`Tests/Ix/KeyParity.lean`, mode `pins`). The pins then
+certify keys Lean computed, not only keys the Rust backend derived. Assumes `key-parity` has
+already been built via `buildKeyParity`. Strips any `ixvm-c-pin` line into a temporary copy
+before calling `key-parity pins` (since `checkCompiledIxvmPinFile` already validates `ixvm-c-pin`). -/
+def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
+    (pinFile : FilePath := pinRelPath) : IO UInt32 := do
+  let resolved := if pinFile.isAbsolute then pinFile else repoRoot / pinFile
+  let rawText ← IO.FS.readFile resolved
+  let (forKeyParity, needsCopy) := stripPinTextForKeyParity rawText
+  let kp := keyParityBin repoRoot
   let runOn (path : FilePath) : IO UInt32 := do
+    let useDirect ← kp.pathExists
     let child ← IO.Process.spawn {
-      cmd := "lake"
-      args := #["exe", "key-parity", "pins", path.toString]
+      cmd := if useDirect then kp.toString else "lake"
+      args := if useDirect then #["pins", path.toString] else #["exe", "key-parity", "pins", path.toString]
       cwd := some repoRoot
       env
     }
@@ -2617,16 +2676,19 @@ def checkCompiledIxvmParity (repoRoot : FilePath) (env : Array (String × Option
     IO.eprintln s!"[check-formal-keys] failed to hash {artPath}: {e}"
     return 1
   IO.FS.withTempDir fun dir => do
+    let fk := formalKeysBin repoRoot
+    let useFk ← fk.pathExists
     let expOut ← IO.Process.output {
-      cmd := "lake"
-      args := #["exe", "formal-keys", "--export", dir.toString, "--ixvm-c", artPath.toString]
+      cmd := if useFk then fk.toString else "lake"
+      args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+        #["--export", dir.toString, "--only", "--ixvm-c", artPath.toString]
       cwd := some repoRoot
       env
     }
     unless expOut.exitCode == 0 do
       if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
       if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
-      IO.eprintln s!"[check-formal-keys] `formal-keys --export --ixvm-c` failed on {artPath}"
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --only --ixvm-c` failed on {artPath}"
       return expOut.exitCode
     let rustKeyPath := dir / "ixvm-c.rust.key.bin"
     match ← computeFileBlake3 repoRoot env rustKeyPath with
@@ -2637,9 +2699,12 @@ def checkCompiledIxvmParity (repoRoot : FilePath) (env : Array (String × Option
     | .error e =>
       IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
       return 1
+    let kp := keyParityBin repoRoot
+    let useKp ← kp.pathExists
     let parityChild ← IO.Process.spawn {
-      cmd := "lake"
-      args := #["exe", "key-parity", "ixa", artPath.toString, rustKeyPath.toString]
+      cmd := if useKp then kp.toString else "lake"
+      args := (if useKp then #[] else #["exe", "key-parity"]) ++
+        #["ixa", artPath.toString, rustKeyPath.toString]
       cwd := some repoRoot
       env
     }
@@ -2698,54 +2763,46 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
       else
         IO.println "[check-formal-keys] note: no local ixvm-c.ixa found (set IX_IXVM_COMPILED_ARTIFACT to also verify aggregation-c pin and Lean<->Rust key-parity ixa)"
         return 0
-  let child ← IO.Process.spawn {
-    cmd := "lake"
-    args := #["exe", "formal-keys", "--ixvm-c", artPath.toString, "--with-aggr-c"]
-    cwd := some repoRoot
-    env
-    stdout := .piped
-    stderr := .inherit
-  }
-  let derivedOut ← child.stdout.readToEnd
-  let exeCode ← child.wait
-  unless exeCode == 0 do
-    IO.eprintln s!"[check-formal-keys] `lake exe formal-keys --ixvm-c {artPath} --with-aggr-c` failed with exit code {exeCode}"
-    return exeCode
-  let (_, derivedAggrC?) ← match splitOptionalCompiledAggrPin derivedOut with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived aggregation-c line invalid: {e}"
-      return 1
-  let some derivedAggrC := derivedAggrC?
-    | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-c` produced no `aggregation-c` line"
-      return 1
-  unless derivedAggrC == aggrPin do
-    IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{aggrPin.rawLine}`, \
-      derived `{derivedAggrC.rawLine}`"
-    return 1
-  let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrPin
-    | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-c"
-      return 1
-  match ← computeFileBlake3 repoRoot env aggrIxa with
-  | .ok actualPkg =>
-    unless actualPkg == aggrPin.identity do
-      IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrPin.identity}"
-      return 1
-  | .error e =>
-    IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
-    return 1
   IO.FS.withTempDir fun dir => do
-    let expOut ← IO.Process.output {
-      cmd := "lake"
-      args := #["exe", "formal-keys", "--export", dir.toString, "--aggr-c", aggrIxa.toString]
+    let fk := formalKeysBin repoRoot
+    let useFk ← fk.pathExists
+    let child ← IO.Process.spawn {
+      cmd := if useFk then fk.toString else "lake"
+      args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+        #["--also-export", dir.toString, "--ixvm-c", artPath.toString, "--with-aggr-c"]
       cwd := some repoRoot
       env
+      stdout := .piped
+      stderr := .inherit
     }
-    unless expOut.exitCode == 0 do
-      if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
-      if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
-      IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-c` failed on {aggrIxa}"
-      return expOut.exitCode
+    let derivedOut ← child.stdout.readToEnd
+    let exeCode ← child.wait
+    unless exeCode == 0 do
+      IO.eprintln s!"[check-formal-keys] `formal-keys --ixvm-c {artPath} --with-aggr-c` failed with exit code {exeCode}"
+      return exeCode
+    let (_, derivedAggrC?) ← match splitOptionalCompiledAggrPin derivedOut with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived aggregation-c line invalid: {e}"
+        return 1
+    let some derivedAggrC := derivedAggrC?
+      | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-c` produced no `aggregation-c` line"
+        return 1
+    unless derivedAggrC == aggrPin do
+      IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{aggrPin.rawLine}`, \
+        derived `{derivedAggrC.rawLine}`"
+      return 1
+    let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrPin
+      | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-c"
+        return 1
+    match ← computeFileBlake3 repoRoot env aggrIxa with
+    | .ok actualPkg =>
+      unless actualPkg == aggrPin.identity do
+        IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrPin.identity}"
+        return 1
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
+      return 1
     let rustKeyPath := dir / "aggregation-v7-c.rust.key.bin"
     match ← computeFileBlake3 repoRoot env rustKeyPath with
     | .ok rustVkDigest =>
@@ -2755,9 +2812,12 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
     | .error e =>
       IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
       return 1
+    let kp := keyParityBin repoRoot
+    let useKp ← kp.pathExists
     let parityChild ← IO.Process.spawn {
-      cmd := "lake"
-      args := #["exe", "key-parity", "ixa", aggrIxa.toString, rustKeyPath.toString]
+      cmd := if useKp then kp.toString else "lake"
+      args := (if useKp then #[] else #["exe", "key-parity"]) ++
+        #["ixa", aggrIxa.toString, rustKeyPath.toString]
       cwd := some repoRoot
       env
     }
@@ -2771,8 +2831,8 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
 /-- Enforce cached artifact BLAKE3 verification and Lean↔Rust verifying-key parity
 on a committed or candidate `aggregation-a` pin (`MultiStark.FixedIxvmKey` for `ixvm-a`).
 Verifies the cached `stark-export-fixed-ixvm-<identity>.ixa` digest, exports
-`aggregation-a.rust.key.bin` via `formal-keys --export --aggr-a`, checks its digest
-against `aggrPin.key`, and runs `lake exe key-parity ixa`. -/
+`aggregation-a.rust.key.bin` via `formal-keys --export --only --aggr-a`, checks its digest
+against `aggrPin.key`, and runs `key-parity ixa`. -/
 def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option String))
     (aggrPin : CompiledIxvmKeyPin) : IO UInt32 := do
   let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrPin
@@ -2787,16 +2847,19 @@ def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option St
     IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
     return 1
   IO.FS.withTempDir fun dir => do
+    let fk := formalKeysBin repoRoot
+    let useFk ← fk.pathExists
     let expOut ← IO.Process.output {
-      cmd := "lake"
-      args := #["exe", "formal-keys", "--export", dir.toString, "--aggr-a", aggrIxa.toString]
+      cmd := if useFk then fk.toString else "lake"
+      args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+        #["--export", dir.toString, "--only", "--aggr-a", aggrIxa.toString]
       cwd := some repoRoot
       env
     }
     unless expOut.exitCode == 0 do
       if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
       if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
-      IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-a` failed on {aggrIxa}"
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --only --aggr-a` failed on {aggrIxa}"
       return expOut.exitCode
     let rustKeyPath := dir / "aggregation-v7-a.rust.key.bin"
     match ← computeFileBlake3 repoRoot env rustKeyPath with
@@ -2807,9 +2870,12 @@ def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option St
     | .error e =>
       IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
       return 1
+    let kp := keyParityBin repoRoot
+    let useKp ← kp.pathExists
     let parityChild ← IO.Process.spawn {
-      cmd := "lake"
-      args := #["exe", "key-parity", "ixa", aggrIxa.toString, rustKeyPath.toString]
+      cmd := if useKp then kp.toString else "lake"
+      args := (if useKp then #[] else #["exe", "key-parity"]) ++
+        #["ixa", aggrIxa.toString, rustKeyPath.toString]
       cwd := some repoRoot
       env
     }
@@ -2819,6 +2885,268 @@ def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option St
     else
       IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-v7-a DIFFERS from Rust key of {aggrIxa}"
     return parityCode
+
+/-- Specification of one concurrent `key-parity` verification subprocess. -/
+private structure ParityJob where
+  args : Array String
+  okLine : String := ""
+  errLine : String := ""
+  unchangedReason : String := ""
+  deriving Inhabited
+
+/-- Captured result of one concurrent `key-parity` subprocess. -/
+private structure ParityResult where
+  exitCode : UInt32
+  stdout : String := ""
+  stderr : String := ""
+  deriving Inhabited
+
+/-- Run all queued `key-parity` jobs concurrently via `IO.asTask`, invoking
+`.lake/build/bin/key-parity` directly, and await every task before returning. -/
+private def runParityJobsParallel (repoRoot : FilePath) (env : Array (String × Option String))
+    (jobs : Array ParityJob) : IO (Array (ParityJob × ParityResult)) := do
+  let kp := keyParityBin repoRoot
+  let useKp ← kp.pathExists
+  let tasks ← jobs.mapM fun job =>
+    IO.asTask do
+      let out ← IO.Process.output {
+        cmd := if useKp then kp.toString else "lake"
+        args := (if useKp then #[] else #["exe", "key-parity"]) ++ job.args
+        cwd := some repoRoot
+        env
+      }
+      return ({ exitCode := out.exitCode, stdout := out.stdout, stderr := out.stderr } : ParityResult)
+  let mut results : Array (ParityJob × ParityResult) := Array.mkEmpty jobs.size
+  for (job, t) in jobs.zip tasks do
+    match ← IO.wait t with
+    | .ok res => results := results.push (job, res)
+    | .error e =>
+      results := results.push (job, { exitCode := 1, stderr := s!"{e}\n" })
+  return results
+
+/-- Prepare all fail-closed `.ixa` and exported `.rust.key.bin` digest checks (reusing the
+single `--also-export` directory populated by `formal-keys` whenever present, and falling back
+to selective `--export --only` otherwise), then execute all `key-parity` checks
+(`pins ixvm-a`, `pins aggregation-v7`, and `ixa` for `ixvm-c`, `aggregation-v7-a`,
+`aggregation-v7-c`) concurrently via `IO.asTask`. -/
+def runAllParityChecksParallel (repoRoot : FilePath) (env : Array (String × Option String))
+    (exportDir : FilePath) (pinText : String) (pinLabel : FilePath)
+    (compiledPin : CompiledIxvmKeyPin)
+    (aggrAPin? aggrCPin? : Option CompiledIxvmKeyPin)
+    (compiledArtEnv? : Option String) (requireParity : Bool)
+    (preExportedIxvmCPath? : Option FilePath) (preExportedAggrA alreadyDerivedAggrC : Bool)
+    (unchangedPrefix? : Option String := none) : IO UInt32 := do
+  let failUnchanged (reason : String) (code : UInt32 := 1) : IO UInt32 := do
+    if let some pfx := unchangedPrefix? then
+      IO.eprintln s!"{pfx}{reason}"
+    return code
+  let (forKeyParity, _) := stripPinTextForKeyParity pinText
+  let pinsPath := exportDir / "formal-aiur.keys.pins"
+  IO.FS.writeFile pinsPath forKeyParity
+  let mut jobs : Array ParityJob := #[
+    { args := #["pins", pinsPath.toString, "ixvm-a"] },
+    { args := #["pins", pinsPath.toString, "aggregation-v7"] }
+  ]
+  let fk := formalKeysBin repoRoot
+  let useFk ← fk.pathExists
+  let exportSelective (subDirName : String) (extraArgs : Array String) (desc : String) :
+      IO (Except UInt32 FilePath) := do
+    let subDir := exportDir / subDirName
+    let expOut ← IO.Process.output {
+      cmd := if useFk then fk.toString else "lake"
+      args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+        #["--export", subDir.toString, "--only"] ++ extraArgs
+      cwd := some repoRoot
+      env
+    }
+    unless expOut.exitCode == 0 do
+      if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
+      if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --only {desc}` failed"
+      return .error expOut.exitCode
+    return .ok subDir
+
+  -- 1. Prep `ixvm-c` parity job.
+  let ixvmCArt? ← match ← locateCompiledIxvmArtifact repoRoot compiledPin compiledArtEnv? with
+    | .ok p? => pure p?
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] {e}"
+      return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+  match ixvmCArt? with
+  | none =>
+    if requireParity then
+      IO.eprintln "[check-formal-keys] IX_REQUIRE_IXVM_C_PARITY=1 set, but no ixvm-c.ixa found (set IX_IXVM_COMPILED_ARTIFACT)"
+      return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+    else
+      IO.println "[check-formal-keys] note: no local ixvm-c.ixa found (set IX_IXVM_COMPILED_ARTIFACT to also run Lean<->Rust key-parity ixa)"
+  | some artPath =>
+    match ← computeFileBlake3 repoRoot env artPath with
+    | .ok actualPkg =>
+      unless actualPkg == compiledPin.identity do
+        IO.eprintln s!"[check-formal-keys] {artPath} hashes to {actualPkg}, expected {compiledPin.identity}"
+        return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {artPath}: {e}"
+      return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+    let preKey := exportDir / "ixvm-c.rust.key.bin"
+    let rustKeyPath ←
+      if preExportedIxvmCPath? == some artPath && (← preKey.pathExists) then
+        pure preKey
+      else
+        match ← exportSelective "ixvm-c" #["--ixvm-c", artPath.toString] s!"--ixvm-c {artPath}" with
+        | .ok subDir => pure (subDir / "ixvm-c.rust.key.bin")
+        | .error code => return ← failUnchanged "ixvm-c Lean<->Rust key parity failed" code
+    match ← computeFileBlake3 repoRoot env rustKeyPath with
+    | .ok rustVkDigest =>
+      unless rustVkDigest == compiledPin.key do
+        IO.eprintln s!"[check-formal-keys] exported ixvm-c Pure v7 Rust VK hashes to {rustVkDigest}, expected {compiledPin.key}"
+        return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
+      return ← failUnchanged "ixvm-c Lean<->Rust key parity failed"
+    jobs := jobs.push {
+      args := #["ixa", artPath.toString, rustKeyPath.toString]
+      okLine := s!"ixvm-c: Lean<->Rust verifying key byte-equal and matches pinned {compiledPin.key}"
+      errLine := s!"LEAN VERIFYING KEY FOR ixvm-c DIFFERS from Rust key of {artPath}"
+      unchangedReason := "ixvm-c Lean<->Rust key parity failed"
+    }
+
+  -- 2. Prep `aggregation-v7-a` parity job.
+  if let some aggrAPin := aggrAPin? then
+    let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrAPin
+      | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrAPin.identity}.ixa after formal-keys --with-aggr-a"
+        return ← failUnchanged "aggregation-a pin/parity check failed"
+    match ← computeFileBlake3 repoRoot env aggrIxa with
+    | .ok actualPkg =>
+      unless actualPkg == aggrAPin.identity do
+        IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrAPin.identity}"
+        return ← failUnchanged "aggregation-a pin/parity check failed"
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
+      return ← failUnchanged "aggregation-a pin/parity check failed"
+    let preKey := exportDir / "aggregation-v7-a.rust.key.bin"
+    let rustKeyPath ←
+      if preExportedAggrA && (← preKey.pathExists) then
+        pure preKey
+      else
+        match ← exportSelective "aggr-a" #["--aggr-a", aggrIxa.toString] s!"--aggr-a {aggrIxa}" with
+        | .ok subDir => pure (subDir / "aggregation-v7-a.rust.key.bin")
+        | .error code => return ← failUnchanged "aggregation-a pin/parity check failed" code
+    match ← computeFileBlake3 repoRoot env rustKeyPath with
+    | .ok rustVkDigest =>
+      unless rustVkDigest == aggrAPin.key do
+        IO.eprintln s!"[check-formal-keys] exported aggregation-v7-a Rust VK hashes to {rustVkDigest}, expected {aggrAPin.key}"
+        return ← failUnchanged "aggregation-a pin/parity check failed"
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
+      return ← failUnchanged "aggregation-a pin/parity check failed"
+    jobs := jobs.push {
+      args := #["ixa", aggrIxa.toString, rustKeyPath.toString]
+      okLine := s!"aggregation-v7-a: Lean<->Rust verifying key byte-equal and matches pinned {aggrAPin.key}"
+      errLine := s!"LEAN VERIFYING KEY FOR aggregation-v7-a DIFFERS from Rust key of {aggrIxa}"
+      unchangedReason := "aggregation-a pin/parity check failed"
+    }
+
+  -- 3. Prep `aggregation-v7-c` parity job (skipping redundant derivation when Call 1 already derived it).
+  if let some aggrCPin := aggrCPin? then
+    match ixvmCArt? with
+    | none =>
+      if requireParity then
+        IO.eprintln "[check-formal-keys] IX_REQUIRE_IXVM_C_PARITY=1 set, but no ixvm-c.ixa found to verify committed aggregation-c pin (set IX_IXVM_COMPILED_ARTIFACT)"
+        return ← failUnchanged "aggregation-c pin/parity check failed"
+      else
+        IO.println "[check-formal-keys] note: no local ixvm-c.ixa found (set IX_IXVM_COMPILED_ARTIFACT to also verify aggregation-c pin and Lean<->Rust key-parity ixa)"
+    | some artPath =>
+      let fallbackDir := exportDir / "aggr-c-derive"
+      unless alreadyDerivedAggrC do
+        let child ← IO.Process.spawn {
+          cmd := if useFk then fk.toString else "lake"
+          args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+            #["--also-export", fallbackDir.toString, "--ixvm-c", artPath.toString, "--with-aggr-c"]
+          cwd := some repoRoot
+          env
+          stdout := .piped
+          stderr := .inherit
+        }
+        let derivedOut ← child.stdout.readToEnd
+        let exeCode ← child.wait
+        unless exeCode == 0 do
+          IO.eprintln s!"[check-formal-keys] `formal-keys --ixvm-c {artPath} --with-aggr-c` failed with exit code {exeCode}"
+          return ← failUnchanged "aggregation-c pin/parity check failed" exeCode
+        let (_, derivedAggrC?) ← match splitOptionalCompiledAggrPin derivedOut with
+          | .ok pair => pure pair
+          | .error e =>
+            IO.eprintln s!"[check-formal-keys] derived aggregation-c line invalid: {e}"
+            return ← failUnchanged "aggregation-c pin/parity check failed"
+        let some derivedAggrC := derivedAggrC?
+          | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-c` produced no `aggregation-c` line"
+            return ← failUnchanged "aggregation-c pin/parity check failed"
+        unless derivedAggrC == aggrCPin do
+          IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{aggrCPin.rawLine}`, \
+            derived `{derivedAggrC.rawLine}`"
+          return ← failUnchanged "aggregation-c pin/parity check failed"
+      let some aggrIxa ← locateCompiledAggrArtifact repoRoot env aggrCPin
+        | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrCPin.identity}.ixa after formal-keys --with-aggr-c"
+          return ← failUnchanged "aggregation-c pin/parity check failed"
+      match ← computeFileBlake3 repoRoot env aggrIxa with
+      | .ok actualPkg =>
+        unless actualPkg == aggrCPin.identity do
+          IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrCPin.identity}"
+          return ← failUnchanged "aggregation-c pin/parity check failed"
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
+        return ← failUnchanged "aggregation-c pin/parity check failed"
+      let preKey := exportDir / "aggregation-v7-c.rust.key.bin"
+      let fbKey := fallbackDir / "aggregation-v7-c.rust.key.bin"
+      let rustKeyPath ←
+        if alreadyDerivedAggrC && (← preKey.pathExists) then
+          pure preKey
+        else if ← fbKey.pathExists then
+          pure fbKey
+        else
+          match ← exportSelective "aggr-c" #["--aggr-c", aggrIxa.toString] s!"--aggr-c {aggrIxa}" with
+          | .ok subDir => pure (subDir / "aggregation-v7-c.rust.key.bin")
+          | .error code => return ← failUnchanged "aggregation-c pin/parity check failed" code
+      match ← computeFileBlake3 repoRoot env rustKeyPath with
+      | .ok rustVkDigest =>
+        unless rustVkDigest == aggrCPin.key do
+          IO.eprintln s!"[check-formal-keys] exported aggregation-v7-c Rust VK hashes to {rustVkDigest}, expected {aggrCPin.key}"
+          return ← failUnchanged "aggregation-c pin/parity check failed"
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
+        return ← failUnchanged "aggregation-c pin/parity check failed"
+      jobs := jobs.push {
+        args := #["ixa", aggrIxa.toString, rustKeyPath.toString]
+        okLine := s!"aggregation-v7-c: Lean<->Rust verifying key byte-equal and matches pinned {aggrCPin.key}"
+        errLine := s!"LEAN VERIFYING KEY FOR aggregation-v7-c DIFFERS from Rust key of {aggrIxa}"
+        unchangedReason := "aggregation-c pin/parity check failed"
+      }
+
+  -- Execute all `key-parity` checks concurrently and report results in deterministic order.
+  let results ← runParityJobsParallel repoRoot env jobs
+  let mut leanFailCode : UInt32 := 0
+  for i in [:min 2 results.size] do
+    if let some (_, res) := results[i]? then
+      if !res.stdout.isEmpty then IO.print res.stdout
+      if !res.stderr.isEmpty then IO.eprint res.stderr
+      if res.exitCode != 0 && leanFailCode == 0 then
+        leanFailCode := res.exitCode
+  if leanFailCode == 0 then
+    IO.println "the verifying keys computed in Lean are the pinned ones"
+  else
+    IO.eprintln s!"LEAN VERIFYING KEYS DIFFER from {pinLabel}: the pins are not the keys \
+      Lean computes from the program sources"
+    return ← failUnchanged "the keys Lean computes differ from the candidate pins" leanFailCode
+  for i in [2:results.size] do
+    if let some (job, res) := results[i]? then
+      if !res.stdout.isEmpty then IO.print res.stdout
+      if !res.stderr.isEmpty then IO.eprint res.stderr
+      if res.exitCode == 0 then
+        IO.println job.okLine
+      else
+        IO.eprintln job.errLine
+        return ← failUnchanged job.unchangedReason res.exitCode
+  return 0
 
 /-- Verify `tools/ixvm-c.pin.json` exists, passes certified policy, matches `pin`, and (when
 `pinJsonDigest?` is pinned via `ixvm-c-pin`) matches its exact BLAKE3 file digest. -/
@@ -2925,9 +3253,6 @@ def run (opts : Options) : IO UInt32 := do
   let compiledArtEnv? := match ← IO.getEnv "IX_IXVM_COMPILED_ARTIFACT" with
     | some v => if v.isEmpty then none else some v
     | none => none
-  let aiurHostEnv? := match ← IO.getEnv "IX_AIUR_HOST" with
-    | some v => if v.isEmpty then none else some v
-    | none => none
   let requireParity := (← IO.getEnv "IX_REQUIRE_IXVM_C_PARITY") == some "1"
   let env ← lakeChildEnv
   let pinPath := repoRoot / pinRelPath
@@ -2970,9 +3295,12 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"[check-formal-keys] `lake build formal-keys` failed with exit code {buildOut.exitCode}"
       return buildOut.exitCode
     let outDir := repoRoot / "tools" / "ep1-tiling2"
+    let fk := formalKeysBin repoRoot
+    let useFk ← fk.pathExists
     let child ← IO.Process.spawn {
-      cmd := "lake"
-      args := #["exe", "formal-keys", "--tiling2", bundleDir, outDir.toString]
+      cmd := if useFk then fk.toString else "lake"
+      args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+        #["--tiling2", bundleDir, outDir.toString]
       cwd := some repoRoot
       env
       stdout := .piped
@@ -3010,22 +3338,14 @@ def run (opts : Options) : IO UInt32 := do
     IO.println s!"updated {outDir} and {newT2Lines.size} lean-tiling2-v1 pin line(s) in {pinRelPath}"
     return 0
 
-  -- Build `formal-keys` quietly on success; surface diagnostics on failure.
-  let buildOut ← IO.Process.output {
-    cmd := "lake"
-    args := #["build", "formal-keys"]
-    cwd := some repoRoot
-    env
-  }
-  unless buildOut.exitCode == 0 do
-    if !buildOut.stdout.isEmpty then IO.eprint buildOut.stdout
-    if !buildOut.stderr.isEmpty then IO.eprint buildOut.stderr
-    IO.eprintln s!"[check-formal-keys] `lake build formal-keys` failed with exit code {buildOut.exitCode}"
-    return buildOut.exitCode
+  -- Build `formal-keys` and `key-parity` once up front; surface diagnostics on failure.
+  let buildCode ← buildFormalKeysAndParity repoRoot env
+  unless buildCode == 0 do
+    return buildCode
 
-  -- Read existing committed `aggregation-c` and `aggregation-a` upfront so `--update`
-  -- refreshes both automatically whenever committed and `--check` derives `aggregation-a`
-  -- in a single `formal-keys` invocation whenever `aggregation-a` is committed.
+  -- Read existing committed `aggregation-c`, `aggregation-a`, and `ixvm-c` upfront so both
+  -- `--update` and `--check` derive and export all Rust keys in a single `formal-keys`
+  -- invocation (no duplicate keygen across parity checks).
   let existingAggrCUpfront? : Option CompiledIxvmKeyPin ←
     if mode == .update && (← pinPath.pathExists) then
       let existing ← IO.FS.readFile pinPath
@@ -3044,462 +3364,465 @@ def run (opts : Options) : IO UInt32 := do
         IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
         return 1
     else pure none
+  let (existingCompiledForCheck?, existingAggrCForCheck?) :
+      Option CompiledIxvmKeyPin × Option CompiledIxvmKeyPin ←
+    if mode == .check && (← pinPath.pathExists) then
+      let existing ← IO.FS.readFile pinPath
+      let c? := match splitOptionalCompiledPin existing with
+        | .ok (_, some c) => some c
+        | _ => none
+      let ac? := match splitOptionalCompiledAggrPin existing with
+        | .ok (_, some ac) => some ac
+        | _ => none
+      pure (c?, ac?)
+    else pure (none, none)
 
   -- Derive current pin file contents from the checkout's certified programs.
-  -- In `--update` mode, pass `--ixvm-c <path>` whenever `IX_IXVM_COMPILED_ARTIFACT`
-  -- or a cached `ixvm-c*.ixa` exists so `ixvm-c` and `ixvm-c-pin` refresh cleanly.
-  let updateIxvmCPath? : Option FilePath ←
+  -- Pass `--ixvm-c <path>` whenever a local `ixvm-c*.ixa` exists (in `--update` or `--check`)
+  -- and `--also-export <exportDir>` so parity checks reuse the exported Rust keys directly.
+  let call1IxvmCPath? : Option FilePath ←
     if mode == .update then
       match ← locateCompiledIxvmForUpdate repoRoot compiledArtEnv? with
       | .ok p? => pure p?
       | .error e =>
         IO.eprintln s!"[check-formal-keys] {e}"
         return 1
+    else if let some cPin := existingCompiledForCheck? then
+      match ← locateCompiledIxvmArtifact repoRoot cPin compiledArtEnv? with
+      | .ok (some artPath) =>
+        match ← computeFileBlake3 repoRoot env artPath with
+        | .ok actualPkg =>
+          unless actualPkg == cPin.identity do
+            IO.eprintln s!"[check-formal-keys] {artPath} hashes to {actualPkg}, expected {cPin.identity}"
+            return 1
+          pure (some artPath)
+        | .error e =>
+          IO.eprintln s!"[check-formal-keys] failed to hash {artPath}: {e}"
+          return 1
+      | .ok none => pure none
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] {e}"
+        return 1
     else pure none
-  let mut formalKeysArgs : Array String := match updateIxvmCPath? with
-    | some path => #["exe", "formal-keys", "--ixvm-c", path.toString]
-    | none => #["exe", "formal-keys"]
-  let wantAggrC := shouldDeriveCompiledAggr opts.withAggrC existingAggrCUpfront?
-  if mode == .update && wantAggrC && (updateIxvmCPath?.isSome || opts.withAggrC) then
-    formalKeysArgs := formalKeysArgs.push "--with-aggr-c"
-  let wantAggrA := shouldDeriveIxvmAAggr opts.withAggrA existingAggrAUpfront?
-  if wantAggrA then
-    formalKeysArgs := formalKeysArgs.push "--with-aggr-a"
-  let child ← IO.Process.spawn {
-    cmd := "lake"
-    args := formalKeysArgs
-    cwd := some repoRoot
-    env
-    stdout := .piped
-    stderr := .inherit
-  }
-  let actual ← child.stdout.readToEnd
-  let exeCode ← child.wait
-  unless exeCode == 0 do
-    IO.eprintln s!"[check-formal-keys] `lake exe formal-keys` failed with exit code {exeCode}"
-    return exeCode
 
-  let (actualNoVkB2m, actualVkB2m) ← match splitOptionalVkB2m16Lines actual with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid vk-b2m16 line: {e}"
-      return 1
-  let (actualNoPinDigest, actualPinDigest?) ← match splitOptionalCompiledPinDigest actualNoVkB2m with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c-pin line: {e}"
-      return 1
-  let (actualNoAggrC, actualAggrC?) ← match splitOptionalCompiledAggrPin actualNoPinDigest with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-c line: {e}"
-      return 1
-  let (actualNoAggrA, actualAggrA?) ← match splitOptionalIxvmAAggrPin actualNoAggrC with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-a line: {e}"
-      return 1
-  let (actualNoFrontend, actualFrontendPins) ← match splitOptionalFrontendPins actualNoAggrA with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid frontend pin line: {e}"
-      return 1
-  let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoFrontend with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
-      return 1
-  let (actualNoT2, _) ← match splitOptionalTiling2Pins actualNoCompiled with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid lean-tiling2-v1 line: {e}"
-      return 1
-  let (actualNoBindC, _) ← match splitCompiledBindingLine actualNoT2 with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding-c line: {e}"
-      return 1
-  let (actualBody, _) ← match splitBindingLine actualNoBindC with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding line: {e}"
+  IO.FS.withTempDir fun exportDir => do
+    let fk := formalKeysBin repoRoot
+    let useFk ← fk.pathExists
+    let mut formalKeysArgs : Array String :=
+      (if useFk then #[] else #["exe", "formal-keys"]) ++ #["--also-export", exportDir.toString]
+    if let some path := call1IxvmCPath? then
+      formalKeysArgs := formalKeysArgs ++ #["--ixvm-c", path.toString]
+    let wantAggrC := shouldDeriveCompiledAggr opts.withAggrC existingAggrCUpfront?
+    let call1WithAggrC :=
+      (mode == .update && wantAggrC && (call1IxvmCPath?.isSome || opts.withAggrC)) ||
+      (mode == .check && call1IxvmCPath?.isSome && (existingAggrCForCheck?.isSome || opts.withAggrC))
+    if call1WithAggrC then
+      formalKeysArgs := formalKeysArgs.push "--with-aggr-c"
+    let wantAggrA := shouldDeriveIxvmAAggr opts.withAggrA existingAggrAUpfront?
+    if wantAggrA then
+      formalKeysArgs := formalKeysArgs.push "--with-aggr-a"
+    let child ← IO.Process.spawn {
+      cmd := if useFk then fk.toString else "lake"
+      args := formalKeysArgs
+      cwd := some repoRoot
+      env
+      stdout := .piped
+      stderr := .inherit
+    }
+    let actual ← child.stdout.readToEnd
+    let exeCode ← child.wait
+    unless exeCode == 0 do
+      IO.eprintln s!"[check-formal-keys] `formal-keys` failed with exit code {exeCode}"
+      return exeCode
+
+    let (actualNoVkB2m, actualVkB2m) ← match splitOptionalVkB2m16Lines actual with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid vk-b2m16 line: {e}"
+        return 1
+    let (actualNoPinDigest, actualPinDigest?) ← match splitOptionalCompiledPinDigest actualNoVkB2m with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c-pin line: {e}"
+        return 1
+    let (actualNoAggrC, actualAggrC?) ← match splitOptionalCompiledAggrPin actualNoPinDigest with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-c line: {e}"
+        return 1
+    let (actualNoAggrA, actualAggrA?) ← match splitOptionalIxvmAAggrPin actualNoAggrC with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-a line: {e}"
+        return 1
+    let (actualNoFrontend, actualFrontendPins) ← match splitOptionalFrontendPins actualNoAggrA with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid frontend pin line: {e}"
+        return 1
+    let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoFrontend with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
+        return 1
+    let (actualNoT2, _) ← match splitOptionalTiling2Pins actualNoCompiled with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid lean-tiling2-v1 line: {e}"
+        return 1
+    let (actualNoBindC, _) ← match splitCompiledBindingLine actualNoT2 with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding-c line: {e}"
+        return 1
+    let (actualBody, _) ← match splitBindingLine actualNoBindC with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding line: {e}"
+        return 1
+
+    let existingTiling2 ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalTiling2Pins existing with
+        | .ok (_, t2) => pure t2
+        | .error e =>
+          IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
+          return 1
+      else pure #[]
+
+    if mode == .update then
+      let existingPinDigest? ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalCompiledPinDigest existing with
+          | .ok (_, pd?) => pure pd?
+          | .error e =>
+            IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
+            return 1
+        else pure none
+      let existingAggrC? ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalCompiledAggrPin existing with
+          | .ok (_, ac?) => pure ac?
+          | .error e =>
+            IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
+            return 1
+        else pure none
+      let existingAggrA? ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalIxvmAAggrPin existing with
+          | .ok (_, aa?) => pure aa?
+          | .error e =>
+            IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+            return 1
+        else pure none
+      let existingIxvmALine? ←
+        if ← pinPath.pathExists then
+          pure (extractIxvmAPinLine (← IO.FS.readFile pinPath))
+        else pure none
+      let existingCompiled? ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalCompiledPin existing with
+          | .ok (_, c?) => pure c?
+          | .error e =>
+            IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
+            return 1
+        else pure none
+      let existingFrontendPins : FrontendPins ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalFrontendPins existing with
+          | .ok (_, fp) => pure fp
+          | .error e =>
+            IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
+            return 1
+        else pure {}
+      let mut freshFePinDigests : Array (String × String) := #[]
+      for program in frontendPrograms do
+        let fePinPath := repoRoot / frontendPinRelPath program
+        if ← fePinPath.pathExists then
+          let bytes ← IO.FS.readBinFile fePinPath
+          freshFePinDigests := freshFePinDigests.push (program, Tiling2Derive.hexOf (Tiling2Derive.blake3 bytes))
+      let updatedFrontendPins := resolveUpdatedFrontendPins actualFrontendPins existingFrontendPins freshFePinDigests
+      let compiledPin ← match actualCompiled?, existingCompiled? with
+        | some c, _ => pure c
+        | none, some c => pure c
+        | none, none =>
+          unless ← compiledPinPath.pathExists do
+            IO.eprintln s!"MISSING COMPILED IXVM PIN: neither {pinRelPath} nor {compiledPinRelPath} provides an `ixvm-c` pin"
+            return 1
+          let pinJsonText ← IO.FS.readFile compiledPinPath
+          match parseCompiledIxvmPinJson compiledPinRelPath.toString pinJsonText with
+          | .ok parsed =>
+            match parsed.vkBlake3? with
+            | some vk =>
+              pure {
+                identity := parsed.packageBlake3
+                key := vk
+                entry := parsed.entryIndex
+                rawLine := s!"ixvm-c {parsed.packageBlake3} {vk} {parsed.entryIndex}"
+              }
+            | none =>
+              IO.eprintln s!"MISSING COMPILED IXVM VK: {compiledPinRelPath} has no 'vk_blake3' and {pinRelPath} has no `ixvm-c` line"
+              return 1
+          | .error e =>
+            IO.eprintln s!"INVALID {compiledPinRelPath}: {e}"
+            return 1
+      let aggrCPin? ← match resolveUpdatedCompiledAggrPin actualAggrC? existingAggrC?
+          compiledPin existingCompiled? with
+        | .ok p? => pure p?
+        | .error e =>
+          IO.eprintln e
+          return 1
+      let aggrAPin? ← match resolveUpdatedIxvmAAggrPin actualAggrA? existingAggrA?
+          (extractIxvmAPinLine actualBody) existingIxvmALine? with
+        | .ok p? => pure p?
+        | .error e =>
+          IO.eprintln e
+          return 1
+      let freshPinDigest? ←
+        if ← compiledPinPath.pathExists then
+          match ← computeFileBlake3 repoRoot env compiledPinPath with
+          | .ok d => pure (some d)
+          | .error e =>
+            IO.eprintln s!"[check-formal-keys] failed to hash {compiledPinRelPath}: {e}"
+            return 1
+        else pure none
+      let pinDigest? := actualPinDigest?.orElse (fun _ => freshPinDigest?.orElse (fun _ => existingPinDigest?))
+      let pinCheckCode ← checkCompiledIxvmPinFile repoRoot env compiledPin pinDigest?
+      unless pinCheckCode == 0 do
+        return pinCheckCode
+      let existingVkB2m ←
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitOptionalVkB2m16Lines existing with
+          | .ok (_, b2m) => pure b2m
+          | .error e =>
+            IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
+            return 1
+        else pure #[]
+      let mergedVkB2m := mergeVkB2m16Lines actualVkB2m existingVkB2m
+      let fePinCheckCode ← checkFrontendPinFiles repoRoot updatedFrontendPins mergedVkB2m
+      unless fePinCheckCode == 0 do
+        return fePinCheckCode
+      let preservedBinding? ← match opts.bindingDigest? with
+        | some d => pure (some d)
+        | none =>
+          if ← pinPath.pathExists then
+            let existing ← IO.FS.readFile pinPath
+            match splitBindingLine existing with
+            | .ok (_, b?) => pure b?
+            | .error e =>
+              IO.eprintln s!"[check-formal-keys] invalid binding line in {pinRelPath}: {e}"
+              return 1
+          else pure none
+      let preservedCompiledBinding? ← match opts.compiledBindingDigest? with
+        | some d => pure (some d)
+        | none =>
+          if ← pinPath.pathExists then
+            let existing ← IO.FS.readFile pinPath
+            match splitCompiledBindingLine existing with
+            | .ok (_, bc?) => pure bc?
+            | .error e =>
+              IO.eprintln s!"[check-formal-keys] invalid binding-c line in {pinRelPath}: {e}"
+              return 1
+          else pure none
+      let candidateText :=
+        withOptionalVkB2m16Lines
+          (withCompiledBindingLine
+            (withBindingLine
+              (withOptionalTiling2Pins
+                (withOptionalFrontendPins
+                  (withOptionalCompiledAggrPin
+                    (withOptionalIxvmAAggrPin
+                      (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+                      aggrAPin?)
+                    aggrCPin?)
+                  updatedFrontendPins)
+                existingTiling2)
+              preservedBinding?)
+            preservedCompiledBinding?)
+          mergedVkB2m
+      -- Compare before writing: all Lean<->Rust key-parity checks run in parallel against
+      -- the candidate pins before the committed file changes; any mismatch leaves it as it was.
+      let parityCode ← runAllParityChecksParallel repoRoot env exportDir candidateText pinRelPath
+        compiledPin aggrAPin? aggrCPin? compiledArtEnv? requireParity
+        call1IxvmCPath? wantAggrA (call1WithAggrC && actualAggrC?.isSome && actualAggrC? == aggrCPin?)
+        (unchangedPrefix? := some s!"{pinRelPath} left unchanged: ")
+      unless parityCode == 0 do
+        return parityCode
+      IO.FS.writeFile pinPath candidateText
+      IO.println s!"updated {pinRelPath}"
+      IO.println "commit it on its own, after review, with the reason the circuits changed"
+      return 0
+
+    unless ← pinPath.pathExists do
+      IO.eprintln s!"VERIFYING KEYS MISSING: committed pin file {pinRelPath} does not exist"
       return 1
 
-  let kpBuildCode ← buildKeyParity repoRoot env
-  unless kpBuildCode == 0 do
-    return kpBuildCode
-
-  let existingTiling2 ←
-    if ← pinPath.pathExists then
-      let existing ← IO.FS.readFile pinPath
-      match splitOptionalTiling2Pins existing with
-      | .ok (_, t2) => pure t2
+    let committed ← IO.FS.readFile pinPath
+    match rejectRetiredV6KeyLines committed with
+    | .ok () => pure ()
+    | .error e =>
+      IO.eprintln s!"RETIRED PROTOCOL V6 PIN in {pinRelPath}: {e}"
+      return 1
+    let (committedNoVkB2m, committedVkB2m) ← match splitOptionalVkB2m16Lines committed with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
+        return 1
+    let (committedNoPinDigest, committedPinDigest?) ← match splitOptionalCompiledPinDigest committedNoVkB2m with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
+        return 1
+    let (committedNoAggrC, committedAggrC?) ← match splitOptionalCompiledAggrPin committedNoPinDigest with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
+        return 1
+    let (committedNoAggrA, committedAggrA?) ← match splitOptionalIxvmAAggrPin committedNoAggrC with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+        return 1
+    let (committedNoFrontend, committedFrontendPins) ← match splitOptionalFrontendPins committedNoAggrA with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
+        return 1
+    let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoFrontend with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
+        return 1
+    let (committedNoT2, tiling2Pins) ← match splitOptionalTiling2Pins committedNoCompiled with
+      | .ok pair => pure pair
       | .error e =>
         IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
         return 1
-    else pure #[]
-
-  if mode == .update then
-    let existingPinDigest? ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalCompiledPinDigest existing with
-        | .ok (_, pd?) => pure pd?
-        | .error e =>
-          IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
-          return 1
-      else pure none
-    let existingAggrC? ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalCompiledAggrPin existing with
-        | .ok (_, ac?) => pure ac?
-        | .error e =>
-          IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
-          return 1
-      else pure none
-    let existingAggrA? ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalIxvmAAggrPin existing with
-        | .ok (_, aa?) => pure aa?
-        | .error e =>
-          IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
-          return 1
-      else pure none
-    let existingIxvmALine? ←
-      if ← pinPath.pathExists then
-        pure (extractIxvmAPinLine (← IO.FS.readFile pinPath))
-      else pure none
-    let existingCompiled? ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalCompiledPin existing with
-        | .ok (_, c?) => pure c?
-        | .error e =>
-          IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
-          return 1
-      else pure none
-    let existingFrontendPins : FrontendPins ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalFrontendPins existing with
-        | .ok (_, fp) => pure fp
-        | .error e =>
-          IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
-          return 1
-      else pure {}
-    let mut freshFePinDigests : Array (String × String) := #[]
-    for program in frontendPrograms do
-      let fePinPath := repoRoot / frontendPinRelPath program
-      if ← fePinPath.pathExists then
-        let bytes ← IO.FS.readBinFile fePinPath
-        freshFePinDigests := freshFePinDigests.push (program, Tiling2Derive.hexOf (Tiling2Derive.blake3 bytes))
-    let updatedFrontendPins := resolveUpdatedFrontendPins actualFrontendPins existingFrontendPins freshFePinDigests
-    let compiledPin ← match actualCompiled?, existingCompiled? with
-      | some c, _ => pure c
-      | none, some c => pure c
-      | none, none =>
-        unless ← compiledPinPath.pathExists do
-          IO.eprintln s!"MISSING COMPILED IXVM PIN: neither {pinRelPath} nor {compiledPinRelPath} provides an `ixvm-c` pin"
-          return 1
-        let pinJsonText ← IO.FS.readFile compiledPinPath
-        match parseCompiledIxvmPinJson compiledPinRelPath.toString pinJsonText with
-        | .ok parsed =>
-          match parsed.vkBlake3? with
-          | some vk =>
-            pure {
-              identity := parsed.packageBlake3
-              key := vk
-              entry := parsed.entryIndex
-              rawLine := s!"ixvm-c {parsed.packageBlake3} {vk} {parsed.entryIndex}"
-            }
-          | none =>
-            IO.eprintln s!"MISSING COMPILED IXVM VK: {compiledPinRelPath} has no 'vk_blake3' and {pinRelPath} has no `ixvm-c` line"
-            return 1
-        | .error e =>
-          IO.eprintln s!"INVALID {compiledPinRelPath}: {e}"
-          return 1
-    let aggrCPin? ← match resolveUpdatedCompiledAggrPin actualAggrC? existingAggrC?
-        compiledPin existingCompiled? with
-      | .ok p? => pure p?
+    let (committedNoBindC, committedCompiledBinding?) ← match splitCompiledBindingLine committedNoT2 with
+      | .ok pair => pure pair
       | .error e =>
-        IO.eprintln e
+        IO.eprintln s!"INVALID COMPILED BINDING PIN in {pinRelPath}: {e}"
         return 1
-    let aggrAPin? ← match resolveUpdatedIxvmAAggrPin actualAggrA? existingAggrA?
-        (extractIxvmAPinLine actualBody) existingIxvmALine? with
-      | .ok p? => pure p?
+    let (committedBody, committedBinding?) ← match splitBindingLine committedNoBindC with
+      | .ok pair => pure pair
       | .error e =>
-        IO.eprintln e
+        IO.eprintln s!"INVALID BINDING PIN in {pinRelPath}: {e}"
         return 1
-    let freshPinDigest? ←
-      if ← compiledPinPath.pathExists then
-        match ← computeFileBlake3 repoRoot env compiledPinPath with
-        | .ok d => pure (some d)
-        | .error e =>
-          IO.eprintln s!"[check-formal-keys] failed to hash {compiledPinRelPath}: {e}"
-          return 1
-      else pure none
-    let pinDigest? := actualPinDigest?.orElse (fun _ => freshPinDigest?.orElse (fun _ => existingPinDigest?))
-    let pinCheckCode ← checkCompiledIxvmPinFile repoRoot env compiledPin pinDigest?
-    unless pinCheckCode == 0 do
-      return pinCheckCode
-    let existingVkB2m ←
-      if ← pinPath.pathExists then
-        let existing ← IO.FS.readFile pinPath
-        match splitOptionalVkB2m16Lines existing with
-        | .ok (_, b2m) => pure b2m
-        | .error e =>
-          IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
-          return 1
-      else pure #[]
-    let mergedVkB2m := mergeVkB2m16Lines actualVkB2m existingVkB2m
-    let fePinCheckCode ← checkFrontendPinFiles repoRoot updatedFrontendPins mergedVkB2m
-    unless fePinCheckCode == 0 do
-      return fePinCheckCode
-    let preservedBinding? ← match opts.bindingDigest? with
-      | some d => pure (some d)
-      | none =>
-        if ← pinPath.pathExists then
-          let existing ← IO.FS.readFile pinPath
-          match splitBindingLine existing with
-          | .ok (_, b?) => pure b?
-          | .error e =>
-            IO.eprintln s!"[check-formal-keys] invalid binding line in {pinRelPath}: {e}"
-            return 1
-        else pure none
-    let preservedCompiledBinding? ← match opts.compiledBindingDigest? with
-      | some d => pure (some d)
-      | none =>
-        if ← pinPath.pathExists then
-          let existing ← IO.FS.readFile pinPath
-          match splitCompiledBindingLine existing with
-          | .ok (_, bc?) => pure bc?
-          | .error e =>
-            IO.eprintln s!"[check-formal-keys] invalid binding-c line in {pinRelPath}: {e}"
-            return 1
-        else pure none
-    let candidateText :=
-      withOptionalVkB2m16Lines
-        (withCompiledBindingLine
-          (withBindingLine
-            (withOptionalTiling2Pins
-              (withOptionalFrontendPins
-                (withOptionalCompiledAggrPin
-                  (withOptionalIxvmAAggrPin
-                    (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
-                    aggrAPin?)
-                  aggrCPin?)
-                updatedFrontendPins)
-              existingTiling2)
-            preservedBinding?)
-          preservedCompiledBinding?)
-        mergedVkB2m
-    -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
-    -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
-    let leanCode ← IO.FS.withTempDir fun dir => do
-      let candidate := dir / "formal-aiur.keys"
-      IO.FS.writeFile candidate candidateText
-      checkLeanKeys repoRoot env candidate
-    unless leanCode == 0 do
-      IO.eprintln s!"{pinRelPath} left unchanged: the keys Lean computes differ from the \
-        candidate pins"
-      return leanCode
-    let parityCode ← checkCompiledIxvmParity repoRoot env compiledPin pinDigest?
-      compiledArtEnv? aiurHostEnv? requireParity
-    unless parityCode == 0 do
-      IO.eprintln s!"{pinRelPath} left unchanged: ixvm-c Lean<->Rust key parity failed"
-      return parityCode
-    if let some aggrAPin := aggrAPin? then
-      let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
-      unless aggrAParityCode == 0 do
-        IO.eprintln s!"{pinRelPath} left unchanged: aggregation-a pin/parity check failed"
-        return aggrAParityCode
-    if let some aggrPin := aggrCPin? then
-      let aggrParityCode ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
-        compiledArtEnv? requireParity
-      unless aggrParityCode == 0 do
-        IO.eprintln s!"{pinRelPath} left unchanged: aggregation-c pin/parity check failed"
-        return aggrParityCode
-    IO.FS.writeFile pinPath candidateText
-    IO.println s!"updated {pinRelPath}"
-    IO.println "commit it on its own, after review, with the reason the circuits changed"
-    return 0
-
-  unless ← pinPath.pathExists do
-    IO.eprintln s!"VERIFYING KEYS MISSING: committed pin file {pinRelPath} does not exist"
-    return 1
-
-  let committed ← IO.FS.readFile pinPath
-  match rejectRetiredV6KeyLines committed with
-  | .ok () => pure ()
-  | .error e =>
-    IO.eprintln s!"RETIRED PROTOCOL V6 PIN in {pinRelPath}: {e}"
-    return 1
-  let (committedNoVkB2m, committedVkB2m) ← match splitOptionalVkB2m16Lines committed with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID VK-B2M16 PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoPinDigest, committedPinDigest?) ← match splitOptionalCompiledPinDigest committedNoVkB2m with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID COMPILED IXVM PIN DIGEST in {pinRelPath}: {e}"
-      return 1
-  let (committedNoAggrC, committedAggrC?) ← match splitOptionalCompiledAggrPin committedNoPinDigest with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoAggrA, committedAggrA?) ← match splitOptionalIxvmAAggrPin committedNoAggrC with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoFrontend, committedFrontendPins) ← match splitOptionalFrontendPins committedNoAggrA with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoFrontend with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoT2, tiling2Pins) ← match splitOptionalTiling2Pins committedNoCompiled with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedNoBindC, committedCompiledBinding?) ← match splitCompiledBindingLine committedNoT2 with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID COMPILED BINDING PIN in {pinRelPath}: {e}"
-      return 1
-  let (committedBody, committedBinding?) ← match splitBindingLine committedNoBindC with
-    | .ok pair => pure pair
-    | .error e =>
-      IO.eprintln s!"INVALID BINDING PIN in {pinRelPath}: {e}"
-      return 1
-  if let some expectedBinding := opts.bindingDigest? then
-    unless committedBinding? == some expectedBinding do
-      IO.eprintln s!"BINDING PIN MISMATCH: {pinRelPath} pins {committedBinding?}, expected {expectedBinding}"
-      return 1
-  if let some expectedCompiledBinding := opts.compiledBindingDigest? then
-    unless committedCompiledBinding? == some expectedCompiledBinding do
-      IO.eprintln s!"COMPILED BINDING PIN MISMATCH: {pinRelPath} pins {committedCompiledBinding?}, expected {expectedCompiledBinding}"
-      return 1
-  if let some derivedCompiled := actualCompiled? then
-    unless compiledPin == derivedCompiled do
-      IO.eprintln s!"COMPILED IXVM PIN MISMATCH: {pinRelPath} pins `{compiledPin.rawLine}`, \
-        derived `{derivedCompiled.rawLine}`"
-      return 1
-  if let some derivedAggrC := actualAggrC? then
-    unless committedAggrC? == some derivedAggrC do
-      IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrC?.map (·.rawLine)}`, \
-        derived `{derivedAggrC.rawLine}`"
-      return 1
-  if let some committedAggrA := committedAggrA? then
-    let some derivedAggrA := actualAggrA?
-      | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-a` produced no `aggregation-a` line"
+    if let some expectedBinding := opts.bindingDigest? then
+      unless committedBinding? == some expectedBinding do
+        IO.eprintln s!"BINDING PIN MISMATCH: {pinRelPath} pins {committedBinding?}, expected {expectedBinding}"
         return 1
-    unless committedAggrA == derivedAggrA do
-      IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrA.rawLine}`, \
+    if let some expectedCompiledBinding := opts.compiledBindingDigest? then
+      unless committedCompiledBinding? == some expectedCompiledBinding do
+        IO.eprintln s!"COMPILED BINDING PIN MISMATCH: {pinRelPath} pins {committedCompiledBinding?}, expected {expectedCompiledBinding}"
+        return 1
+    if let some derivedCompiled := actualCompiled? then
+      unless compiledPin == derivedCompiled do
+        IO.eprintln s!"COMPILED IXVM PIN MISMATCH: {pinRelPath} pins `{compiledPin.rawLine}`, \
+          derived `{derivedCompiled.rawLine}`"
+        return 1
+    if let some derivedAggrC := actualAggrC? then
+      unless committedAggrC? == some derivedAggrC do
+        IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrC?.map (·.rawLine)}`, \
+          derived `{derivedAggrC.rawLine}`"
+        return 1
+    if let some committedAggrA := committedAggrA? then
+      let some derivedAggrA := actualAggrA?
+        | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-a` produced no `aggregation-a` line"
+          return 1
+      unless committedAggrA == derivedAggrA do
+        IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrA.rawLine}`, \
+          derived `{derivedAggrA.rawLine}`"
+        return 1
+    else if let some derivedAggrA := actualAggrA? then
+      IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins no `aggregation-a`, \
         derived `{derivedAggrA.rawLine}`"
       return 1
-  else if let some derivedAggrA := actualAggrA? then
-    IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins no `aggregation-a`, \
-      derived `{derivedAggrA.rawLine}`"
-    return 1
-  if let some derivedPinDigest := actualPinDigest? then
-    unless committedPinDigest? == some derivedPinDigest do
-      IO.eprintln s!"COMPILED IXVM PIN DIGEST MISMATCH: {pinRelPath} pins {committedPinDigest?}, \
-        derived {derivedPinDigest}"
-      return 1
-  for derivedFe in actualFrontendPins.keys do
-    let gotFe := committedFrontendPins.findKey? derivedFe.program
-    unless gotFe == some derivedFe do
-      let gotLine := gotFe.map (·.rawLine)
-      IO.eprintln s!"FRONTEND PIN MISMATCH: {pinRelPath} pins `{gotLine}`, derived `{derivedFe.rawLine}`"
-      return 1
-  for (program, derivedDig) in actualFrontendPins.pinDigests do
-    let gotDig := committedFrontendPins.findPinDigest? program
-    unless gotDig == some derivedDig do
-      IO.eprintln s!"FRONTEND PIN DIGEST MISMATCH: {pinRelPath} pins {gotDig}, \
-        derived {derivedDig} for {program}-pin"
-      return 1
-  for (program, derivedB2m) in actualVkB2m do
-    let gotB2m := (committedVkB2m.find? (·.1 == program)).map (·.2)
-    unless gotB2m == some derivedB2m do
-      IO.eprintln s!"VK-B2M16 PIN MISMATCH for `{program}`: {pinRelPath} pins {gotB2m}, derived {derivedB2m}"
-      return 1
-  unless committedBody == actualBody do
-    IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
-    let diffText := formatLineDiff committedBody actualBody
-    unless diffText.isEmpty do
-      IO.eprintln diffText
-    IO.eprintln ""
-    IO.eprintln "Review the change. If it is intended, update the pins in a separate commit (see Scripts/CheckFormalKeys.lean)."
-    return 1
-  if !tiling2Pins.isEmpty then
-    let outerDir := repoRoot / "tools" / "ep1-tiling2"
-    let manifestPath := outerDir / "manifest.json"
-    unless ← manifestPath.pathExists do
-      IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
-      return 1
-    let manifestText ← IO.FS.readFile manifestPath
-    let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
-      | .ok h => pure h
-      | .error e =>
-        IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+    if let some derivedPinDigest := actualPinDigest? then
+      unless committedPinDigest? == some derivedPinDigest do
+        IO.eprintln s!"COMPILED IXVM PIN DIGEST MISMATCH: {pinRelPath} pins {committedPinDigest?}, \
+          derived {derivedPinDigest}"
         return 1
-    if pinnedHops > 0 then
-      let checkOut ← IO.Process.output {
-        cmd := "lake"
-        args := #["exe", "formal-keys", "--check-tiling2", outerDir.toString]
-        cwd := some repoRoot
-        env
-      }
-      unless checkOut.exitCode == 0 do
-        if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
-        if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
-        IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
-        return checkOut.exitCode
-      match ← Tiling2Derive.checkPins outerDir tiling2Pins with
-      | .ok n =>
-        IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
-      | .error e =>
-        IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
+    for derivedFe in actualFrontendPins.keys do
+      let gotFe := committedFrontendPins.findKey? derivedFe.program
+      unless gotFe == some derivedFe do
+        let gotLine := gotFe.map (·.rawLine)
+        IO.eprintln s!"FRONTEND PIN MISMATCH: {pinRelPath} pins `{gotLine}`, derived `{derivedFe.rawLine}`"
         return 1
+    for (program, derivedDig) in actualFrontendPins.pinDigests do
+      let gotDig := committedFrontendPins.findPinDigest? program
+      unless gotDig == some derivedDig do
+        IO.eprintln s!"FRONTEND PIN DIGEST MISMATCH: {pinRelPath} pins {gotDig}, \
+          derived {derivedDig} for {program}-pin"
+        return 1
+    for (program, derivedB2m) in actualVkB2m do
+      let gotB2m := (committedVkB2m.find? (·.1 == program)).map (·.2)
+      unless gotB2m == some derivedB2m do
+        IO.eprintln s!"VK-B2M16 PIN MISMATCH for `{program}`: {pinRelPath} pins {gotB2m}, derived {derivedB2m}"
+        return 1
+    unless committedBody == actualBody do
+      IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
+      let diffText := formatLineDiff committedBody actualBody
+      unless diffText.isEmpty do
+        IO.eprintln diffText
+      IO.eprintln ""
+      IO.eprintln "Review the change. If it is intended, update the pins in a separate commit (see Scripts/CheckFormalKeys.lean)."
+      return 1
+    if !tiling2Pins.isEmpty then
+      let outerDir := repoRoot / "tools" / "ep1-tiling2"
+      let manifestPath := outerDir / "manifest.json"
+      unless ← manifestPath.pathExists do
+        IO.eprintln s!"TILING2 MANIFEST MISSING: {manifestPath} does not exist"
+        return 1
+      let manifestText ← IO.FS.readFile manifestPath
+      let pinnedHops ← match checkTiling2ManifestConsistency manifestText tiling2Pins with
+        | .ok h => pure h
+        | .error e =>
+          IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+          return 1
+      if pinnedHops > 0 then
+        let checkOut ← IO.Process.output {
+          cmd := if useFk then fk.toString else "lake"
+          args := (if useFk then #[] else #["exe", "formal-keys"]) ++
+            #["--check-tiling2", outerDir.toString]
+          cwd := some repoRoot
+          env
+        }
+        unless checkOut.exitCode == 0 do
+          if !checkOut.stdout.isEmpty then IO.eprint checkOut.stdout
+          if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
+          IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
+          return checkOut.exitCode
+        match ← Tiling2Derive.checkPins outerDir tiling2Pins with
+        | .ok n =>
+          IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
+        | .error e =>
+          IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
+          return 1
 
-  let feSuffix :=
-    if committedFrontendPins.keys.isEmpty then ""
-    else s!" and {committedFrontendPins.keys.size} frontend pin(s)"
-  if tiling2Pins.isEmpty then
-    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin{feSuffix})"
-  else
-    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin, {tiling2Pins.size} lean-tiling2-v1 pin(s){feSuffix})"
-  let pinFileCode ← checkCompiledIxvmPinFile repoRoot env compiledPin committedPinDigest?
-  unless pinFileCode == 0 do
-    return pinFileCode
-  let fePinFileCode ← checkFrontendPinFiles repoRoot committedFrontendPins committedVkB2m
-  unless fePinFileCode == 0 do
-    return fePinFileCode
-  let leanCode ← checkLeanKeys repoRoot env
-  unless leanCode == 0 do
-    return leanCode
-  let ixvmParityCode ← checkCompiledIxvmParity repoRoot env compiledPin committedPinDigest?
-    compiledArtEnv? aiurHostEnv? requireParity
-  unless ixvmParityCode == 0 do
-    return ixvmParityCode
-  if let some aggrAPin := committedAggrA? then
-    let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
-    unless aggrAParityCode == 0 do
-      return aggrAParityCode
-  if let some aggrPin := committedAggrC? then
-    return ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
-      compiledArtEnv? requireParity
-  return 0
+    let feSuffix :=
+      if committedFrontendPins.keys.isEmpty then ""
+      else s!" and {committedFrontendPins.keys.size} frontend pin(s)"
+    if tiling2Pins.isEmpty then
+      IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin{feSuffix})"
+    else
+      IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin, {tiling2Pins.size} lean-tiling2-v1 pin(s){feSuffix})"
+    let pinFileCode ← checkCompiledIxvmPinFile repoRoot env compiledPin committedPinDigest?
+    unless pinFileCode == 0 do
+      return pinFileCode
+    let fePinFileCode ← checkFrontendPinFiles repoRoot committedFrontendPins committedVkB2m
+    unless fePinFileCode == 0 do
+      return fePinFileCode
+    runAllParityChecksParallel repoRoot env exportDir committed pinRelPath
+      compiledPin committedAggrA? committedAggrC? compiledArtEnv? requireParity
+      call1IxvmCPath? wantAggrA (call1WithAggrC && actualAggrC?.isSome && committedAggrC? == actualAggrC?)
 
 end CheckFormalKeys
 

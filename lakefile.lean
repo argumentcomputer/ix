@@ -294,13 +294,20 @@ def rustInputDeps (pkg : Package) (features : Array String) (profile : String)
     manifestJobs := manifestJobs.push (← inputTextFile (pkg.dir / ".cargo" / "config.toml"))
   let manifests := Job.collectArray manifestJobs
   let deps := crates.zipWith (fun _ _ => ()) manifests
+  let leanSysroot := (← getLeanSysroot).toString
   let baseEnvVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
     "IX_CARGO_PROFILE"]
   let envVars := if includeNativeEnv then
       baseEnvVars ++ #["IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
     else baseEnvVars
-  let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
+  -- Normalize `LEAN_SYSROOT` when it equals Lake's own toolchain sysroot so
+  -- `lake build` (unset) and `lake env lake build` (set to toolchain sysroot)
+  -- share the same Rust archive trace.
+  let envVals ← envVars.mapM fun k => do
+    let raw := (← IO.getEnv k).getD ""
+    let v := if k == "LEAN_SYSROOT" && raw == leanSysroot then "" else raw
+    return s!"{k}={v}"
   let envKey := s!"profile={profile};features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
   deps.mapM fun _ => do
@@ -540,7 +547,6 @@ lean_lib Ix where
 lean_exe ix where
   root := `Main
   supportInterpreter := true
-  needs := #[`@/ix_rs_net]
   moreLinkObjs := #[ix_rs_net]
 
 /-- Standalone IxCK certified kernel checker and host admission verifier
@@ -600,6 +606,7 @@ section Tests
 
 lean_lib Tests where
   moreLeanArgs := #["-Dcompiler.extract_closed=false"]
+  moreLeancArgs := #["-O0"]
 
 /-- The certified entry's host cases (`Tests.Ix.Kernel.EntryCaseDefs`), built as a
 library of their own so that suites can import them at run time (some host cases
@@ -640,6 +647,7 @@ identities, so their BLAKE3 archive is also linked. Key construction, key
 comparison and the retained-function checks use their Lean implementations. -/
 lean_lib IxFormalKeyLean where
   roots := #[`Ix.Prover.KeyLean]
+  moreLeancArgs := #["-O0"]
   globs := #[`Ix.Prover.KeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
     `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
     `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,

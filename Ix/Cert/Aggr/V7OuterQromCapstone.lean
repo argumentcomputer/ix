@@ -2,6 +2,7 @@ import Ix.Cert.Aggr.RelativizedQrom
 import Ix.Cert.MultiStark.OuterZkCompiled
 import Ix.Cert.MultiStark.V7PureVerifierSound
 import Ix.Cert.Whir.BoundVerifierSound
+import Ix.Cert.Whir.EnvelopeV2Pins
 import Ix.Cert.V7.Params
 import MultiStark.FixedRootCircuit
 

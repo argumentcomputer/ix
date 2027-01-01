@@ -1,5 +1,5 @@
 import Aiur.Library.Blake2b512Narrow
-import MultiStark.FixedIxvmKey
+import MultiStark.FixedIxvmKeyV7
 import MultiStark.Modules.V7.FixedHopV7Full
 
 /-! # Compile-Time Regression Checks for `FixedHopV7Full` and `Blake2b512Narrow`

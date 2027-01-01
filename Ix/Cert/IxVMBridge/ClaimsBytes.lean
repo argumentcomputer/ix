@@ -1,4 +1,4 @@
-import Ix.Cli.FormalAiur
+import Ix.IxVM.ClaimsBytes
 import Ix.Aggr.Protocol
 import CryptixProofs.CertiFRI.P3.WireRoundTrip
 import CryptixProofs.CertiFRI.P3.Goldilocks
@@ -153,9 +153,9 @@ theorem claimsFor_ixvmClaimsBytes (idx : ℕ) (claim : Ix.Claim) :
     ClaimsFor idx (IxVM.Refinement.packDigest (Address.blake3 (Ix.Claim.ser claim)))
       (Ix.Cli.FormalAiur.ixvmClaimsBytes idx claim) := by
   unfold Ix.Cli.FormalAiur.ixvmClaimsBytes
-  have hpacked : ∀ a : Address, IxVM.ClaimHarness.packedDigestKey a = Aiur.packDigestWords a :=
+  have hpacked : ∀ a : Address, Ix.IxVM.PackedDigest.packedDigestKey a = Aiur.packDigestWords a :=
     fun _ => rfl
-  refine ⟨(Aiur.buildClaim idx (IxVM.ClaimHarness.packedDigestKey
+  refine ⟨(Aiur.buildClaim idx (Ix.IxVM.PackedDigest.packedDigestKey
     (Address.blake3 (Ix.Claim.ser claim))) #[]).map gToGoldilocks, ?_, ?_⟩
   · rw [decodeClaims_serializeClaims]
     · simp

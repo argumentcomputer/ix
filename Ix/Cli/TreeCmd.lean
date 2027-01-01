@@ -3,7 +3,7 @@ public import Cli
 public import Ix.Address
 public import Ix.AssumptionTree
 public import Ix.Common
-public import Ix.IxVM.ClaimHarness
+public import Ix.IxVM.EnvTree
 public import Ix.Ixon
 public import Ix.Store
 public import Ix.Cli.ConstsFile
@@ -18,7 +18,7 @@ tree by `root` in a claim's `--asm` or `check-env` field resolve it with a
 direct `Store.read root` lookup:
 - `ix tree canonical <addrs>`: sorted+padded Merkle tree over a leaf list;
 - `ix tree env <ixe>`: canonical Merkle tree over every logical constant in an
-  `.ixe` environment (`IxVM.ClaimHarness.envCanonicalTree`). -/
+  `.ixe` environment (`Ix.IxVM.EnvTree.envCanonicalTree`). -/
 
 public section
 
@@ -71,7 +71,7 @@ def runTreeEnv (p : Cli.Parsed) : IO UInt32 := do
       | .error e =>
         IO.eprintln s!"error: failed to deserialize {ixePath}: {e}"; return exitError
       | .ok env => pure env
-    let some tree := IxVM.ClaimHarness.envCanonicalTree ixonEnv
+    let some tree := Ix.IxVM.EnvTree.envCanonicalTree ixonEnv
       | IO.eprintln s!"error: {ixePath} has no consts; cannot build env tree"
         return exitError
     let tbytes := Ix.AssumptionTree.ser tree

@@ -1,5 +1,6 @@
 module
 public import Ix.Cert.Whir.EnvelopeV2
+public import Ix.Cert.Whir.EnvelopeV2Pins
 public import Ix.Cli.FormalKeys
 public import Ix.Cli.PureStarkVerifier
 public import Ix.Cli.Options

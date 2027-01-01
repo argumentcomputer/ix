@@ -9,6 +9,8 @@ public import Ix.PrimAddrs
 public import Ix.ClaimContext
 public import Aiur.Ixon
 public import Ix.IxVM.ClaimSeeds
+public import Ix.IxVM.EnvTree
+public import Ix.IxVM.PackedDigest
 
 public section
 
@@ -428,19 +430,11 @@ structure ClaimWitness where
 /-- An `Address` as 16 packed-4-LE-byte field elements over all 64 bytes of `a.hash`:
     the `verify_claim` public-input (and ch-0 key) form, matching `B2M16::pack_digest`
     and `IxVM.Refinement.packDigest`. -/
-@[inline] def packedDigestKey (a : Address) : Array Aiur.G :=
-  let h := a.hash.data
-  (Array.range 16).map fun i =>
-    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
-      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+abbrev packedDigestKey := Ix.IxVM.PackedDigest.packedDigestKey
 
 /-- Legacy 8-word (`v6`, bytes `0..31`) packed-4-LE-byte digest key, retained frozen
     for retired `v6` outer-compression circuits (`IxVM.Refinement.packDigest8`). -/
-@[inline] def packedDigestKey8 (a : Address) : Array Aiur.G :=
-  let h := a.hash.data
-  (Array.range 8).map fun i =>
-    .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
-      + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)
+abbrev packedDigestKey8 := Ix.IxVM.PackedDigest.packedDigestKey8
 
 /-- Look up the `AssumptionTree` at `root` in the caller-supplied
     `trees` map and seed its serialized bytes at key=`root` in
@@ -854,8 +848,7 @@ def buildShardCheckEnvWitness (env : Ixon.Env) (owned : Array Address)
     (`claimableConsts`): the owned tree of a `checkEnv` claim on the whole of
     `env`, which leaves out the unsafe and partial constants and those that use
     an inert axiom, which IxVM refuses. -/
-def envCanonicalTree (env : Ixon.Env) : Option Ix.AssumptionTree :=
-  Ix.AssumptionTree.canonical (claimableConsts env)
+abbrev envCanonicalTree := Ix.IxVM.EnvTree.envCanonicalTree
 
 /-- Subject-only `verify_const` witness. -/
 def buildVerifyConst (env : Ixon.Env) (target : Address) : Except String ClaimWitness := do

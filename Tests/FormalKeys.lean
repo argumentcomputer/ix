@@ -31,6 +31,8 @@ def entryIndex (target : Ix.FormalProver.Target) (system : Ix.FormalProver.Syste
 
 private structure KeysArgs where
   exportDir? : Option String := none
+  alsoExportDir? : Option String := none
+  only : Bool := false
   ixvmCPath? : Option String := none
   withIxvmC : Bool := false
   aggrCPath? : Option String := none
@@ -43,13 +45,15 @@ where
   go (acc : KeysArgs) : List String → Except String KeysArgs
     | [] => .ok acc
     | "--export" :: dir :: rest => go { acc with exportDir? := some dir } rest
+    | "--also-export" :: dir :: rest => go { acc with alsoExportDir? := some dir } rest
+    | "--only" :: rest => go { acc with only := true } rest
     | "--ixvm-c" :: path :: rest => go { acc with ixvmCPath? := some path } rest
     | "--with-ixvm-c" :: rest => go { acc with withIxvmC := true } rest
     | "--aggr-c" :: path :: rest => go { acc with aggrCPath? := some path } rest
     | "--with-aggr-c" :: rest => go { acc with withAggrC := true } rest
     | "--aggr-a" :: path :: rest => go { acc with aggrAPath? := some path } rest
     | "--with-aggr-a" :: rest => go { acc with withAggrA := true } rest
-    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] [--aggr-a <artifact.ixa> | --with-aggr-a] (unexpected: {" ".intercalate other})"
+    | other => .error s!"usage: formal-keys [--export <dir>] [--also-export <dir>] [--only] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] [--aggr-a <artifact.ixa> | --with-aggr-a] (unexpected: {" ".intercalate other})"
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
@@ -115,14 +119,23 @@ def main (args : List String) : IO UInt32 := do
     return 0
   let opts ← IO.ofExcept (parseKeysArgs args)
   let registry ← Ix.FormalProver.Registry.new
-  let targets : Array Ix.FormalProver.Target := #[.ixvm, .aggregation]
+  let selectiveExport := opts.exportDir?.isSome && opts.only
+  let needDefaultIxvm := !selectiveExport || (opts.withAggrA && opts.aggrAPath?.isNone)
+  let needDefaultAggr := !selectiveExport
+  let targets : Array Ix.FormalProver.Target :=
+    (if needDefaultIxvm then #[.ixvm] else #[]) ++
+    (if needDefaultAggr then #[.aggregation] else #[])
   -- Explicitly derive IxVM-A (`forceIxvmA := true`) for the `"ixvm-a"` pin line even
   -- though CLI defaults now select compiled IxVM-C (`ixvm-c`).
-  let resolved ← targetPathsWithPin default targets (forceIxvmA := true)
-  let selected ← (targets.zip resolved).mapM fun (target, path, _) => do
-    let s ← Selected.load registry path
-    checkExecutor target s
-    return s
+  let selected : Array Selected ←
+    if targets.isEmpty then
+      pure #[]
+    else
+      let resolved ← targetPathsWithPin default targets (forceIxvmA := true)
+      (targets.zip resolved).mapM fun (target, path, _) => do
+        let s ← Selected.load registry path
+        checkExecutor target s
+        return s
   let ixvmCSelected? : Option Selected ← match opts.ixvmCPath?, opts.withIxvmC || opts.withAggrC with
     | some path, _ => do
       let s ← Selected.load registry path
@@ -132,7 +145,16 @@ def main (args : List String) : IO UInt32 := do
       let s := { ← Selected.load registry path with compiledPin? := some pin }
       pure (some s)
     | none, false => pure none
-  let aggrCSelected? : Option Selected ← match opts.aggrCPath?, opts.withAggrC with
+  let admCfg : BatchVerifier.Config := {
+    hooks := {
+      fixedIxvmKeyAdmissible? :=
+        some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
+    }
+  }
+  -- Derive / load `aggregation-v7-c` and `aggregation-v7-a` concurrently; `Registry`
+  -- synchronizes per-program slots internally via mutexes.
+  let aggrCTask : Task (Except IO.Error (Option Selected)) ← IO.asTask do
+    match opts.aggrCPath?, opts.withAggrC with
     | some path, _ => do
       let s ← Selected.load registry path
       pure (some s)
@@ -140,16 +162,11 @@ def main (args : List String) : IO UInt32 := do
       let some cs := ixvmCSelected?
         | throw (IO.userError "--with-aggr-c requires an ixvm-c artifact (--ixvm-c or --with-ixvm-c)")
       let cKey ← (← cs.system).key
-      let admCfg : BatchVerifier.Config := {
-        hooks := {
-          fixedIxvmKeyAdmissible? :=
-            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
-        }
-      }
       let s ← fixedIxvmAggregationArtifact default registry cKey (vcfg := admCfg)
       pure (some s)
     | none, false => pure none
-  let aggrASelected? : Option Selected ← match opts.aggrAPath?, opts.withAggrA with
+  let aggrATask : Task (Except IO.Error (Option Selected)) ← IO.asTask do
+    match opts.aggrAPath?, opts.withAggrA with
     | some path, _ => do
       let s ← Selected.load registry path
       pure (some s)
@@ -157,46 +174,86 @@ def main (args : List String) : IO UInt32 := do
       let some (_, ixvmASel) := (targets.zip selected).find? (·.1 == .ixvm)
         | throw (IO.userError "missing ixvm-a program for --with-aggr-a")
       let aKey ← (← ixvmASel.system).key
-      let admCfg : BatchVerifier.Config := {
-        hooks := {
-          fixedIxvmKeyAdmissible? :=
-            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissibleV7OrV6
-        }
-      }
       let s ← fixedIxvmAggregationArtifact default registry aKey (vcfg := admCfg)
       pure (some s)
     | none, false => pure none
+  let aggrCRes ← IO.wait aggrCTask
+  let aggrARes ← IO.wait aggrATask
+  let aggrCSelected? ← match aggrCRes with
+    | .ok v => pure v
+    | .error e => throw e
+  let aggrASelected? ← match aggrARes with
+    | .ok v => pure v
+    | .error e => throw e
   if let some dir := opts.exportDir? then
     IO.FS.createDirAll dir
-    for (target, s) in targets.zip selected do
-      let system ← s.system
-      let name := generatedName target
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
-        (← system.fixedSource)
-      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+    let mut exportItems : Array (String × Selected) := #[]
+    unless selectiveExport do
+      for (target, s) in targets.zip selected do
+        exportItems := exportItems.push (generatedName target, s)
     if let some s := ixvmCSelected? then
-      let system ← s.system
-      let name := FormalKeys.compiledIxvmProgram
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
-        (← system.fixedSource)
-      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+      exportItems := exportItems.push (FormalKeys.compiledIxvmProgram, s)
     if let some s := aggrASelected? then
-      let system ← s.system
-      let name := FormalKeys.ixvmAFixedAggrProgram
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
-        (← system.fixedSource)
-      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+      exportItems := exportItems.push (FormalKeys.ixvmAFixedAggrProgram, s)
     if let some s := aggrCSelected? then
-      let system ← s.system
-      let name := FormalKeys.compiledAggrProgram
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
-      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
-        (← system.fixedSource)
+      exportItems := exportItems.push (FormalKeys.compiledAggrProgram, s)
+    let prepTasks ← exportItems.mapM fun (name, s) =>
+      IO.asTask do
+        let system ← s.system
+        let keyBytes ← system.key
+        let srcBytes ← system.fixedSource
+        return (name, keyBytes, srcBytes)
+    let mut results : Array (Except IO.Error (String × ByteArray × ByteArray)) :=
+      Array.mkEmpty prepTasks.size
+    for t in prepTasks do
+      results := results.push (← IO.wait t)
+    for r in results do
+      let (name, keyBytes, srcBytes) ← match r with
+        | .ok v => pure v
+        | .error e => throw e
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") keyBytes
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin") srcBytes
       IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
     return 0
+  if let some dir := opts.alsoExportDir? then
+    IO.FS.createDirAll dir
+  let mut pinItems : Array (String × String × Ix.FormalProver.Target × Selected × Bool) := #[]
+  for (target, s) in targets.zip selected do
+    let pinProgram := match target with
+      | .ixvm => FormalKeys.ixvmAProgram
+      | .aggregation => FormalKeys.aggrV7Program
+      | _ => generatedName target
+    pinItems := pinItems.push (pinProgram, generatedName target, target, s, true)
+    if target == .ixvm then
+      if let some cs := ixvmCSelected? then
+        pinItems := pinItems.push
+          (FormalKeys.compiledIxvmProgram, FormalKeys.compiledIxvmProgram, .ixvm, cs, false)
+    if target == .aggregation then
+      if let some ags := aggrASelected? then
+        pinItems := pinItems.push
+          (FormalKeys.ixvmAFixedAggrProgram, FormalKeys.ixvmAFixedAggrProgram, .aggregation, ags, false)
+      if let some ags := aggrCSelected? then
+        pinItems := pinItems.push
+          (FormalKeys.compiledAggrProgram, FormalKeys.compiledAggrProgram, .aggregation, ags, false)
+  let alsoExport := opts.alsoExportDir?.isSome
+  let deriveTasks ← pinItems.mapM fun (pinProgram, exportName, target, s, useProgId) =>
+    IO.asTask do
+      let system ← s.system
+      let keyBytes ← system.key
+      let zkKeyBytes ← system.zkKey
+      let entry ← entryIndex target system
+      let identity ←
+        if useProgId then
+          pure (hexOfBytes (← s.program.identity))
+        else
+          pure (FormalKeys.keyDigest (← IO.FS.readBinFile s.path))
+      let srcBytes? ← if alsoExport then some <$> system.fixedSource else pure none
+      return (pinProgram, exportName, identity, keyBytes, zkKeyBytes, entry, srcBytes?)
+  let mut derivedResults :
+      Array (Except IO.Error (String × String × String × ByteArray × ByteArray × Option Nat × Option ByteArray)) :=
+    Array.mkEmpty deriveTasks.size
+  for t in deriveTasks do
+    derivedResults := derivedResults.push (← IO.wait t)
   let mut pins : Array FormalKeys.Pin := #[]
   let mut extraB2m : Array String := #[]
   let pushV7AuxB2m (prog : String) (vkBytes zkVkBytes : ByteArray)
@@ -210,67 +267,22 @@ def main (args : List String) : IO UInt32 := do
       |>.push s!"vk-b2m16 {prog}-vk64 {vk64}"
       |>.push s!"vk-b2m16 {prog}-zk-vk64 {zkVk64}"
       |>.push s!"vk-b2m16 {prog}-zk {zkFull}"
-  for (target, s) in targets.zip selected do
-    let system ← s.system
-    let keyBytes ← system.key
-    let zkKeyBytes ← system.zkKey
-    let entry ← entryIndex target system
-    let pinProgram := match target with
-      | .ixvm => FormalKeys.ixvmAProgram
-      | .aggregation => FormalKeys.aggrV7Program
-      | _ => generatedName target
+  for r in derivedResults do
+    let (pinProgram, exportName, identity, keyBytes, zkKeyBytes, entry, srcBytes?) ← match r with
+      | .ok v => pure v
+      | .error e => throw e
+    if let some dir := opts.alsoExportDir? then
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{exportName}.rust.key.bin") keyBytes
+      if let some srcBytes := srcBytes? then
+        IO.FS.writeBinFile (System.FilePath.mk dir / s!"{exportName}.rust.source.bin") srcBytes
     pins := pins.push {
       program := pinProgram
-      identity := hexOfBytes (← s.program.identity)
+      identity
       key := FormalKeys.keyDigest keyBytes
       entry
       keyB2m16 := some (FormalKeys.keyDigestB2m16 keyBytes)
     }
     extraB2m ← pushV7AuxB2m pinProgram keyBytes zkKeyBytes extraB2m
-    if target == .ixvm then
-      if let some cs := ixvmCSelected? then
-        let cSystem ← cs.system
-        let cKeyBytes ← cSystem.key
-        let cZkKeyBytes ← cSystem.zkKey
-        let cEntry ← entryIndex .ixvm cSystem
-        let rawBytes ← IO.FS.readBinFile cs.path
-        pins := pins.push {
-          program := FormalKeys.compiledIxvmProgram
-          identity := FormalKeys.keyDigest rawBytes
-          key := FormalKeys.keyDigest cKeyBytes
-          entry := cEntry
-          keyB2m16 := some (FormalKeys.keyDigestB2m16 cKeyBytes)
-        }
-        extraB2m ← pushV7AuxB2m FormalKeys.compiledIxvmProgram cKeyBytes cZkKeyBytes extraB2m
-    if target == .aggregation then
-      if let some ags := aggrASelected? then
-        let aSystem ← ags.system
-        let aKeyBytes ← aSystem.key
-        let aZkKeyBytes ← aSystem.zkKey
-        let aEntry ← entryIndex .aggregation aSystem
-        let rawBytes ← IO.FS.readBinFile ags.path
-        pins := pins.push {
-          program := FormalKeys.ixvmAFixedAggrProgram
-          identity := FormalKeys.keyDigest rawBytes
-          key := FormalKeys.keyDigest aKeyBytes
-          entry := aEntry
-          keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
-        }
-        extraB2m ← pushV7AuxB2m FormalKeys.ixvmAFixedAggrProgram aKeyBytes aZkKeyBytes extraB2m
-      if let some ags := aggrCSelected? then
-        let aSystem ← ags.system
-        let aKeyBytes ← aSystem.key
-        let aZkKeyBytes ← aSystem.zkKey
-        let aEntry ← entryIndex .aggregation aSystem
-        let rawBytes ← IO.FS.readBinFile ags.path
-        pins := pins.push {
-          program := FormalKeys.compiledAggrProgram
-          identity := FormalKeys.keyDigest rawBytes
-          key := FormalKeys.keyDigest aKeyBytes
-          entry := aEntry
-          keyB2m16 := some (FormalKeys.keyDigestB2m16 aKeyBytes)
-        }
-        extraB2m ← pushV7AuxB2m FormalKeys.compiledAggrProgram aKeyBytes aZkKeyBytes extraB2m
   let auxBlock :=
     if extraB2m.isEmpty then "" else "\n".intercalate extraB2m.toList ++ "\n"
   IO.print (FormalKeys.render pins "" ++ auxBlock)

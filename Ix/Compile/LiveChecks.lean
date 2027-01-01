@@ -14,8 +14,7 @@ public import Ix.Address.Admission
 public import Ix.GraphM
 public import Ix.KernelCheck.CachedEntryAnon
 public import IxCK.Kernel.Admission
-public import IxCK.Kernel.Verify.Cached.Reference
-public import IxCK.Kernel.Verify.Frontend.InModelProjRec
+public import IxCK.Kernel.Verify.Rename.Basic
 
 public section
 
@@ -1315,11 +1314,33 @@ private theorem role_byLeanName_spec (n : Ix.Kernel.Name) :
   mS.toList.all (fun p => Ix.LeanIngress.Key.goodB noId p.1 && ok p.2 && mA[p.1.map eraseId]? == some (erase p.2)) &&
     mA.toList.all (fun q => mS.toList.any fun p => p.1.map eraseId == q.1)
 
+@[expose] def indTypeRecMapKeys {md md' : Mode} (f : md.Id → md'.Id)
+    (t : Ix.Kernel.Frontend.InModel.IndTypeRec md) : Ix.Kernel.Frontend.InModel.IndTypeRec md' :=
+  ⟨t.cv.mapKeys f, t.nP, t.nIdx, t.ctors.map (Key.map f), t.isRec, t.isReflexive, t.numNested⟩
+
+@[expose] def indCtorRecMapKeys {md md' : Mode} (f : md.Id → md'.Id)
+    (c : Ix.Kernel.Frontend.InModel.IndCtorRec md) : Ix.Kernel.Frontend.InModel.IndCtorRec md' :=
+  ⟨c.cv.mapKeys f, c.nP, c.nF⟩
+
+@[expose] def indRecRecMapKeys {md md' : Mode} (f : md.Id → md'.Id)
+    (r : Ix.Kernel.Frontend.InModel.IndRecRec md) : Ix.Kernel.Frontend.InModel.IndRecRec md' :=
+  ⟨r.cv.mapKeys f, r.nP, r.nM, r.nm, r.nI, r.rules.map (RecRule.mapKeys f)⟩
+
+@[expose] def blockRecMapKeys {md md' : Mode} (f : md.Id → md'.Id)
+    (b : Ix.Kernel.Frontend.InModel.BlockRec md) : Ix.Kernel.Frontend.InModel.BlockRec md' :=
+  ⟨b.types.map (indTypeRecMapKeys f), b.ctors.map (indCtorRecMapKeys f),
+   b.recs.map (indRecRecMapKeys f)⟩
+
+@[expose] def projRecOwnerMapKeys {md md' : Mode} (f : md.Id → md'.Id)
+    (o : Ix.Kernel.Frontend.ProjRecOwner md) : Ix.Kernel.Frontend.ProjRecOwner md' :=
+  ⟨o.T.map f, o.lps, o.nP, o.ctor.map f, o.nF, o.recName.map f, o.recLps, o.recType.mapKeys f,
+   o.numMotives, o.numMinors⟩
+
 @[expose] def stateAgreeB (stS : State .source) (stA : State .anon) : Bool :=
   fieldAgreeB stS.constTypes stA.constTypes (fun v => exprOk v.2) (fun v => (v.1, v.2.mapKeys eraseId)) &&
     fieldAgreeB stS.heights stA.heights (fun _ => true) id &&
-    fieldAgreeB stS.indBlocks stA.indBlocks blockOk (Ix.Kernel.Frontend.InModel.BlockRec.mapKeys eraseId) &&
-    fieldAgreeB stS.projOwners stA.projOwners ownerOk (Ix.Kernel.Frontend.ProjRecOwner.mapKeys eraseId) &&
+    fieldAgreeB stS.indBlocks stA.indBlocks blockOk (blockRecMapKeys eraseId) &&
+    fieldAgreeB stS.projOwners stA.projOwners ownerOk (projRecOwnerMapKeys eraseId) &&
     fieldAgreeB stS.projLevels stA.projLevels (fun _ => true) id &&
     fieldAgreeB stS.defValues stA.defValues (fun v => exprOk v.2) (fun v => (v.1, v.2.mapKeys eraseId))
 

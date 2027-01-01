@@ -19,7 +19,7 @@ Concise working rules and invariants for contributors and coding agents.
 Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and `IxCC`'s `check-build-graph`):
 - **IxCC** depends only on `IxCK` (100 pinned files + proof-only closure) and `Blake3.Pure`; it must never import `Ix.*`, `Blake3.Rust`, or `Blake3.C`.
 - **IxVM-A** must never import `IxCC*`; **CLI** must never import `IxVM_A` proof internals.
-- **Root `lakefile.lean`** owns `Aiur`, `IxVM_A`, `MultiStark`, `IxCK`, and `Ix`: always invoke `lake env lean` / `lake build` from the **repo root** for those packages (never `lake -d MultiStark`, which clones duplicate dependencies). Use `lake -d IxCC` for `IxCC` and `lake -d IxCCAiur` for `IxCCAiur`.
+- **Root `lakefile.lean`** owns `Aiur`, `IxVM_A`, `MultiStark`, `IxCK`, `Cryptix`, `CryptixProofs`, and `Ix`: always invoke `lake env lean` / `lake build` from the **repo root** for those packages (never `lake -d MultiStark` or `lake -d ../Cryptix/Proofs`, which clones duplicate dependencies; e.g., `lake build CryptixProofs.<Module>` from the repo root). Use `lake -d IxCC` for `IxCC` and `lake -d IxCCAiur` for `IxCCAiur`.
 
 ### IxCC package rules
 

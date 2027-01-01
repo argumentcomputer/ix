@@ -310,6 +310,28 @@ def keyCircuitsOf (ofBase : G → Goldilocks) (logBlowup extDegree : Nat)
     (inputs : List (CircuitInput G)) : Except String (List KeyCircuit) :=
   inputs.mapM fun inp => keyCircuitOf ofBase inp (lowerInput logBlowup extDegree inp)
 
+/-- Parallel variant of `keyCircuitsOf` using `Task.spawn` in heaviest-first (LPT) order so
+large circuits start immediately across worker threads, returning circuits in the exact
+input order with identical error semantics to `keyCircuitsOf`. -/
+def keyCircuitsOfPar (ofBase : G → Goldilocks) (logBlowup extDegree : Nat)
+    (inputs : List (CircuitInput G)) : Except String (List KeyCircuit) := do
+  let arr := inputs.toArray
+  let n := arr.size
+  let weights := arr.map fun inp => inp.constraints.length + inp.lookups.length
+  let order := (Array.range n).qsort fun i j => weights.getD i 0 > weights.getD j 0
+  let mut tasks : Array (Option (Task (Except String KeyCircuit))) := Array.replicate n none
+  for idx in order do
+    if let some inp := arr[idx]? then
+      let t := Task.spawn (prio := .default) fun _ =>
+        keyCircuitOf ofBase inp (lowerInput logBlowup extDegree inp)
+      tasks := tasks.setIfInBounds idx (some t)
+  let mut out : Array KeyCircuit := Array.mkEmpty n
+  for i in [:n] do
+    match tasks.getD i none with
+    | some t => out := out.push (← t.get)
+    | none => throw "internal keyCircuitsOfPar task missing"
+  return out.toList
+
 end Compiler
 
 end Ix.Cert.MultiStark.KeyGraph

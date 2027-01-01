@@ -3,8 +3,8 @@ import Aiur.Library.Blake2b512Narrow
 import Aiur.Artifact
 import Aiur.Trace.Export
 import Cryptix.B2M16
-import MultiStark.Program
-import MultiStark.FixedIxvmKey
+import MultiStark.ProgramV7
+import MultiStark.FixedIxvmKeyV7
 import MultiStark.Modules.V7.FixedIxvmKeyV7
 import MultiStark.Modules.V7.AggregateV7Package
 

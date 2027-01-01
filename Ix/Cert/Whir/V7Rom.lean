@@ -1,4 +1,5 @@
 import Ix.Cert.Whir.V7ClaimLink
+import Cryptix.CertiWHIR.Hop3Pins
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3First
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase1ParseCore
 

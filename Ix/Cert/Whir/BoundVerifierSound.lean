@@ -1,4 +1,5 @@
 import Ix.Cert.Whir.BoundVerifier
+import Ix.Cert.Whir.EnvelopeV2Pins
 import CryptixProofs.CertiWHIR.P3.WhirExt5Sound
 import CryptixProofs.CertiWHIR.Exec.TraceExtract
 import CryptixProofs.CertiWHIR.Exec.WhirVerScheduleSound

@@ -41,9 +41,6 @@ fn main() {
   let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../.lake/build/formal-generated");
   let native_dir = directory.join("native");
-  if native_dir.is_dir() {
-    println!("cargo:rerun-if-changed={}", native_dir.display());
-  }
   for name in ["ixvm"] {
     let path = native_dir.join(format!("{name}.rs"));
     println!("cargo:rerun-if-changed={}", path.display());

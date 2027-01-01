@@ -91,6 +91,7 @@ leanOptions = { warningAsError = true }
 name = "IxCCAiurTests"
 roots = ["IxCCAiurTests"]
 globs = ["IxCCAiurTests.+"]
+moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 
 [[lean_exe]]
