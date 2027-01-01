@@ -90,7 +90,7 @@ leanOptions = { warningAsError = true }
 [[lean_lib]]
 name = "IxCCAiurTests"
 roots = ["IxCCAiurTests"]
-globs = ["IxCCAiurTests.+"]
+globs = ["IxCCAiurTests", "IxCCAiurTests.+"]
 moreLeancArgs = ["-O0"]
 leanOptions = { warningAsError = true }
 

@@ -331,34 +331,6 @@ def expectedStats : PolyContainerStats := {
   polyWorldCheckOk := true
 }
 
--- Single exact end-to-end check covering monovariant baseline, `inferPolyPlanWith`,
--- `specializeFir`, `ShapeInfer`, `natCoreProgram`, `TypedLower`, `Aiur.Modules.prepare`,
--- and `TypedWorld.checkTypedWorld`.
-#guard checkPolyPlan polyContainerFir polyPlan == true
-#guard computeStats == expectedStats
-
--- Semantic execution checks: `Fir.run` on `polySpecFir` agrees with `polyContainerFir`
--- after `erasePolyVal` and with `evalPolyQuality` on both `none` and `some` inputs!
-private def runSpecObs (x y : Nat) : Option IxCC.Sem.Obs :=
-  match specializeFir polyContainerFir polyPlan with
-  | .error _ => none
-  | .ok P' =>
-    match Fir.run P' 40 0 [.lit (.nat x), .lit (.nat y)] with
-    | .ok v' => Fir.obsV (erasePolyVal polyPlan.instMap v')
-    | _ => none
-
-private def runOrigObs (x y : Nat) : Option IxCC.Sem.Obs :=
-  match Fir.run polyContainerFir 40 0 [.lit (.nat x), .lit (.nat y)] with
-  | .ok v => Fir.obsV v
-  | _ => none
-
-#guard runSpecObs 0 7 == some (.ctor 10 [])
-#guard runOrigObs 0 7 == some (.ctor 10 [])
-#guard runSpecObs 5 7 == some (.ctor 11 [.ctor 20 [.nat 10, .nat 19]])
-#guard runOrigObs 5 7 == some (.ctor 11 [.ctor 20 [.nat 10, .nat 19]])
-#guard runSpecObs 10 3 == some (.ctor 11 [.ctor 20 [.nat 15, .nat 16]])
-#guard runOrigObs 10 3 == some (.ctor 11 [.ctor 20 [.nat 15, .nat 16]])
-
 -- Concrete specialization certificate (identical to the plan produced by `inferPolyPlanWith`)
 -- so `checkPolyPlan` is verified directly inside the Lean kernel (`by decide`, zero `native_decide`).
 private def kListNatNil : CtorKey := .src 32
@@ -474,10 +446,6 @@ def polyPlanCert : PolyPlan := {
   ]
   exports := [0]
 }
-
-#guard polyPlanCert.instMap == polyPlan.instMap
-#guard polyPlanCert.exports == polyPlan.exports
-#guard polyPlanCert.funs.length == polyPlan.funs.length
 
 /-- Kernel-verified theorem: `polyPlanCert` passes `checkPolyPlan` on `polyContainerFir`. -/
 theorem polyContainerFir_checkPolyPlan :

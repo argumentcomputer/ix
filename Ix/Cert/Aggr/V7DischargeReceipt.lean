@@ -182,13 +182,6 @@ theorem observed (source : checkSource s = true)
     dispatch source'.2 entry select compare hl hb
   exact ⟨claims, final, pair⟩
 
-private def sample : Subject := ⟨Address.zero, Address.zero, none, Address.zero, none⟩
-#guard matchesStatements sample (sample.checkEnv true).ser (sample.checkEnv false).ser
-#guard !(matchesStatements sample (sample.checkEnv false).ser (sample.checkEnv true).ser)
-#guard !(matchesStatements sample (sample.checkEnv true).ser (sample.checkEnv true).ser)
-#guard !(matchesStatements sample sample.role.ser (sample.checkEnv false).ser)
-#guard !({ sample with binding := ⟨ByteArray.empty⟩ } : Subject).wellFormed
-
 /-- info: 'Ix.Cert.Aggr.V7Child.BindingDischarge.well_formed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms well_formed

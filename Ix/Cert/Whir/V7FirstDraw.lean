@@ -121,8 +121,8 @@ theorem draw {sys : System Goldilocks Digest64} {vkMeta : V7VkDigestMeta}
     exact .inr ⟨next,x,f,u,sample,installed,hf,hu,pu,sp,value,word.sampled sample,ctr,cost,app,ru⟩
   · exact .inl failed
 
-/-- Recover the complete authenticated preamble with an explicit wire
-discrepancy or the exact original wire, and the result of the first draw
+/-- Recover the complete authenticated preamble with a collision on distinct
+claim encodings or the exact original wire, and the result of the first draw
 on the same accepting tape. -/
 def Reached (prog : Array VmInstr) (key claim : Digest64)
     (wire : ByteArray) (row : Array Goldilocks) : Prop :=
@@ -144,7 +144,7 @@ def Reached (prog : Array VmInstr) (key claim : Digest64)
 theorem reached {wire : ByteArray} {row : Array Goldilocks}
     (ok : check prog = true) (input : V7Rom.Observed prog key claim wire row) :
     Reached prog key claim wire row := by
-  obtain ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,tables,_,auth,dig,iv,cv,vk,stack,state,bound,link,cont⟩ :=
+  obtain ⟨_,t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,_,tables,_,auth,dig,iv,cv,vk,stack,state,bound,link,cont⟩ :=
     input
   exact ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,tables,auth,dig,iv,cv,vk,link,cont,
     draw ok pc stack tables state bound cont⟩

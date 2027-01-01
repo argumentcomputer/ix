@@ -1,15 +1,5 @@
 import LSpec
-import IxCCAiurTests.Groth16X86Tests
-import IxCCAiurTests.PairingPureTests
-import IxCCAiurTests.CompressWrapPureTests
-import IxCCAiurTests.KzgTests
-import IxCCAiurTests.StarkAndAggrTests
-import IxCCAiurTests.LowerAndIntrinsicsTests
-import IxCCAiurTests.IxVMGuardsTests
-import IxCCAiurTests.CompilerPassTests
-import IxCCAiurTests.PlonkVerifierTests
-import IxCCAiurTests.ExamplesTests
-import IxCCAiurTests.DriverAndBuildGuardsTests
+import IxCCAiurTests
 
 /-! # Compiled `ixcc-aiur-tests` LSpec Executable
 
@@ -26,6 +16,7 @@ def main (args : List String) : IO UInt32 :=
     IxCCAiurTests.LowerAndIntrinsicsTests.suite
     IxCCAiurTests.IxVMGuardsTests.suite
     IxCCAiurTests.CompilerPassTests.suite
+    IxCCAiurTests.BackendGuardsTests.suite
     IxCCAiurTests.PlonkVerifierTests.suite
     IxCCAiurTests.ExamplesTests.suite
     IxCCAiurTests.DriverAndBuildGuardsTests.suite)) args

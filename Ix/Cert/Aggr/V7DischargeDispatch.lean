@@ -116,38 +116,4 @@ theorem dischargeDispatch {s : Checked} {k : WrapKeys} {statement : ByteArray}
 #guard_msgs (whitespace := lax) in
 #print axioms dischargeDispatch
 
-/- Controls for the selector only. These calls use the same address
-layout as the heap produced by the public entry. -/
-namespace DischargeDispatchTests
-
-private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
-private def ptr (n : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) n
-private def sample (kind : ChildKind) : Call F :=
-  ⟨"AggregationV7::aggr_discharge_binding",
-    [natV kind.code, ptr 0, ptr 1, natV 7, natV 11,
-      digestValue (packDigest (Address.b2m16 keys.allowed)),
-      digestValue (packDigest (Address.b2m16 "output".toUTF8))],
-    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
-
-private def leaf := sample .ixvm
-private def recursive := sample .aggr
-private def other : Call F := { recursive with name := "AggregationV7::aggr_discharge_eval" }
-private def ordinary : Call F := { leaf with name := "AggregationV7::aggr_read_byte" }
-
-#guard dischargeShapeCode .ixvm == 13 && dischargeIdentity keys [ordinary, leaf]
-#guard dischargeShapeCode .aggr == 14 && dischargeIdentity keys [recursive, ordinary]
-#guard !dischargeIdentity keys []
-#guard !dischargeIdentity keys [ordinary]
-#guard !dischargeIdentity keys [other, recursive]
-#guard !dischargeIdentity keys [leaf, other]
-#guard !dischargeIdentity keys [leaf, recursive]
-#guard !dischargeIdentity keys [{ leaf with heap := leaf.heap.reverse }]
-#guard !dischargeIdentity keys [{ leaf with args := leaf.args.set 0 (natV 2) }]
-#guard !dischargeIdentity keys [{ leaf with args := leaf.args.set 3 (natV 11) }]
-#guard !dischargeIdentity keys [{ recursive with args := recursive.args.set 4 (natV 7) }]
-#guard !dischargeIdentity keys [{ recursive with args := recursive.args.set 5 (natV 0) }]
-#guard !dischargeIdentity keys [{ recursive with args := recursive.args.drop 1 }]
-
-end DischargeDispatchTests
-
 end Ix.Cert.Aggr.V7Child

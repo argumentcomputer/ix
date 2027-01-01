@@ -117,10 +117,15 @@ def addChecked (what : MessageData) (thmName : Name) (stmt proof : Expr) : TM Un
     try Meta.check proof catch ex => failC "typecheck" m!"{what}: {ex.toMessageData}"
   -- synchronously: with `Elab.async` the kernel's verdict on a theorem arrives later as a
   -- message, after the theorem has been reported and cited
+  -- On kernel rejection Lean may insert an axiom for error recovery. The slice
+  -- continues after reporting the error, so keep only the pre-attempt environment.
+  let env ← getEnv
   try
     withOptions (fun o => o.setBool `Elab.async false) do
       addDecl (.thmDecl { name := thmName, levelParams := [], type := stmt, value := proof })
-  catch ex => failC "typecheck" m!"{what}: {ex.toMessageData}"
+  catch ex =>
+    setEnv env
+    failC "typecheck" m!"{what}: {ex.toMessageData}"
 
 /-- Run a phase; report it when it takes 200 ms or more. -/
 def timed {α : Type} (label : String) (x : TM α) : TM α := do
@@ -1639,6 +1644,17 @@ def synthCases (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
     for j in [0:subgoals.size] do
       let some sg := subgoals[j]? | continue
       let (he, gj) ← sg.mvarId.intro `ixhe
+      -- Lean 4.37 compiles literal patterns through `dite` and `Bool.casesOn`.
+      -- Recover the positive branch's equality for `provePre`, including when the
+      -- literal occurs inside a constructor. Use the original decision instance.
+      let gj ← gj.withContext do
+        let some (_, d, b) := (← instantiateMVars (← he.getType)).eq? | return gj
+        unless d.isAppOfArity ``Decidable.decide 2 && b.isConstOf ``Bool.true do return gj
+        let p := d.getArg! 0
+        unless p.isAppOfArity ``Eq 3 do return gj
+        let hp := mkApp3 (mkConst ``of_decide_eq_true) p d.appArg! (mkFVar he)
+        let (_, gj') ← (← gj.assert `ixdec p hp).intro1P
+        return gj'
       let some gj ← processEq gj he | continue
       let (hm, gj) ← gj.intro `ixhm
       let some ctorName := sg.ctorName | failC "meta" "no constructor name"
@@ -4007,13 +4023,19 @@ elab "ixcc_uses " ns:ident t:ident : command => do
 open Lean.Elab.Command in
 /-- `ixcc_axioms NS`: one guard on the axioms of every theorem of the slice `NS` (the generated
 `NS.sat.*` and the primitives' `NS.hand.*`): an error if any depends on an axiom other than
-`propext`, `Classical.choice`, `Quot.sound`; otherwise the count and the axioms used. -/
+`propext`, `Classical.choice`, `Quot.sound` or the slice declares an axiom of its own. -/
 elab "ixcc_axioms " ns:ident : command => do
-  let env ← getEnv
+  let env := (← getEnv).toKernelEnv
   let pre1 := ns.getId ++ `sat
   let pre2 := ns.getId ++ `hand
-  let roots : Array Name := env.constants.fold (init := #[]) fun acc n ci =>
-    if (pre1.isPrefixOf n || pre2.isPrefixOf n) && (ci matches .thmInfo _) then acc.push n else acc
+  let (roots, declared) := env.constants.fold (init := ((#[] : Array Name), (#[] : Array Name)))
+      fun (ts, axs) n ci =>
+        if ns.getId.isPrefixOf n && (ci matches .axiomInfo _) then (ts, axs.push n)
+        else if (pre1.isPrefixOf n || pre2.isPrefixOf n) && (ci matches .thmInfo _) then
+          (ts.push n, axs)
+        else (ts, axs)
+  unless declared.isEmpty do
+    throwError "ixcc_axioms {ns.getId}: declared axioms {declared.qsort Name.lt}"
   -- every constant the theorems depend on, each visited once
   let mut visited : NameSet := {}
   let mut found : Array Name := #[]

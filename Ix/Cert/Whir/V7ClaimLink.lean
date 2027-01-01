@@ -53,6 +53,18 @@ private theorem digest_eq (rows : Array (Array Goldilocks)) :
     v7ClaimDigest64 rows =
       (Blake2bDomain.v7Claim.hashBytes (encodeClaims rows)).toBytes := rfl
 
+/-- The authenticated bytes are the full host wire, for any number of
+rows, unless distinct framed inputs produced the same digest. -/
+theorem full_wire_binding {wire : ByteArray} {expected rows : Array (Array Goldilocks)}
+    (read : decodeClaims wire = some expected)
+    (eq : v7ClaimDigest64 rows = v7ClaimDigest64 expected) :
+    (encodeClaims rows ≠ wire ∧ Blake2bDomain.v7Claim.hashBytes (encodeClaims rows) =
+      Blake2bDomain.v7Claim.hashBytes wire) ∨ wire = encodeClaims rows := by
+  rw [encodeClaims_of_decodeClaims read]
+  by_cases same : encodeClaims rows = encodeClaims expected
+  · exact .inr same.symm
+  · exact .inl ⟨same, Cryptix.CertiFRI.P3.digest64_toBytes_injective eq⟩
+
 private theorem uLEAux_lt : ∀ (k : Nat) (bs : List UInt8) (n : Nat) (rest : List UInt8),
     uLEAux k bs = some (n, rest) → n < 256 ^ k
   | 0, _, n, _, h => by
@@ -473,6 +485,10 @@ theorem hop3_qrom_wire {vk wire env hop3Env : ByteArray} {hdr : WhirEnvelopeHead
   have e := Cryptix.CertiBlake2b.Digest64.toBytes_ofBytes? hclaim
   exact .inr (.inr ⟨sys, vkMeta, pb, auth, core,
     wire_eq_or_mismatch hrow ((core_digest core).trans e)⟩)
+
+/-- info: 'Ix.Cert.Whir.V7ClaimLink.full_wire_binding' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms full_wire_binding
 
 /-- info: 'Ix.Cert.Whir.V7ClaimLink.wire_eq_or_mismatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -2,6 +2,7 @@ import Lean
 import IxCC.Tools.Check
 import IxCCTests.Corpus.Manifest
 import IxCC.Src.Word
+import IxCCTests.Scripts.SyntheticDiagnostic
 
 /-! Generator for `fixtures/ixon-v4/src-tables.tsv`.
 
@@ -94,15 +95,12 @@ structure RootsFixture where
   /-- Constants compiled into the closure beside the roots, which the sidecar does not name. -/
   seeds : List Name := []
 
-/-- The admission-diagnostics fixtures `fixtures/ixon-v4/src-diag/`, from one
-source: the root that uses `sorry` alone (`sorry.ixe`; the certified kernel
-declines a whole artifact that holds a `sorryAx` use), and the other five
-together (`diag.ixe`). -/
+/-- The five ordinary diagnostics share `diag.ixe`. The synthetic refusal
+control and both strict producer refusals are checked separately below. -/
 def diagFixtures : List RootsFixture :=
   [{ source := "Diag.lean", stem := "diag"
      roots := [`SrcDiag.rootPartial, `SrcDiag.rootMixHash, `SrcDiag.rootFloat,
-       `SrcDiag.rootClassical, `SrcDiag.rootOpaqueId] },
-   { source := "Diag.lean", stem := "sorry", roots := [`SrcDiag.rootSorry] }]
+       `SrcDiag.rootClassical, `SrcDiag.rootOpaqueId] }]
 
 /-- The sort-polymorphism fixture `fixtures/ixon-v4/src-sortpoly/` (level-exact
 relevance, D18). -/
@@ -237,8 +235,13 @@ def main (args : List String) : IO Unit := do
       ("--erased-blocks", [erasedBlocksFixture])] do
     if let some dir := optional options flag then
       let some ix := optional options "--ix" | throw (IO.userError "missing --ix")
+      if flag == "--diagnostics" then
+        IxCCTests.SyntheticDiagnostic.checkProducer ix dir
       for fx in fxs do
         rootsFixture fx ix (option options "--work" "plans/src-tables") dir
+      if flag == "--diagnostics" then
+        let control ← IxCCTests.SyntheticDiagnostic.makeControl ix dir
+        IxCCTests.SyntheticDiagnostic.writeControl dir control
       return
   let some ix := optional options "--ix" | throw (IO.userError "missing --ix")
   let work : System.FilePath := option options "--work" "plans/src-tables"

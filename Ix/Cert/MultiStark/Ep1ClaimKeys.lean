@@ -4,16 +4,15 @@ import FormalTiling2Keys
 import Ix.Cert.MultiStark.Ep1Claim
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinned
 
-/-! # Compile-Time Pin Gate for `Ep1Claim` (`Ix.Cert.MultiStark.Ep1ClaimKeys`)
+/-! # Historical EP1 bundle and key checks
 
-Ties the compiled-in constants of `Ix.Cert.MultiStark.Ep1Claim` (`pinnedIxvmCVkDigest`,
-`pinnedIxvmCEntry`, `pinnedAggrCVkDigest`, `pinnedAggrCEntry`, `ep1Allowed`, and the 3 predecessor
-hop pins `ep1Tiling2HopPins` + terminal claim template `ep1Tiling2TerminalSpec`) to the committed
-files `tools/formal-aiur.keys` (`FormalAiurKeys`), `tools/ep1-tiling2/outer-meta.json`, and
-`tools/ep1-tiling2/manifest.json` (`FormalTiling2Keys`) at Lean build time via `#guard`.
-
-Any circuit or 4-hop bundle rotation that changes `ixvm-c`, `aggregation-c`, `outer-meta.json`,
-or `manifest.json`'s `meta_blake3` without updating `Ep1Claim.lean` fails here at compile time. -/
+The retired v6 EP1 circuit used ixvm-c and aggregation-c. Its inner key
+comparison is exercised on the original records in Tests/Fixtures/ep1-v6-inner.keys.
+The live v7 manifest has a different protocol and entry names. The compiled
+formal guards also check the active WHIR digest mapping and verify rejection of
+the live table by this historical checker. CheckFormalKeys independently compares
+the release table with the actual compiled artifacts.
+-/
 
 set_option autoImplicit false
 
@@ -59,7 +58,7 @@ def parseProgramVkB2m16Pin (keysText program : String) : Option String :=
   | _ => none
 
 /-- Check that `Ep1Claim`'s compiled-in inner key pins (both 32 B BLAKE3 for outer v6 and
-64 B `B2M16` for 144 B `ep1Allowed`) match `keysText` (`tools/formal-aiur.keys`). -/
+64 B `B2M16` for the 144 B `ep1Allowed`) match a historical v6 table. -/
 def checkInnerKeyPins (keysText : String) : Bool :=
   match parseProgramKeyPin keysText "ixvm-c",
         parseProgramKeyPin keysText "aggregation-c",

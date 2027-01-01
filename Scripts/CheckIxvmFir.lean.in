@@ -19,6 +19,7 @@ blob is present; metadata+bindings-only mode without `.vk` does not claim full
 open IxCC.AiurBackend
 open IxCC.AiurBackend.StreamBindings
 
+example : ShippedLinkGate.compression.blake2bRounds = 6 := rfl
 example : shipped29B2M16Bindings.length = 29 := by rfl
 example : shipped29B2M16Symbols.length = 29 := by rfl
 example : ∀ s ∈ shipped29B2M16Symbols, s.toList.take 7 ≠ "blake3.".toList := by decide
@@ -52,6 +53,16 @@ example : CertifiedBuild.certifiedBindingCanonicalAddressHex? .bytesDigestWordsE
 example : bind_ixvm_bytes_pack16_mod_arity = 16 := by rfl
 example : CertifiedBuild.certifiedBindingCanonicalAddressHex? .bytesPack16Mod =
     some bind_ixvm_bytes_pack16_mod_addr := by rfl
+
+-- Check the linked FIR expression itself, including all four output words.
+example : (Pack16.checkedResult bind_ixvm_bytes_pack16_mod).isSome = true := by
+  decide +kernel
+example : (Pack16.checkedResult
+    (.bind 16 (.prim .natMod [.var 0, .lit (.nat 255)])
+      (match bind_ixvm_bytes_pack16_mod with
+       | .bind _ _ k => k
+       | _ => .trap))).isSome = false := by
+  decide +kernel
 
 -- check-binding ixvm.bytes.prepend_digest 2
 example : bind_ixvm_bytes_prepend_digest_arity = 2 := by rfl

@@ -3,6 +3,8 @@ import IxCK.Kernel.Audit.ClosureManifest
 import Ix.Cert.V7.Params
 import Ix.Cert.MultiStark.V7PureVerifierSound
 import Ix.Cert.Whir.BoundVerifierSound
+import Ix.Cert.Whir.SingleDigestHost
+import Ix.Cert.Whir.V7Pinned
 import Ix.Cert.Aggr.AggregationV7Sound
 import Ix.Cert.Aggr.RelativizedQrom
 import Ix.Cert.Aggr.V7OuterQromCapstone
@@ -22,6 +24,10 @@ headline soundness and HVZK theorems across:
 * `Ix.Cert.MultiStark.V7PureVerifierSound`: executed pure-Lean Protocol `v7` (`F9 00`) and
   `v7-zk` (`F9 02`) verifier guards, unconditional contractive multi-arity QROM-128 soundness,
   and shipped unindexed-leaf `Salt64` ROM HVZK;
+* `Ix.Cert.Whir.SingleDigestHost` and `Ix.Cert.Whir.V7Pinned` connect the
+  full-width public inputs to the verifier and the conditional ROM execution
+  through the message accumulator. The existing vector-valued probability
+  bounds concern a different experiment.
 * `Ix.Cert.Whir.BoundVerifierSound` & `CryptixProofs.CertiWHIR.P3.WhirExt5Sound`: executed
   Option D2 `CertiWHIR v2` (`F9 04` / `F9 05`) bound verifier soundness, all-9-config
   `checkDagPushSafe` + `safe256` schedule soundness, `Hop 2.5` `innerClaimDigest` binding,
@@ -57,6 +63,13 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.MultiStark.V7PureVerifierSound.EnvelopeAndHvzk
   Ix.Cert.MultiStark.V7PureVerifierSound.QromSound
   Ix.Cert.Whir.BoundVerifierSound
+  Ix.Cert.Whir.SingleDigest
+  Ix.Cert.Whir.SingleDigestFixed
+  Ix.Cert.Whir.SingleDigestB2M16
+  Ix.Cert.Whir.SingleDigestHost
+  Ix.Cert.Whir.V7Circuit
+  Ix.Cert.Whir.V7System
+  Ix.Cert.Whir.V7Pinned
   Ix.Cert.Aggr.AggregationV7Sound
   Ix.Cert.Aggr.RelativizedQrom
   Ix.Cert.Aggr.V7OuterQromCapstone
@@ -174,7 +187,24 @@ def roots : Array Lean.Name := #[
   -- Semantic markers in shared input terms, including memo bucket collisions.
   ``Ix.Compile.SemanticPresence.go_result,
   ``Ix.Compile.SemanticPresence.runWith_eq_spec,
-  ``Ix.Compile.SemanticPresence.run_eq_spec
+  ``Ix.Compile.SemanticPresence.run_eq_spec,
+
+  -- Single-digest execution equality and deterministic Hop 3 refinement.
+  -- The adaptive error bound for this oracle remains a separate obligation.
+  ``Ix.Cert.Whir.SingleDigest.query_eq_iff,
+  ``Ix.Cert.Whir.SingleDigest.whir_concrete,
+  ``Ix.Cert.Whir.SingleDigest.verify_concrete,
+  ``Ix.Cert.Whir.SingleDigest.accepted,
+  ``Ix.Cert.Whir.SingleDigest.fixed_concrete,
+  ``Ix.Cert.Whir.SingleDigest.accepted_fixed,
+  ``Ix.Cert.Whir.SingleDigest.leafInput_ne_query,
+  ``Ix.Cert.Whir.SingleDigest.nodeInput_ne_query,
+  ``Ix.Cert.Whir.SingleDigest.address_concrete,
+  ``Ix.Cert.Whir.SingleDigest.vmWire_concrete,
+  ``Ix.Cert.Whir.SingleDigest.vmWire_claim,
+  ``Ix.Cert.Whir.SingleDigest.aggregate_concrete,
+  ``Ix.Cert.Whir.SingleDigest.accepted_aggregate,
+  ``Ix.Cert.Whir.V7Pinned.accepted_pinned
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/
@@ -182,7 +212,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-06-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_RELEASE06_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-06-closure-manifest.txt`. -/
-def pinnedDigest : String := "6bf8b3b8704caab6cd7f90fe1cdebe31fd628469d5a1c758ab7bcfbdb6063271"
+def pinnedDigest : String := "942ba086f80c2d014dfba24efcad29b85a51da12663bf8fc7b283c1bd9b28c2e"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

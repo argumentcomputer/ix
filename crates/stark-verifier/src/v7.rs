@@ -36,6 +36,9 @@ pub const V7_ZK_WIRE_HEADER: [u8; 4] = [0xF9, 0x02, 0x00, 0x06];
 /// Entrypoint name of the Protocol `v7` in-circuit recursive aggregator.
 pub const V7_AGGR_ENTRY: &str = "MultiStark::ix_aggr_v7";
 
+/// Complete allowed-program and claim commitments, sixteen limbs apiece.
+pub const V7_AGGR_WORDS: usize = 32;
+
 /// Dense Protocol `v7` verifying-key layout version (`SystemDeserializeV7`),
 /// distinct from Protocol `v6` (`7`).
 pub const KEY_LAYOUT_VERSION_V7: u16 = 8;
@@ -108,11 +111,7 @@ pub struct V7VerifyReport {
 /// Decode a 64-byte `BLAKE2b-512` digest into 16 little-endian `u32` words
 /// encoded as `u64` (matching `MultiStark` in-circuit `Digest64` limbs).
 pub fn digest64_words(digest: &[u8; 64]) -> [u64; 16] {
-  let mut out = [0u64; 16];
-  for (slot, chunk) in out.iter_mut().zip(digest.as_chunks::<4>().0) {
-    *slot = u64::from(u32::from_le_bytes(*chunk));
-  }
-  out
+  Address::from_bytes(*digest).packed_words()
 }
 
 /// Compute the canonical framed 64-byte `v7ClaimDigest64` over a sequence of
@@ -152,15 +151,9 @@ pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
   Blake2bDomain::V7Claim.hash_bytes(&bytes)
 }
 
-/// Full 64-byte `B2M16(bytes)` digest packed into 16 little-endian `u32` words
-/// in `u64` (matching `B2M16::pack_digest(B2M16::hash(bytes))`).
+/// All of B2M16(bytes) in the public claim and advice-key word order.
 pub fn b2m16_digest_words(bytes: &[u8]) -> [u64; 16] {
-  let root = Address::hash(bytes);
-  let mut out = [0u64; 16];
-  for (slot, chunk) in out.iter_mut().zip(root.as_bytes().as_chunks::<4>().0) {
-    *slot = u64::from(u32::from_le_bytes(*chunk));
-  }
-  out
+  Address::hash(bytes).packed_words()
 }
 
 /// 64-byte `B2M16` digest of dense Protocol `v7` verifying-key bytes.
@@ -185,16 +178,16 @@ pub fn v7_allowed_blob(
 }
 
 /// Public input arguments `[allowed_digest[0..16], out_claim_digest[0..16]]` for
-/// `MultiStark::ix_aggr_v7` (32 words).
+/// `MultiStark::ix_aggr_v7`.
 pub fn v7_aggr_args(allowed_blob: &[u8], out_claim_bytes: &[u8]) -> Vec<u64> {
-  let mut args = Vec::with_capacity(32);
+  let mut args = Vec::with_capacity(V7_AGGR_WORDS);
   args.extend_from_slice(&b2m16_digest_words(allowed_blob));
   args.extend_from_slice(&b2m16_digest_words(out_claim_bytes));
   args
 }
 
-/// Canonical outer claim words `[1, ixvm_entry, B2M16(claim_bytes)[0..16]]` (18 words)
-/// for a `kind = 0` leaf child.
+/// Canonical outer claim words `[1, ixvm_entry, B2M16(claim_bytes)]` for
+/// a `kind = 0` leaf child.
 pub fn v7_outer_claim_ixvm(ixvm_entry: u64, claim_bytes: &[u8]) -> Vec<u64> {
   let mut out = Vec::with_capacity(18);
   out.push(1);
@@ -203,15 +196,14 @@ pub fn v7_outer_claim_ixvm(ixvm_entry: u64, claim_bytes: &[u8]) -> Vec<u64> {
   out
 }
 
-/// Canonical outer claim words `[1, aggr_entry, B2M16(allowed_blob)[0..16],
-/// B2M16(out_claim_bytes)[0..16]]` (34 words) for a `kind = 1` recursive
-/// aggregator child.
+/// Canonical outer claim words `[1, aggr_entry, B2M16(allowed_blob),
+/// B2M16(out_claim_bytes)]` for a `kind = 1` recursive aggregator child.
 pub fn v7_outer_claim_aggr(
   aggr_entry: u64,
   allowed_blob: &[u8],
   out_claim_bytes: &[u8],
 ) -> Vec<u64> {
-  let mut out = Vec::with_capacity(34);
+  let mut out = Vec::with_capacity(2 + V7_AGGR_WORDS);
   out.push(1);
   out.push(aggr_entry);
   out.extend_from_slice(&b2m16_digest_words(allowed_blob));
@@ -985,6 +977,36 @@ mod tests {
     value::IoType,
   };
   use multi_stark::p3_field::PrimeCharacteristicRing;
+
+  #[test]
+  fn v7_public_claims_bind_both_full_addresses() {
+    let allowed = v7_allowed_blob(b"leaf", 7, b"aggr", 11);
+    let claim = b"public claim";
+    let leaf = v7_outer_claim_ixvm(7, claim);
+    let root = v7_outer_claim_aggr(11, &allowed, claim);
+    assert_eq!(&leaf[..2], &[1, 7]);
+    assert_eq!(&root[..2], &[1, 11]);
+    assert_eq!(&root[2..], v7_aggr_args(&allowed, claim));
+    for (row, expected) in [
+      (&leaf, vec![claim.as_slice()]),
+      (&root, vec![allowed.as_slice(), claim.as_slice()]),
+    ] {
+      let bytes = v7_aggr_claims_bytes(&[row]);
+      assert_eq!(bytes.len(), 32 + expected.len() * 128);
+      assert_eq!(&bytes[..8], &1u64.to_le_bytes());
+      assert_eq!(&bytes[8..16], &(row.len() as u64).to_le_bytes());
+      for (addr, limbs) in expected.iter().zip(bytes[32..].chunks_exact(128)) {
+        // Decode the actual wire bytes independently of the packer.
+        let digest = Address::hash(addr);
+        for (word, raw) in
+          limbs.chunks_exact(8).zip(digest.as_bytes().chunks_exact(4))
+        {
+          assert_eq!(&word[..4], raw);
+          assert_eq!(&word[4..], &[0; 4]);
+        }
+      }
+    }
+  }
 
   fn synthetic_v7_program() -> (aiur::bytecode::CheckedProgram, TraceArtifact) {
     let raw = RawProgram {

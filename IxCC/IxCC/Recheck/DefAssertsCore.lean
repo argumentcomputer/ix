@@ -535,10 +535,18 @@ def RawInput.ofFront (front : Recheck.RcReplay.Front) : RawInput :=
   { fir := front.fir, bodies := front.own.bodies, cfg := front.cfg, borrows := front.own.borrows
     uniqs := front.own.uniqs, roots := front.lowered.roots }
 
-/-- The fail-closed raw gate with an explicit admitted list: `f`'s call graph in `raw` is
-computed and closed, and every function it reaches is a source function or in `allowed`;
-otherwise the first other procedure is named, with its role in the layout and the annotation
-(`label`) that refuses it. -/
+/-- Additional forbidden runtime procedures in the raw gate's traversal order. -/
+def otherRefused (sourceCount first : Nat) (allowed reach : List Lir.FunId) : List Lir.FunId :=
+  reach.filter fun g => g != first && !(decide (g < sourceCount) || allowed.contains g)
+
+private def otherRefusedMessage (l : Cfg.Rc.Native.Layout) (first : Lir.FunId)
+    (allowed reach : List Lir.FunId) : String :=
+  let roles := (otherRefused l.sourceCount first allowed reach).map fun g =>
+    s!"{g} ({Cfg.Rc.RawGate.procRole l g})"
+  if roles.isEmpty then "" else s!". Other forbidden procedures reached include {", ".intercalate roles}"
+
+/-- The raw gate checks closure of the call graph and the admitted list. On refusal it
+names the first forbidden procedure and reports the others from the same traversal. -/
 def checkRawWith (label : String) (l : Cfg.Rc.Native.Layout) (allowed : List Lir.FunId)
     (raw : Lir.Program) (f : Lir.FunId) : Except String Unit := do
   let some reach := computeReach raw f | throw s!"function {f}: raw call graph reachability failed"
@@ -547,7 +555,7 @@ def checkRawWith (label : String) (l : Cfg.Rc.Native.Layout) (allowed : List Lir
   match Cfg.Rc.RawGate.firstRefused l.sourceCount allowed reach with
   | some g =>
     throw s!"function {f}: {label} refused: it reaches runtime procedure {g} \
-      ({Cfg.Rc.RawGate.procRole l g}), which {label} does not admit"
+      ({Cfg.Rc.RawGate.procRole l g}), which {label} does not admit{otherRefusedMessage l g allowed reach}"
   | none => pure ()
 
 /-- The raw gate for annotation `a`: `checkRawWith` over `Cfg.Rc.RawGate.allow l ll a`. -/
@@ -1285,6 +1293,42 @@ theorem runRcWithReading_ok {cfg : Config} {P : Src.Program} {rd : Src.KernelFro
 
 /-! ## Soundness proofs -/
 
+private theorem reached_of_loop {p : Lir.Program} {f : Lir.FunId} {fuel : Nat}
+    {todo acc nodes : List Lir.FunId} {seen : NatSet}
+    (done : computeReachLoop p fuel todo seen acc = some nodes)
+    (pending : ∀ g ∈ todo, Reach p f g) (visited : ∀ g ∈ acc, Reach p f g) :
+    ∀ g ∈ nodes, Reach p f g := by
+  induction fuel generalizing todo seen acc with
+  | zero =>
+    cases todo with
+    | nil => cases done; exact visited
+    | cons g rest => simp [computeReachLoop] at done
+  | succ n ih =>
+    cases todo with
+    | nil => cases done; exact visited
+    | cons g rest =>
+      have path := pending g (by simp)
+      have tail : ∀ i ∈ rest, Reach p f i := fun i hi => pending i (List.mem_cons_of_mem _ hi)
+      rw [computeReachLoop] at done
+      split at done
+      · exact ih done tail visited
+      · cases hfn : p.funcs[g]? with
+        | none => simp [hfn] at done
+        | some fn =>
+          simp only [hfn] at done
+          apply ih done
+          · intro i hi
+            rcases List.mem_append.mp hi with next | old
+            · apply Reach.step path
+              rcases List.mem_append.mp (List.mem_filter.mp next).1 with call | call
+              · exact Or.inl ⟨fn, hfn, call⟩
+              · exact Or.inr ⟨fn, hfn, call⟩
+            · exact tail i old
+          · intro i hi
+            rcases List.mem_cons.mp hi with rfl | old
+            · exact path
+            · exact visited i old
+
 /-- If `checkReachClosed P f reach = true`, every `g` transitively reachable
 from `f` (`Reach P f g`) lies in `reach`. -/
 theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
@@ -1305,6 +1349,34 @@ theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.
     · rw [hfn] at hg
       rw [List.all_eq_true] at hg
       exact List.contains_iff_mem.1 (hg _ (List.mem_append_right _ hmem))
+
+/-- Every additional diagnostic names a real call-graph dependency outside the
+admitted runtime set. Every such dependency other than the first appears. -/
+theorem otherRefused_iff {p : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
+    (found : computeReach p f = some reach) (closed : checkReachClosed p f reach = true)
+    (sourceCount first : Nat) (allowed : List Lir.FunId) (g : Lir.FunId) :
+    g ∈ otherRefused sourceCount first allowed reach ↔
+      Reach p f g ∧ g ≠ first ∧ sourceCount ≤ g ∧ g ∉ allowed := by
+  have members : g ∈ reach ↔ Reach p f g := by
+    refine ⟨?_, reach_mem_of_closed closed⟩
+    intro hit
+    unfold computeReach at found
+    exact reached_of_loop found (by simp [Reach.refl]) (by simp) _ hit
+  simp [otherRefused, members]
+
+/-- Formatting the refusal has no role in acceptance. -/
+theorem checkRawWith_ok_iff (label : String) (l : Cfg.Rc.Native.Layout)
+    (allowed : List Lir.FunId) (raw : Lir.Program) (f : Lir.FunId) :
+    checkRawWith label l allowed raw f = .ok () ↔
+      ∃ reach, computeReach raw f = some reach ∧ checkReachClosed raw f reach = true ∧
+        Cfg.Rc.RawGate.firstRefused l.sourceCount allowed reach = none := by
+  cases hr : computeReach raw f with
+  | none => simp [checkRawWith, hr, throw, throwThe, MonadExceptOf.throw]
+  | some reach =>
+    cases hc : checkReachClosed raw f reach <;>
+      cases hf : Cfg.Rc.RawGate.firstRefused l.sourceCount allowed reach <;>
+      simp [checkRawWith, hr, hc, hf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+        pure, Except.pure]
 
 /-- A function reachable in a closed reach set exists in the program. -/
 theorem exists_fn_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}

@@ -19,7 +19,6 @@ parallel = ["aiur/parallel"]
 cuda = ["aiur/cuda"]
 
 [dev-dependencies]
-aggregate-controller = { workspace = true }
 bincode = { version = "2", features = ["serde"] }
 ixvm = { workspace = true }
 libc = { workspace = true }

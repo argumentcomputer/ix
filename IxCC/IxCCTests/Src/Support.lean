@@ -115,8 +115,9 @@ def anonFixtureRoots : List (String × List (String × String)) := [
     ("SrcDiag.rootClassical", "0becdbc08a5b067c5ade29b7b90d675d399a01a2b8cc4fa6240a108c90b38a32c52f23118b26efaaa7eaf334bfe8f50d5a11ab92d4a82cf704610c9ad21ce2b4"),
     ("SrcDiag.rootOpaqueId", "6f361782f0805153dc3670f202556d8b1f430b3ef4a7718f25d51613cfa4749532bef9ce1e23a26de496a59698b8f53110c29615f18a348e66e03a022010b4fe")
   ]),
+  -- Synthetic negative only. The strict producer refuses this source.
   ("fixtures/ixon-v4/src-diag/sorry.ixe", [
-    ("SrcDiag.rootSorry", "d896c4a432972c1e373d1581a5f63026fe8134d4ccf9c3e04f4e90284b46fc5d")
+    ("SrcDiag.rootSorry", "1e792c70dfe248a7a9ff595ea467adf5ee6845070e8519788fc8ee6a51c57b1b16d5233645d26a642c57dbdec3eb990b7694e728d714669f11e1e7f21c890a81")
   ]),
   ("fixtures/ixon-v4/src-sortpoly/sortpoly.ixe", [
     ("SortPoly.comp", "6e2bafd8f5a059ccc73670238593ff96b81114931bd30e0158bc303a1e34ef289b99edfcb15cff04b850013b74c2848cda6b8ab88861afb63f8ccfd00845fb64"),

@@ -18,7 +18,7 @@ one linked program:
 - the certified cutover checks (`strictOk`, theorem and driver forms),
 - the Pure Protocol `v7` per-chip metadata + 29-binding checks
   (`ShippedLinkGate.v7LinkMetadataChecks` / `okV7Metadata`: `lb=3, Fp^5` per-chip build,
-  `rootChecksFields16B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 40-chip
+  `rootChecksFields16B`, 128-hex `B2M16` root/allowlist/VK pin metadata, and 41-chip
   vectorization pin metadata — note that this per-chip check skips `VectorizedPlan`
   construction and does NOT by itself run full `ShippedLinkGate.shippedV7LinkGate`),
 - when a Pure Protocol `v7` verifying-key blob is supplied via `--vk-v7 <path>` (or
@@ -200,12 +200,12 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"Shipped-link gate mode: metadata+29-binding-B2M16 (v7LinkMetadataChecks) + \
       proved checkV7KeyPin ({vkFp}) — all {results.length} metadata/binding checks + \
       checkV7KeyPin hold across {fir.funList.length} FIR functions \
-      (per-chip build only; 40-chip VectorizedPlan check requires full shippedV7LinkGate)"
+      (per-chip build only; {ShippedLinkGate.v7VectorizedCount}-chip VectorizedPlan check requires full shippedV7LinkGate)"
   | none =>
     IO.println s!"Shipped-link gate mode: metadata+29-binding-B2M16 ONLY \
       (v7LinkMetadataChecks / okV7Metadata; no --vk-v7 / exported .vk file found) — \
       all {results.length} metadata/binding checks hold across {fir.funList.length} FIR functions \
-      (note: proved checkV7KeyPin VK decode/dual-B2M16-pinning and 40-chip VectorizedPlan \
+      (note: proved checkV7KeyPin VK decode/dual-B2M16-pinning and {ShippedLinkGate.v7VectorizedCount}-chip VectorizedPlan \
       checks of full shippedV7LinkGate did NOT run)"
   let mut generated := ""
   let mut checked : List Nat := []

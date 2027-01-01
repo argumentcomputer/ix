@@ -45,12 +45,14 @@ use multi_stark::{
   batch::{BatchPreamble, BatchProof},
   config::{BatchRowBudget, ProofConfig, ProtocolVersion},
   graph::Node,
+  lookup::{logup_max_degree, stage2_width},
   p3_adapter::domain_blake2b::Blake2bDomain,
   p3_field::{PrimeCharacteristicRing, PrimeField64, TwoAdicField},
   p3_matrix::dense::RowMajorMatrix,
   pinning::BatchPins,
   system::{
     Circuit, ProverKey, SharedCircuitInputs, System, compute_vk_digest_v7,
+    extension_params,
   },
   traits::Pcs,
   types::{ExtVal5, GoldilocksBlake2b512V7Config, Val},
@@ -58,7 +60,11 @@ use multi_stark::{
 };
 use stark_key::{
   admission::{FIXED_ITEMS, MIN_MESSAGE_LEN},
-  security::EXTENSION_DEGREE_V7,
+  security::{
+    EXTENSION_DEGREE_V7, ShardTensorMetrics, check_v7_linear_tensor_cap,
+    check_v7_shard_linear_tensor_cap, tensor_num_challenges,
+    v7_linear_tensor_cap, v7_max_log_degree,
+  },
 };
 use stark_verifier::v7::{v7_vk_from_bytes_unchecked, v7_vk_to_bytes};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -200,9 +206,8 @@ pub struct Tiling2V7Config {
   /// only in fast below-floor unit tests.
   pub enforce_cdhz25_floor: bool,
   /// Align constituent circuit heights to `max_log - k * max_log_arity`.
-  /// Defaults to `false` for `Hop 2.5` so `A1d`'s `2^25` wide unit and `2^23`
-  /// compact tables never inflate host RAM by 2x-8x (while staying well within
-  /// `HOP3_MAX_FRI_ROUNDS = 12`).
+  /// Disabled by default to avoid unnecessary padding. Both raw and
+  /// aligned layouts must fit the selected transparent profile.
   pub align_fri_heights: bool,
 }
 
@@ -378,6 +383,187 @@ fn validate_v7_params(
       ));
     }
     Ok(())
+  }
+}
+
+/// The preflight and actual shard checks share the transparent profile.
+/// A caller disabling the floor may use a small test profile, but a profile
+/// that can emit F9 00 always gets the production limits.
+#[derive(Clone, Copy)]
+struct TransparentLimits {
+  log_blowup: usize,
+  max_log: usize,
+  linear_cap: u128,
+}
+
+impl TransparentLimits {
+  fn for_params(params: V7Parameters) -> Result<Option<Self>, String> {
+    if check_cdhz25_params(&params).is_err() {
+      return Ok(None);
+    }
+    let lb = params.log_blowup;
+    let max_log = v7_max_log_degree(lb, false)
+      .ok_or_else(|| format!("no transparent v7 degree limit for lb={lb}"))?;
+    let linear_cap = v7_linear_tensor_cap(lb)
+      .ok_or_else(|| format!("no transparent v7 tensor limit for lb={lb}"))?;
+    Ok(Some(Self { log_blowup: lb, max_log, linear_cap }))
+  }
+
+  /// PureVerifierV7 installs max_log in the system. Stark.shapeOk checks
+  /// both the trace and the unsplit quotient against that same limit.
+  fn check_degree(self, ci: usize, k: usize, qd: usize) -> Result<(), String> {
+    if k > self.max_log {
+      return Err(format!(
+        "tiling2 v7 circuit {ci}: log degree {k} exceeds cap {}",
+        self.max_log
+      ));
+    }
+    if !qd.is_power_of_two() || qd > 1usize << self.log_blowup {
+      return Err(format!(
+        "tiling2 v7 circuit {ci}: quotient degree {qd} exceeds PCS blowup"
+      ));
+    }
+    let quotient_log = k + qd.ilog2() as usize;
+    if quotient_log > self.max_log {
+      return Err(format!(
+        "tiling2 v7 circuit {ci}: quotient log degree {quotient_log} (trace {k}, multiplier {qd}) exceeds cap {}",
+        self.max_log
+      ));
+    }
+    Ok(())
+  }
+
+  /// All tiling circuits have fixed columns and share one pinned shard.
+  /// Count openings at their padded heights using the same 3/2/1/3
+  /// multiplicities as vk_stats and PureVerifierV7.v7ShardLinearTensorCapOk.
+  fn check_layout(
+    self,
+    layout: &Tiling2Layout,
+    heights: &[usize],
+    group: usize,
+  ) -> Result<(), String> {
+    let ext = extension_params::<GoldilocksBlake2b512V7Config>();
+    let mut openings = BTreeMap::<usize, usize>::new();
+    let mut max_width = 0;
+    for (ci, input) in
+      layout.v7_shape_inputs(group, self.log_blowup).enumerate()
+    {
+      let h = *heights.get(ci).ok_or("missing tiling2 target height")?;
+      let k = h.ilog2() as usize;
+      let graph = input.compile_graph(&ext).map_err(|e| {
+        format!("tiling2 v7 circuit {ci}: graph compilation failed: {e:?}")
+      })?;
+      let degree = graph
+        .max_constraint_degree
+        .max(logup_max_degree(&graph, input.lookup_group_size))
+        as usize;
+      let qd = (degree.max(2) - 1)
+        .checked_next_power_of_two()
+        .ok_or("tiling2 v7 quotient degree overflow")?;
+      self.check_degree(ci, k, qd)?;
+      let fixed = input.preprocessed.as_ref().map_or(0, |m| m.width);
+      max_width = max_width
+        .max(input.main_width)
+        .max(fixed)
+        .max(stage2_width(
+          input.lookups.len(),
+          input.lookup_group_size,
+          ext.degree,
+        ))
+        .max(qd * ext.degree);
+      *openings.entry(k + self.log_blowup).or_default() += 3 + 2 + 1 + 3;
+    }
+    let max_openings_per_height = openings
+      .values()
+      .copied()
+      .max()
+      .ok_or("tiling2 v7 layout has no circuits")?;
+    let log_max_height =
+      *openings.keys().next_back().ok_or("missing tiling2 height")?;
+    let k_col = tensor_num_challenges(max_width);
+    let k_open = tensor_num_challenges(max_openings_per_height);
+    let metrics = ShardTensorMetrics {
+      max_width,
+      max_openings_per_height,
+      log_max_height,
+      k_col,
+      k_open,
+      log_volume: k_col + k_open + log_max_height,
+    };
+    check_v7_linear_tensor_cap(&metrics, self.linear_cap)
+  }
+
+  /// Recheck the actual header, including standalone verification where the
+  /// producer's layout and packing plan are unavailable.
+  fn check_shard(
+    self,
+    system: &System<GoldilocksBlake2b512V7Config>,
+    active: &[bool],
+    degrees: &[u8],
+  ) -> Result<(), String> {
+    check_all_preprocessed_active(system, active)?;
+    let mut logs = degrees.iter();
+    for (ci, (c, &on)) in system.circuits.iter().zip(active).enumerate() {
+      if !on {
+        continue;
+      }
+      let k =
+        usize::from(*logs.next().ok_or("missing tiling2 v7 trace height")?);
+      self.check_degree(ci, k, c.quotient_degree())?;
+      if c.preprocessed_height != 0 && c.preprocessed_height != 1usize << k {
+        return Err(format!("tiling2 v7 circuit {ci}: fixed height mismatch"));
+      }
+    }
+    check_v7_shard_linear_tensor_cap(
+      system,
+      active,
+      degrees,
+      self.log_blowup,
+      self.linear_cap,
+    )?;
+    Ok(())
+  }
+}
+
+struct LayoutPlan {
+  min_log: usize,
+  max_log: usize,
+  heights: Vec<usize>,
+  limits: Option<TransparentLimits>,
+}
+
+impl Tiling2V7Config {
+  /// Validate transparent layout metadata before loading fixed matrices,
+  /// executing the wide program, packing a witness or committing any LDE.
+  pub fn check_layout(&self, layout: &Tiling2Layout) -> Result<(), String> {
+    self.plan_layout(layout).map(drop)
+  }
+
+  fn plan_layout(&self, layout: &Tiling2Layout) -> Result<LayoutPlan, String> {
+    validate_v7_params(self.params, self.enforce_cdhz25_floor)?;
+    layout.claim_shape()?.validate()?;
+    let limits = TransparentLimits::for_params(self.params)?;
+    let lb = self.params.log_blowup;
+    let min_log = self.params.log_final_poly_len + 1;
+    let max_log = limits.map_or(Val::TWO_ADICITY - lb, |l| l.max_log);
+    if min_log > max_log {
+      return Err(format!(
+        "tiling2 v7 min_log {min_log} exceeds cap {max_log}"
+      ));
+    }
+    let heights = compute_tiling2_target_heights(
+      layout,
+      lb,
+      self.params.max_log_arity,
+      min_log,
+      max_log,
+      true,
+      self.align_fri_heights,
+    )?;
+    if let Some(profile) = limits {
+      profile.check_layout(layout, &heights, self.lookup_group_size)?;
+    }
+    Ok(LayoutPlan { min_log, max_log, heights, limits })
   }
 }
 
@@ -650,6 +836,18 @@ where
       system.circuits.len()
     ));
   }
+  // PrePacked callers supply their own storage. Verify it matches the
+  // prepared, fixed circuit dimensions before the streaming commitment.
+  for (ci, (trace, c)) in traces.iter().zip(&system.circuits).enumerate() {
+    if trace.width != c.main_width
+      || c.preprocessed_height.checked_mul(c.main_width)
+        != Some(trace.values.len())
+    {
+      return Err(format!(
+        "tiling2 v7 circuit {ci}: packed trace shape mismatch"
+      ));
+    }
+  }
   let claim_refs: Vec<&[Val]> = narrow_claims.iter().map(Vec::as_slice).collect();
   let arc_traces: Vec<Arc<RowMajorMatrix<Val>>> =
     traces.into_iter().map(Arc::new).collect();
@@ -755,10 +953,12 @@ fn verify_v7_batch_against_system_and_vk(
   if proof.preamble.headers[0].claims != expected_claims {
     return Err("v7 PinnedBatchProof claims mismatch expected claims".into());
   }
-  check_all_preprocessed_active(
-    verifier_system,
-    &proof.preamble.headers[0].active,
-  )?;
+  let header = &proof.preamble.headers[0];
+  if let Some(limits) = TransparentLimits::for_params(params)? {
+    limits.check_shard(verifier_system, &header.active, &header.log_degrees)?;
+  } else {
+    check_all_preprocessed_active(verifier_system, &header.active)?;
+  }
   check_pow_witnesses_canonical(params, &proof)?;
 
   // 1. Verify via `multi-stark` Rust verifier.
@@ -905,8 +1105,7 @@ impl Tiling2V7Prover {
     tables_bin: Option<&[u8]>,
     params: V7Parameters,
   ) -> Result<Self, String> {
-    let fixed = Tiling2FixedMatrices::load(&layout, fixed_bin, tables_bin)?;
-    Self::prepare_with_config(layout, fixed, Tiling2V7Config::new(params))
+    Self::prepare_on_device(layout, fixed_bin, tables_bin, params, None)
   }
 
   /// Prepare a Pure Protocol `v7` prover/verifier targeting an optional CUDA
@@ -918,9 +1117,8 @@ impl Tiling2V7Prover {
     params: V7Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
-    let fixed = Tiling2FixedMatrices::load(&layout, fixed_bin, tables_bin)?;
     let cfg = Tiling2V7Config { device, ..Tiling2V7Config::new(params) };
-    Self::prepare_with_config(layout, fixed, cfg)
+    Self::prepare_from_layout(layout, fixed_bin, tables_bin, cfg)
   }
 
   /// Parse raw `LAYOUT.json`, `FIXED.bin`, and optional `TABLES.bin` and
@@ -932,35 +1130,39 @@ impl Tiling2V7Prover {
     config: Tiling2V7Config,
   ) -> Result<Self, String> {
     let layout = Tiling2Layout::parse(layout_json)?;
+    Self::prepare_from_layout(layout, fixed_bin, tables_bin, config)
+  }
+
+  fn prepare_from_layout(
+    layout: Tiling2Layout,
+    fixed_bin: &[u8],
+    tables_bin: Option<&[u8]>,
+    config: Tiling2V7Config,
+  ) -> Result<Self, String> {
+    validate_v7_device(config.device)?;
+    let plan = config.plan_layout(&layout)?;
     let fixed = Tiling2FixedMatrices::load(&layout, fixed_bin, tables_bin)?;
-    Self::prepare_with_config(layout, fixed, config)
+    Self::prepare_checked(layout, fixed, config, plan)
   }
 
   /// Full constructor taking a parsed [`Tiling2Layout`], loaded
   /// [`Tiling2FixedMatrices`], and explicit [`Tiling2V7Config`].
   pub fn prepare_with_config(
     layout: Tiling2Layout,
-    mut fixed: Tiling2FixedMatrices,
+    fixed: Tiling2FixedMatrices,
     config: Tiling2V7Config,
   ) -> Result<Self, String> {
     validate_v7_device(config.device)?;
-    validate_v7_params(config.params, config.enforce_cdhz25_floor)?;
-    layout.claim_shape()?.validate()?;
+    let plan = config.plan_layout(&layout)?;
+    Self::prepare_checked(layout, fixed, config, plan)
+  }
 
-    let cp = config.params.commitment();
-    let fp = config.params.fri();
-    let min_log = if fp.log_final_poly_len > 0 {
-      fp.log_final_poly_len + 1
-    } else {
-      1
-    };
-    let max_valid_log = Val::TWO_ADICITY - cp.log_blowup;
-    if min_log > max_valid_log {
-      return Err(format!(
-        "tiling2 v7 min_log ({min_log}) exceeds max_valid_log ({max_valid_log})"
-      ));
-    }
-
+  fn prepare_checked(
+    layout: Tiling2Layout,
+    mut fixed: Tiling2FixedMatrices,
+    config: Tiling2V7Config,
+    plan: LayoutPlan,
+  ) -> Result<Self, String> {
     let BuiltTiling2Inputs {
       inputs,
       shard_prep_shared,
@@ -970,15 +1172,21 @@ impl Tiling2V7Prover {
     } = build_tiling2_circuit_inputs(
       &layout,
       &mut fixed,
-      cp.log_blowup,
-      fp.max_log_arity,
-      min_log,
-      max_valid_log,
+      config.params.log_blowup,
+      config.params.max_log_arity,
+      plan.min_log,
+      plan.max_log,
       config.lookup_group_size,
       false,
       true,
       config.align_fri_heights,
     )?;
+
+    if target_heights != plan.heights {
+      return Err(
+        "tiling2 v7 prepared heights differ from the layout plan".into(),
+      );
+    }
 
     // `build_tiling2_circuit_inputs` already moved `shard_fixed.values` into
     // `shard_prep_shared` via `std::mem::replace`, leaving `fixed` holding only
@@ -1045,6 +1253,18 @@ impl Tiling2V7Prover {
       || !verifier_system.config.stage_1_pinning()
     {
       return Err("internal error: tiling2 v7 verifier not in pinned V7 mode".into());
+    }
+
+    if let Some(limits) = plan.limits {
+      let degrees = target_heights
+        .iter()
+        .map(|h| u8::try_from(h.ilog2()).map_err(|_| "tiling2 degree overflow"))
+        .collect::<Result<Vec<_>, _>>()?;
+      limits.check_shard(
+        &verifier_system,
+        &vec![true; degrees.len()],
+        &degrees,
+      )?;
     }
 
     let vk_bytes = v7_vk_to_bytes(&verifier_system, config.params)?;
@@ -1290,30 +1510,7 @@ impl Tiling2V7Prover {
     trace: &Trace<Val>,
     wide_claim: &[Val],
   ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<Vec<Val>>), String> {
-    validate_v7_params(config.params, config.enforce_cdhz25_floor)?;
-    layout.claim_shape()?.validate()?;
-    let cp = config.params.commitment();
-    let fp = config.params.fri();
-    let min_log = if fp.log_final_poly_len > 0 {
-      fp.log_final_poly_len + 1
-    } else {
-      1
-    };
-    let max_valid_log = Val::TWO_ADICITY - cp.log_blowup;
-    if min_log > max_valid_log {
-      return Err(format!(
-        "tiling2 v7 min_log ({min_log}) exceeds max_valid_log ({max_valid_log})"
-      ));
-    }
-    let target_heights = compute_tiling2_target_heights(
-      layout,
-      cp.log_blowup,
-      fp.max_log_arity,
-      min_log,
-      max_valid_log,
-      true,
-      config.align_fri_heights,
-    )?;
+    let target_heights = config.plan_layout(layout)?.heights;
     pack_tiling2_witness_parallel(
       layout,
       fixed,
@@ -1551,8 +1748,8 @@ impl Tiling2V7Prover {
     self.finish_proof_outputs(&proof, narrow_claims)
   }
 
-  /// One-shot memory-bounded proving for large `A1d` (`2xW20 2^26 + g_fn 2^25`)
-  /// runs: packs and drops the wide witness trace, releases fixed witness
+  /// One-shot memory-bounded proving for preflighted layouts.
+  /// Packs and drops the wide witness trace, releases fixed witness
   /// lookup tables BEFORE Stage-1 LDE commitment, proves, and unconditionally
   /// drops the [`ProverKey`] (plus CUDA device pools) and clears
   /// `keep_prover_key = false` across ALL arms before returning.

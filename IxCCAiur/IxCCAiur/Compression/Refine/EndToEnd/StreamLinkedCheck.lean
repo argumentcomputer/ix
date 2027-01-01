@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16Check
 import IxCCAiur.Compression.Refine.EndToEnd.StreamBitVecCheck
 import IxCCAiur.Compression.Refine.EndToEnd.StreamCodecs
 import IxCCAiur.Compression.Refine.EndToEnd.StreamHashCallerCheck
@@ -170,7 +171,8 @@ def boundFunIntrinsic? (src : IxCC.Src.Program) (l : Driver.TypedLinked)
 /-- Check one bound FIR function `g` against the 29-binding `B2M16` allowlist:
 its intrinsic is live (non-BLAKE3), its canonical 128-hex `B2M16` Ixon address matches
 `CertifiedBuild.isCanonicalCertifiedBindingPin`, its parameter indices match `List.range arity`,
-and its lowered symbol exists in `lp.program.functions`. -/
+and its lowered symbol exists in `lp.program.functions`. For the sixteen-byte packer,
+check the executable FIR body and its result constructor as well. -/
 def checkBoundFunB2M16 (src : IxCC.Src.Program) (l : Driver.TypedLinked)
     (lp : TypedLower.LoweredProgram) (g : IxCC.Fir.FunId) : Bool :=
   match l.firWork.fun? g with
@@ -184,7 +186,8 @@ def checkBoundFunB2M16 (src : IxCC.Src.Program) (l : Driver.TypedLinked)
       | some kind, some arity, some addr =>
         CertifiedBuild.isCanonicalCertifiedBindingPin addr kind &&
         (fd.params.map Prod.fst == List.range arity) &&
-        lp.program.functions.any (fun f => f.name == funName g)
+        lp.program.functions.any (fun f => f.name == funName g) &&
+        (sym != "ixvm.bytes.pack16_mod" || (Pack16.checkedResult fd.body).isSome)
       | _, _, _ => false
 
 /-- **Live Ix 0.6 29-binding `B2M16` linked-program check (`checkLinkedB2M16_29`):**

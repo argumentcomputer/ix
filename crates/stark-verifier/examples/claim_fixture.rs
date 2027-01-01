@@ -3,8 +3,8 @@
 //! They use the production FRI parameters, as `stark-verifier fixture` does:
 //! the recursive verifier refuses a child key below its security floors
 //! (`StarkVerifier::verify_shard`, `aggr_assert_security_envelope`).
-use aggregate_controller::protocol::encode_v7_range_statement;
 use aiur::trace::stark::V7Parameters;
+use ixon::proof::encode_v7_range_statement;
 use multi_stark::{
   batch::ShardInput,
   expr::Expr,

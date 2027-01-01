@@ -1,3 +1,4 @@
+import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16Sound
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate
 -- The driver-form lemmas (`strictOk` under an allowlist, the grouped call depth cap). Nothing
@@ -564,6 +565,36 @@ theorem v7Hyps_of_shippedV7LinkGate
       eq_of_beq hCount, eq_of_beq hExpand, eq_of_beq hSlope, eq_of_beq hSlack, eq_of_beq hRom,
       k, rfl, hNumQ, hFri, hCdhzV7, hCdhzFri, hlb3, hmla4, hlfp8, hq187, hqpow28, hcpow0,
       hMaxDegEq, hMaxDeg25, hPinV7, hAdmH, hNoMemseg, hFullDig, hVk64Dig⟩
+
+/-- The live per-chip metadata gate checks the exact FIR packer used in
+the linked program. This consequence needs no vectorization certificate. -/
+theorem pack16_of_okV7Metadata
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (ok : IxCC.AiurBackend.ShippedLinkGate.okV7Metadata ci fr l pc ex pins = true) :
+    IxCC.AiurBackend.StreamBindings.Pack16.Executes fr.levels.src l := by
+  have checks := allTrue_of_allHold ok
+  exact IxCC.AiurBackend.StreamBindings.Pack16.executes checks.2.2.2.2.2.2.2.2.1
+
+/-- The full v7 vectorized gate discharges the same executable FIR call. -/
+theorem pack16_of_shippedV7LinkGate
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {vcert : CompiledVectorizedCertOf l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {vk : ByteArray} {pins : IxCC.AiurBackend.ShippedLinkGate.Pins}
+    (ok : IxCC.AiurBackend.ShippedLinkGate.shippedV7LinkGate ci fr l vcert ex vk pins = true) :
+    IxCC.AiurBackend.StreamBindings.Pack16.Executes fr.levels.src l :=
+  IxCC.AiurBackend.StreamBindings.Pack16.executes (v7Hyps_of_shippedV7LinkGate ok).2.2.2.1
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pack16_of_okV7Metadata
+
+/-- info: 'Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pack16_of_shippedV7LinkGate
 
 /-- **Live Ix 0.6 Pure Protocol `v7` + 29-Binding `B2M16` + 40-Chip Horizontally Vectorized Gate
 Soundness Capstone (`shippedV7LinkGate_sound`):**

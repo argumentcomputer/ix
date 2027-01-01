@@ -1,4 +1,5 @@
 import Aiur.Modules.Frontend
+import Blake3.Pure
 import Aiur.Library.Blake2b512Narrow
 import Aiur.Artifact
 import Aiur.Trace.Export
@@ -539,13 +540,17 @@ def programWithInnerVk (vkBytes : ByteArray) : Except String (Modules.Program F)
 
 /-- Source identity of the unpopulated `FixedHopV7Full` template. -/
 def templateDigest : String :=
-  aiur_eval% MultiStark.hexDigest (reprStr (V7.stripUnusedU8Tables (withLibraries templateSource)))
+  aiur_eval% toHex (Blake3.Pure.hash (reprStr (V7.stripUnusedU8Tables (withLibraries templateSource))).toUTF8).val
 
 /-- Source-identity digest of `FixedHopV7Full` specialized to `vkBytes`. -/
 def digestWithInnerVk (vkBytes : ByteArray) : Except String String := do
   let _ ← parseIxvmKeyV7 vkBytes
-  let vkHex := toHex (Blake3.Rust.hash vkBytes).val
-  pure (MultiStark.hexDigest (templateDigest ++ ":" ++ vkHex))
+  let vkHex := toHex (Blake3.Pure.hash vkBytes).val
+  pure (toHex (Blake3.Pure.hash (templateDigest ++ ":" ++ vkHex).toUTF8).val)
+
+/-- info: 'MultiStark.V7.FixedHopV7Full.digestWithInnerVk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms digestWithInnerVk
 
 /-- Compile the `FixedHopV7Full` `.ixa` package (`stark-export export-trace --fixed-hop-v7 --inner-vk <vk>`).
 Ungrouped (`groups := []`) by default so `tiling_export2` sees every chip individually,

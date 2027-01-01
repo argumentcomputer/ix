@@ -6,7 +6,9 @@ import Ix.Cert.Whir.FixedHopV7Claims
 import Ix.Cert.Whir.V7BatchFraming
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedDirect
 import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
-import Ix.Cert.Whir.V7FirstDraw
+import Ix.Cert.Whir.V7System
+import Ix.Cert.Whir.V7Pinned
+import Ix.Cert.Whir.SingleDigestHost
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge

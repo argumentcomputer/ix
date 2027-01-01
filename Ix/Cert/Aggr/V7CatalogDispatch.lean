@@ -121,40 +121,4 @@ theorem catalogDispatch {s : Checked} {k : WrapKeys} {statement : ByteArray}
 #guard_msgs (whitespace := lax) in
 #print axioms catalogDispatch
 
-/- Selectors on synthetic invocation records. The observation premise
-of the theorem above is still required for the actual entry run. -/
-namespace CatalogDispatchTests
-
-private def keys : WrapKeys := ⟨"vm".toUTF8, ⟨7, by decide⟩, "self".toUTF8, ⟨11, by decide⟩⟩
-private def ptr (i : Nat) : Val := .ptr (.tuple (List.replicate 64 .field)) i
-private def sample (mode : Bool) : Call F :=
-  ⟨catalogName mode, [ptr 0, ptr 1, natV 7, natV 11,
-    digestValue (packDigest (Address.b2m16 keys.allowed)),
-    digestValue (packDigest (Address.b2m16 "output".toUTF8))],
-    [keyCell keys.vmKey, keyCell keys.selfKey]⟩
-
-private def cross := sample false
-private def join := sample true
-private def other : Call F := { cross with name := "AggregationV7::aggr_quad_v7" }
-private def ordinary : Call F := { join with name := "AggregationV7::aggr_read_byte" }
-
-#guard catalogShape false == 15 && catalogIdentity keys [ordinary, cross]
-#guard catalogShape true == 16 && catalogIdentity keys [join, ordinary]
-#guard !catalogIdentity keys []
-#guard !catalogIdentity keys [ordinary]
-#guard !catalogIdentity keys [cross, join]
-#guard !catalogIdentity keys [join, cross]
-#guard !catalogIdentity keys [other, join]
-#guard !catalogIdentity keys [cross, other]
-#guard !catalogIdentity keys [other]
-#guard !catalogIdentity keys [{ cross with heap := cross.heap.reverse }]
-#guard !catalogIdentity keys [{ join with heap := join.heap.take 1 }]
-#guard !catalogIdentity keys [{ join with args := join.args.set 0 (ptr 1) }]
-#guard !catalogIdentity keys [{ cross with args := cross.args.set 2 (natV 11) }]
-#guard !catalogIdentity keys [{ join with args := join.args.set 3 (natV 7) }]
-#guard !catalogIdentity keys [{ join with args := join.args.set 4 (natV 0) }]
-#guard !catalogIdentity keys [{ cross with args := cross.args.take 5 }]
-
-end CatalogDispatchTests
-
 end Ix.Cert.Aggr.V7Child

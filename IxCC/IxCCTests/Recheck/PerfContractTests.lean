@@ -283,6 +283,23 @@ private def ipLayout : Cfg.Rc.Native.Layout := { sourceCount := 1, ctors := [] }
 
 private def ipCleanLir : Lir.Program := { funcs := #[stubFn], main := 0 }
 
+-- Two calls to 1, a tail call from 1 to 3, and a tail call from 0 to 2.
+-- Function 4 is present and forbidden but unreachable.
+private def rawCalls : Lir.Program :=
+  let f0 := { stubFn with blocks := #[{
+    body := #[.call [1] 1 [.v 0], .call [2] 1 [.v 1]], term := .tail 2 [.v 2] }] }
+  let f1 := { stubFn with blocks := #[{ term := .tail 3 [.v 0] }] }
+  { funcs := #[f0, f1, stubFn, stubFn, stubFn], main := 0 }
+
+private def rawRefusal (allowed : List Lir.FunId) (p : Lir.Program) : Option String :=
+  match Recheck.DefAsserts.checkRawWith "@[no_rc]" ipLayout allowed p 0 with
+  | .ok () => none
+  | .error msg => some msg
+
+private def firstRefusal : String :=
+  "function 0: @[no_rc] refused: it reaches runtime procedure 2 " ++
+  "(the count release wrapper), which @[no_rc] does not admit"
+
 private def ipIsUnique : Lir.FunId := Cfg.Rc.ArrayNative.arrIsUniqueProc ipLayout
 
 private def ipOwnCtx : InPlaceOwnCtx :=
@@ -915,6 +932,12 @@ def runChecks : IO (Nat × Nat) := do
   r.check "L697" (_guard_98 ())
   r.check "L700" (_guard_99 ())
   r.check "L705" (_guard_100 ())
+  r.check "raw admitted" (rawRefusal [1, 2, 3] rawCalls == none)
+  r.check "raw single" (rawRefusal [1, 3] rawCalls == some firstRefusal)
+  r.check "raw multiple" (rawRefusal [1] rawCalls == some (firstRefusal ++
+    ". Other forbidden procedures reached include 3 (the count increment procedure)"))
+  r.check "raw malformed" (rawRefusal [1, 2, 3] { rawCalls with funcs := rawCalls.funcs.take 3 } ==
+    some "function 0: raw call graph reachability failed")
   r.finish
 
 end IxCCTests.Recheck.PerfContractTests
