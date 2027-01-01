@@ -2854,7 +2854,10 @@ mod tests {
 
     assert!(v7_params_label(V7Parameters::INNER_ARITY16_DEFAULT).contains("mla=4"));
     assert!(v7_params_label(V7Parameters::INNER_HIGH_ARITY_DEFAULT).contains("mla=3"));
+    assert!(v7_params_label(V7Parameters::INNER_DEFAULT).contains("mla=4"));
+    assert!(v7_params_label(V7Parameters::INNER_LB4_DEFAULT).contains("mla=4"));
     assert!(v7_params_label(V7Parameters::RETIRED_BINARY_LB3).contains("mla=1"));
+    assert!(v7_params_label(V7Parameters::RETIRED_BINARY_LB4).contains("mla=1"));
 
     let gib = 1u64 << 30;
     // CPU auto-sizing stays bounded by DEFAULT_V7_SHARD_MAX_CELLS and host RAM.

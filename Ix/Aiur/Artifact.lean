@@ -10,8 +10,7 @@ public import IxCK.Ixon.Codec
 Lean's exporters write packages in Ixon serialization (`Aiur.Artifact`); an
 artifact's identity is the BLAKE3 digest of its file. `ix` prints the digest of
 every artifact it uses, checks it against a pinned digest when one is given
-(`--aiur-artifact-digest`, `IX_AIUR_ARTIFACT_DIGEST` and their aggregation
-counterparts), and caches exported artifacts by it:
+(`--aiur-artifact-digest` or `--aggr-artifact-digest`), and caches exported artifacts by it:
 `.lake/aiur/{target}-{digest}.ixa`, with `{target}-{key}.ref` recording the
 digest exported for a source key. Rust hosts verify content-addressed names
 on load (`aiur::artifact::read`), so a cached artifact that no longer matches
@@ -55,14 +54,19 @@ private def recordedProgram? (target digest : String) : Option String :=
       if programs.contains program && identity == digest then some program else none
     | _ => none
 
-/-- Admit the compiled package at `path` for use: check that it is one, print
-its 64-hex BLAKE3 digest, and refuse it when it differs from the `expected` digest. -/
-def admit (target : String) (path : String) (expected : Option String := none) :
-    IO AddressV05 := do
+/-- The compiler identity and program digest determine the source reference.
+Both hash steps use the same 32-byte BLAKE3 as the Rust artifact reader. -/
+def sourceKey (compiler : ByteArray) (program : String) : AddressV05 :=
+  AddressV05.blake3 ((AddressV05.blake3 compiler).hash ++ program.toUTF8)
+
+private def packageDigest (path : String) : IO AddressV05 := do
   let bytes ← IO.FS.readBinFile path
   unless (bytes.extract 0 packageMagic.size).data == packageMagic.data do
     throw (IO.userError s!"{path} is not a compiled Aiur package")
-  let digest := AddressV05.blake3 bytes
+  return AddressV05.blake3 bytes
+
+private def checkPin (target path : String) (digest : AddressV05)
+    (expected : Option String) : IO Unit := do
   IO.eprintln s!"[aiur] {target} artifact {path}: blake3 {digest}"
   match expected with
   | some expected =>
@@ -72,6 +76,11 @@ def admit (target : String) (path : String) (expected : Option String := none) :
     match recordedProgram? target (toString digest) with
     | some program => IO.eprintln s!"[aiur] artifact matches {program} in tools/formal-aiur.keys"
     | none => IO.eprintln s!"[aiur] warning: {target} artifact has no matching release digest"
+
+/-- Check the package magic and the optional BLAKE3 pin on the same bytes. -/
+def admit (target path : String) (expected : Option String := none) : IO AddressV05 := do
+  let digest ← packageDigest path
+  checkPin target path digest expected
   return digest
 
 private def writeAtomically (path : System.FilePath) (text : String) : IO Unit := do
@@ -92,14 +101,14 @@ def cachedReadOnly? (directory : System.FilePath) (target : String) (key : Addre
   let ref := directory / s!"{target}-{key}.ref"
   unless ← ref.pathExists do return none
   let digest := (← IO.FS.readFile ref).trimAscii.toString
-  unless (AddressV05.fromString digest).isSome do
-    throw (IO.userError s!"cached artifact ref {ref} has invalid BLAKE3 digest {digest}; delete it to export again")
+  unless (AddressV05.fromString digest).map toString == some digest do
+    throw (IO.userError s!"cached artifact ref {ref} has invalid BLAKE3 digest")
   let path := directory / s!"{target}-{digest}.{extension}"
   unless ← path.pathExists do return none
-  let actual := AddressV05.blake3 (← IO.FS.readBinFile path)
+  let actual ← packageDigest path.toString
   unless toString actual == digest do
     throw (IO.userError s!"cached artifact {path} hashes to {actual}, not its digest; delete it to export again")
-  let _ ← admit target path.toString expected
+  checkPin target path.toString actual expected
   return some path.toString
 
 /-- The artifact cached in `directory` for `target` under the source `key`,
@@ -120,11 +129,12 @@ def cached (directory : System.FilePath) (target : String) (key : AddressV05)
   let tmp := directory / s!"{target}-{key}.tmp.{← IO.Process.getPID}.{← IO.monoNanosNow}"
   try
     exportTo tmp
-    let digest := AddressV05.blake3 (← IO.FS.readBinFile tmp)
+    -- Validate the temporary export before publishing either cache name.
+    let digest ← packageDigest tmp.toString
     let path := file (toString digest)
+    checkPin target path.toString digest expected
     IO.FS.rename tmp path
     writeAtomically ref s!"{digest}\n"
-    let _ ← admit target path.toString expected
     return path.toString
   finally
     if ← tmp.pathExists then IO.FS.removeFile tmp

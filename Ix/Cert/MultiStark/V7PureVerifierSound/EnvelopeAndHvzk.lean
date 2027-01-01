@@ -15,6 +15,9 @@ Certifies:
 
 set_option autoImplicit false
 
+open private MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing
+  from MultiStark.Modules.V7.PureVerifierV7
+
 namespace Ix.Cert.MultiStark.V7PureVerifierSound
 
 open Cryptix.CertiFRI
@@ -644,7 +647,8 @@ theorem verifyV7EnvelopeBytes_sound_guards {vkBytes claimsBytes envelope : ByteA
       hdr.claimDigest64.toBytes = v7ClaimDigest64 expected ∧
       hdr.params = friToV7Params k.sys.fri ∧
       V7PureVerifier.verifyProtocolV7Bytes vkBytes claimsBytes (envelope.extract 141 envelope.size) = true := by
-  unfold V7PureVerifier.verifyV7EnvelopeBytes verifyV7EnvelopeBytesWith at hacc
+  unfold V7PureVerifier.verifyV7EnvelopeBytes verifyV7EnvelopeBytesWith
+    MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing at hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc
@@ -773,7 +777,8 @@ theorem verifyV7ZkEnvelopeBytes_sound_guards {vkBytes claimsBytes envelope : Byt
       hdr.claimDigest64.toBytes = v7ClaimDigest64 expected ∧
       hdr.params = friToV7Params k.sys.fri ∧
       V7PureVerifier.verifyProtocolV7ZkBytes vkBytes claimsBytes (envelope.extract 141 envelope.size) = true := by
-  unfold V7PureVerifier.verifyV7EnvelopeBytes verifyV7EnvelopeBytesWith at hacc
+  unfold V7PureVerifier.verifyV7EnvelopeBytes verifyV7EnvelopeBytesWith
+    MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing at hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc
   obtain ⟨_, hacc⟩ := except_if_throw hacc

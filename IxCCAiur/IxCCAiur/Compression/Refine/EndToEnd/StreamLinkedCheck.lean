@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16Check
+import IxCCAiur.Compression.Refine.EndToEnd.StreamPack16Adapter
 import IxCCAiur.Compression.Refine.EndToEnd.StreamBitVecCheck
 import IxCCAiur.Compression.Refine.EndToEnd.StreamCodecs
 import IxCCAiur.Compression.Refine.EndToEnd.StreamHashCallerCheck
@@ -190,6 +190,13 @@ def checkBoundFunB2M16 (src : IxCC.Src.Program) (l : Driver.TypedLinked)
         (sym != "ixvm.bytes.pack16_mod" || (Pack16.checkedResult fd.body).isSome)
       | _, _, _ => false
 
+/-- Check the unmodified pre-fusion packing wrapper at every selected ID. -/
+def Pack16.checkAdapters (src : IxCC.Src.Program) (l : Driver.TypedLinked) : Bool :=
+  l.loweredPreFuse?.any fun pre => l.boundFunIds.all fun fid =>
+    boundFunIntrinsic? src l fid != some "ixvm.bytes.pack16_mod" ||
+      Pack16.checkUnfused (StructuredEntry.functionsOnly l.firWork) l.lowered.cert
+        l.bigNatPlan pre.program.functions fid
+
 /-- **Live Ix 0.6 29-binding `B2M16` linked-program check (`checkLinkedB2M16_29`):**
 FunId-polymorphic executable gate verifying the exact 29 live `B2M16` certified bindings
 (including `b2m16.compress64` and `ixvm.bytes.pack16_mod`, zero `blake3.*`), canonical 128-hex
@@ -202,6 +209,7 @@ def checkLinkedB2M16_29 (src : IxCC.Src.Program) (l : Driver.TypedLinked) : Bool
   Lower.allDistinct l.boundFunIds &&
   l.byteListElimFired &&
   BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions &&
+  Pack16.checkAdapters src l &&
   match l.loweredRaw?, l.loweredPreFuse?, l.paramsDesc? with
   | some lp, some _, some _ =>
     let s := l.prepared.environment.source
@@ -258,7 +266,7 @@ theorem checkLinkedB2M16_29_sound {src : IxCC.Src.Program} {l : Driver.TypedLink
     InlineFuseDriverBridge.checkLibNoProgCallsExcept [l.entry] l.prepared.environment.source = true := by
   unfold checkLinkedB2M16_29 at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨hlen, _hnd⟩, hble⟩, hbpLib⟩, hrest⟩ := h
+  obtain ⟨⟨⟨⟨⟨hlen, _hnd⟩, hble⟩, hbpLib⟩, _adapter⟩, hrest⟩ := h
   cases hraw : l.loweredRaw? with
   | none => rw [hraw] at hrest; exact nomatch hrest
   | some lp =>

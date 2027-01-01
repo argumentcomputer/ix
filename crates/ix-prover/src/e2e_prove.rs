@@ -31,6 +31,7 @@ use ixon::{
 use multi_stark::types::Val;
 use record_pool::RecordPool;
 use serde_json::{Value, json};
+use stark_verifier::compress_wrap::decode_claims as decode_claims_vals;
 
 use crate::{
   aggregate::{
@@ -416,6 +417,23 @@ impl WhirTerminalChoice {
   }
 }
 
+// A bridged run emits two envelopes. Charge the terminal prover stats and
+// the whole run's wall time only once. The bridge has no separate prover
+// timer here, but its independent verification is measured on its own row.
+enum TerminalWhirTiming {
+  Measured { prove_ms: f64, wall_ms: f64 },
+  SharedBridge,
+}
+
+impl TerminalWhirTiming {
+  fn charge(self, tag: &str) -> (f64, f64, Option<String>) {
+    match self {
+      Self::Measured { prove_ms, wall_ms } => (prove_ms, wall_ms, None),
+      Self::SharedBridge => (0.0, 0.0, Some(format!("terminal_whir_{tag}_zk.bin"))),
+    }
+  }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compress_root_to_terminal_whir(
   log_tag: &str,
@@ -567,8 +585,7 @@ fn compress_root_to_terminal_whir(
                            wcfg: &WhirConfig,
                            env_bytes: &[u8],
                            expected_root0: Option<[u64; 8]>,
-                           prove_ms: f64,
-                           wall_ms: f64,
+                           timing: TerminalWhirTiming,
                            qpow_used: usize,
                            source: &str|
    -> Result<Value, String> {
@@ -609,10 +626,12 @@ fn compress_root_to_terminal_whir(
     };
     let mode_tag = if wmode.is_zk() { "zk" } else { "transparent" };
     let fname = format!("terminal_whir_{tag}_{mode_tag}.bin");
+    let (prove_ms, wall_ms, shared_with) = timing.charge(tag);
+    let timing_scope = if shared_with.is_some() { "shared" } else { "measured" };
     fs::write(out_dir.join(&fname), env_bytes).map_err(|e| e.to_string())?;
     let mode_cap = wmode.max_envelope_bytes();
     eprintln!(
-      "[{log_tag}] Option D2 CertiWHIR {} {} (dev={}, tier={}, src={source}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
+      "[{log_tag}] Option D2 CertiWHIR {} {} (dev={}, tier={}, src={source}, timing={timing_scope}): {} B ({:.2} KiB < {} B), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, tamper=REJECT",
       preset.name(),
       wmode.label(),
       wdev.label(),
@@ -627,6 +646,8 @@ fn compress_root_to_terminal_whir(
     Ok(json!({
       "file": fname,
       "source": source,
+      "timing_scope": timing_scope,
+      "shared_timing_with_file": shared_with,
       "preset": preset.name(),
       "mode": wmode.label(),
       "hop3_tier": hdr.hop3_tier.name(),
@@ -703,8 +724,7 @@ fn compress_root_to_terminal_whir(
         &wcfg,
         &wproof.proof,
         Some(wproof.root0),
-        wproof.stats.prove_ms,
-        w_wall_ms,
+        TerminalWhirTiming::Measured { prove_ms: wproof.stats.prove_ms, wall_ms: w_wall_ms },
         wproof.params.query_pow_bits,
         if wmode.is_zk() { "hop4b-zk" } else { "hop4-trans" },
       )?);
@@ -728,8 +748,7 @@ fn compress_root_to_terminal_whir(
           &trans_cfg,
           trans_env,
           None,
-          wproof.stats.prove_ms,
-          w_wall_ms,
+          TerminalWhirTiming::SharedBridge,
           trans_qpow,
           "hop4a-trans-from-bridge",
         )?);
@@ -1255,41 +1274,6 @@ pub fn run_e2e_prove(
   fs::write(&summary_path, &pretty).map_err(|e| e.to_string())?;
   println!("{pretty}");
   Ok(())
-}
-
-fn decode_claims_vals(buf: &[u8]) -> Result<Vec<Vec<Val>>, String> {
-  use multi_stark::p3_field::PrimeCharacteristicRing;
-  if buf.len() < 8 {
-    return Err("claims file truncated".into());
-  }
-  let count = usize::try_from(u64::from_le_bytes(buf[..8].try_into().unwrap()))
-    .map_err(|_| "claims count overflow".to_owned())?;
-  let mut pos = 8usize;
-  let mut out = Vec::with_capacity(count);
-  for _ in 0..count {
-    if pos + 8 > buf.len() {
-      return Err("claims row len truncated".into());
-    }
-    let len = usize::try_from(u64::from_le_bytes(
-      buf[pos..pos + 8].try_into().unwrap(),
-    ))
-    .map_err(|_| "claim len overflow".to_owned())?;
-    pos += 8;
-    let bytes_needed = len.checked_mul(8).ok_or("claim byte len overflow")?;
-    if pos + bytes_needed > buf.len() {
-      return Err("claims row words truncated".into());
-    }
-    let mut row = Vec::with_capacity(len);
-    for chunk in buf[pos..pos + bytes_needed].chunks_exact(8) {
-      row.push(Val::from_u64(u64::from_le_bytes(chunk.try_into().unwrap())));
-    }
-    pos += bytes_needed;
-    out.push(row);
-  }
-  if pos != buf.len() {
-    return Err("trailing bytes in claims file".into());
-  }
-  Ok(out)
 }
 
 /// Retired `bench-v6-v7` subcommand (fails closed).
@@ -2364,6 +2348,23 @@ struct ShrunkRootForWhir {
   wall_s: f64,
 }
 
+// The Blackwell final wrap can need >2.55B cells and >2^23 rows to
+// shrink 3 shards to 1. On CPU, leave the normal limits in place:
+// an override skips RAM-aware sizing in prove_record_streamed_batch.
+fn configure_root_shrink_caps(
+  cfg: &mut FormalV7Config,
+  device: Option<i32>,
+  initial_shards: usize,
+) {
+  if device.is_none() || initial_shards > 4 {
+    return;
+  }
+  cfg.shard_max_cells_aggr
+    .get_or_insert(cfg.shard_max_cells.unwrap_or(0).max(12_000_000_000));
+  cfg.shard_max_rows_aggr
+    .get_or_insert(cfg.shard_max_rows.max(33_554_432));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn shrink_root_for_whir(
   ixvm_prog: &crate::system::Program,
@@ -2377,20 +2378,7 @@ fn shrink_root_for_whir(
   initial_shards: usize,
   out_dir: &Path,
 ) -> Result<ShrunkRootForWhir, String> {
-  // Under Pure `v7` Mode 8b (`64e7188e7f`), a final `<= 4 -> 1` unary wrap needs
-  // > 2.55B cells / > 2^23 rows (observed ~5.3 GiB record, 1.8 GiB VRAM, 14.9s
-  // on Blackwell). Relax `shard_max_{cells,rows}_aggr` when callers did not
-  // pin explicit aggr caps so `3 -> 1` never stalls at a 3-shard fixed point.
-  if initial_shards <= 4 {
-    if v7_cfg.shard_max_cells_aggr.is_none() {
-      v7_cfg.shard_max_cells_aggr =
-        Some(v7_cfg.shard_max_cells.unwrap_or(0).max(12_000_000_000));
-    }
-    if v7_cfg.shard_max_rows_aggr.is_none() {
-      v7_cfg.shard_max_rows_aggr =
-        Some(v7_cfg.shard_max_rows.max(33_554_432));
-    }
-  }
+  configure_root_shrink_caps(&mut v7_cfg, device, initial_shards);
   let backend = FormalV7::new(ixvm_prog, aggr_prog, 1, device, v7_cfg)?
     .with_max_ram_bytes(max_ram_bytes);
   let lanes = backend.lanes(1)?;
@@ -2678,16 +2666,7 @@ pub fn run_v7_shrink_whir<I: Iterator<Item = String>>(
       retention: configured_v7_retention().unwrap_or(V7Retention::Drop),
       zk_seed: None,
     };
-    if initial_shards <= 4 {
-      if v7_cfg.shard_max_cells_aggr.is_none() {
-        v7_cfg.shard_max_cells_aggr =
-          Some(v7_cfg.shard_max_cells.unwrap_or(0).max(12_000_000_000));
-      }
-      if v7_cfg.shard_max_rows_aggr.is_none() {
-        v7_cfg.shard_max_rows_aggr =
-          Some(v7_cfg.shard_max_rows.max(33_554_432));
-      }
-    }
+    configure_root_shrink_caps(&mut v7_cfg, device, initial_shards);
 
     let backend = FormalV7::new(&ixvm_prog, &aggr_prog, 1, device, v7_cfg)?
       .with_max_ram_bytes(effective_max_ram_bytes);
@@ -2840,6 +2819,100 @@ mod mathlib_diag_tests {
   };
   use ixvm::fft::{FftSummary, giga, trace_chip_gpu_eligible};
   use std::collections::HashSet;
+
+  #[test]
+  fn v7_root_claims_roundtrip_all_roles_and_reject_aliases() {
+    use multi_stark::p3_field::PrimeField64;
+    use stark_verifier::v7::{
+      v7_aggr_claims_bytes, v7_outer_claim_aggr, v7_outer_claim_ixvm,
+    };
+    let leaf = v7_outer_claim_ixvm(0, b"statement");
+    let root = v7_outer_claim_aggr(1, b"allowed", b"statement");
+    let aggr = v7_aggr_claims_bytes(&[&root]);
+    let (narrow, _, _) =
+      crate::hop25::hop25_narrow_claims_from_inner_claims(1, &aggr).unwrap();
+    assert_eq!(decode_claims_vals(&narrow).unwrap()[0].len(), 20);
+    for wire in [
+      v7_aggr_claims_bytes(&[]),
+      v7_aggr_claims_bytes(&[&[]]),
+      v7_aggr_claims_bytes(&[&leaf]),
+      aggr,
+      narrow,
+      v7_aggr_claims_bytes(&[&leaf, &[], &root, &[Val::ORDER_U64 - 1]]),
+      v7_aggr_claims_bytes(&[&vec![1; 65_537]]),
+    ] {
+      let rows = decode_claims_vals(&wire).unwrap();
+      assert_eq!(stark_verifier::claims_bytes(&rows), wire);
+      assert!(decode_claims_vals(&wire[..wire.len() - 1]).is_err());
+      let mut trailing = wire;
+      trailing.extend_from_slice(&0u64.to_le_bytes());
+      assert!(decode_claims_vals(&trailing).is_err());
+    }
+    for word in [Val::ORDER_U64, Val::ORDER_U64 + 1, u64::MAX] {
+      assert!(decode_claims_vals(&v7_aggr_claims_bytes(&[&[word]])).is_err());
+    }
+    assert!(decode_claims_vals(&u64::MAX.to_le_bytes()).is_err());
+    let mut bad_row = 1u64.to_le_bytes().to_vec();
+    bad_row.extend_from_slice(&u64::MAX.to_le_bytes());
+    assert!(decode_claims_vals(&bad_row).is_err());
+  }
+
+  #[test]
+  fn terminal_whir_charges_shared_bridge_once_per_preset() {
+    for tag in ["v7j", "cdhz25"] {
+      let measured = || TerminalWhirTiming::Measured { prove_ms: 17.0, wall_ms: 53.0 }.charge(tag);
+      let (prove, wall, shared) = measured();
+      assert!(shared.is_none());
+      let (bridge_prove, bridge_wall, owner) = TerminalWhirTiming::SharedBridge.charge(tag);
+      assert_eq!(owner, Some(format!("terminal_whir_{tag}_zk.bin")));
+      assert_eq!((prove + bridge_prove, wall + bridge_wall), (17.0, 53.0));
+      // Direct two-mode runs do invoke the prover separately.
+      let (other_prove, other_wall, _) = measured();
+      assert_eq!((prove + other_prove, wall + other_wall), (34.0, 106.0));
+    }
+  }
+
+  #[test]
+  fn root_shrink_cpu_keeps_ram_sizing_and_explicit_limits() {
+    let mut cfg = FormalV7Config::default();
+    configure_root_shrink_caps(&mut cfg, None, 3);
+    assert_eq!(cfg.shard_max_rows_aggr, None);
+    assert_eq!(cfg.shard_max_cells_aggr.or(cfg.shard_max_cells), None);
+    let ram = 8u64 << 30;
+    let cells = crate::v7::default_v7_shard_max_cells_for_resources(
+      None,
+      cfg.params.log_blowup,
+      Some(ram),
+    );
+    assert_eq!(cells, ram / (2 * 64));
+
+    cfg.shard_max_cells = Some(50_000_000);
+    cfg.shard_max_rows = 1 << 20;
+    configure_root_shrink_caps(&mut cfg, None, 4);
+    assert_eq!(cfg.shard_max_cells_aggr, None);
+    assert_eq!(cfg.shard_max_rows_aggr, None);
+    assert_eq!(cfg.shard_max_cells, Some(50_000_000));
+    assert_eq!(cfg.shard_max_rows, 1 << 20);
+  }
+
+  #[test]
+  fn root_shrink_gpu_lift_respects_explicit_aggregation_caps() {
+    let mut cfg = FormalV7Config::default();
+    configure_root_shrink_caps(&mut cfg, Some(0), 5);
+    assert_eq!(cfg.shard_max_cells_aggr, None);
+    assert_eq!(cfg.shard_max_rows_aggr, None);
+    configure_root_shrink_caps(&mut cfg, Some(0), 4);
+    assert_eq!(cfg.shard_max_cells_aggr, Some(12_000_000_000));
+    assert_eq!(cfg.shard_max_rows_aggr, Some(1 << 25));
+
+    for device in [None, Some(1)] {
+      cfg.shard_max_cells_aggr = Some(40_000_000);
+      cfg.shard_max_rows_aggr = Some(1 << 19);
+      configure_root_shrink_caps(&mut cfg, device, 2);
+      assert_eq!(cfg.shard_max_cells_aggr, Some(40_000_000));
+      assert_eq!(cfg.shard_max_rows_aggr, Some(1 << 19));
+    }
+  }
 
   #[test]
   fn cli_rejects_retired_v6_flags_and_subcommands_fail_closed() {

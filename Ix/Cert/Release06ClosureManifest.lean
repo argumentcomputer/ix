@@ -4,6 +4,18 @@ import Ix.Cert.V7.Params
 import Ix.Cert.MultiStark.V7PureVerifierSound
 import Ix.Cert.Whir.BoundVerifierSound
 import Ix.Cert.Whir.SingleDigestHost
+import Ix.Cert.Whir.SingleDigestDirect
+import Ix.Cert.Whir.SingleDigestTranscript
+import Ix.Cert.Whir.SingleDigestBatch
+import Ix.Cert.Whir.SingleDigestKeys
+import Ix.Cert.Whir.SingleDigestQueries
+import Ix.Cert.Whir.SingleDigestHostExecution
+import Ix.Cert.Whir.SingleDigestAuditHost
+import Ix.Cert.Whir.SingleDigestWhirHost
+import Ix.Cert.Whir.SingleDigestDomain
+import Ix.Cert.Whir.SingleDigestRoutes
+import Ix.Cert.Whir.SingleDigestRecording
+import Ix.Cert.V7.ProfileAgreement
 import Ix.Cert.Whir.V7Pinned
 import Ix.Cert.Aggr.AggregationV7Sound
 import Ix.Cert.Aggr.RelativizedQrom
@@ -22,12 +34,22 @@ headline soundness and HVZK theorems across:
 * `Ix.Cert.V7.Params`: locked Pure Protocol `v7` (`CDHZ25`, `Fp^5`, `BLAKE2b-512`) parameter
   floors and strict policy controls;
 * `Ix.Cert.MultiStark.V7PureVerifierSound`: executed pure-Lean Protocol `v7` (`F9 00`) and
-  `v7-zk` (`F9 02`) verifier guards, unconditional contractive multi-arity QROM-128 soundness,
+  `v7-zk` (`F9 02`) verifier guards, the contractive multi-arity component bound,
   and shipped unindexed-leaf `Salt64` ROM HVZK;
 * `Ix.Cert.Whir.SingleDigestHost` and `Ix.Cert.Whir.V7Pinned` connect the
   full-width public inputs to the verifier and the conditional ROM execution
-  through the message accumulator. The existing vector-valued probability
-  bounds concern a different experiment.
+  through the first three opening commitments at PC 8556. The direct modes use the same
+  oracle for key decoding, openings and per-shard checks. The direct
+  online decision uses fewer than 2^40 calls in either mode.
+  The B2M16 host queries have separate exact counts. The online WHIR verifier
+  uses at most 50,930 queries, plus one for the fixed route.
+  For any finite family of requests, all possible query paths and extra caller
+  addresses fit one finite domain. A bounded adaptive selection uses the same
+  table as the selected verifier. These are deterministic statements.
+  With one 512-bit answer per query, the recording reduction charges the verifier
+  cap and preserves the selected outcome. Bounding the recorded event remains open.
+  The outer AIR and WHIR transcripts use one execution. The existing vector-valued
+  probability bounds concern a different experiment.
 * `Ix.Cert.Whir.BoundVerifierSound` & `CryptixProofs.CertiWHIR.P3.WhirExt5Sound`: executed
   Option D2 `CertiWHIR v2` (`F9 04` / `F9 05`) bound verifier soundness, all-9-config
   `checkDagPushSafe` + `safe256` schedule soundness, `Hop 2.5` `innerClaimDigest` binding,
@@ -67,6 +89,38 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.Whir.SingleDigestFixed
   Ix.Cert.Whir.SingleDigestB2M16
   Ix.Cert.Whir.SingleDigestHost
+  Ix.Cert.Whir.SingleDigestDirect
+  Ix.Cert.Whir.SingleDigestTranscript
+  Ix.Cert.Whir.SingleDigestBatch
+  Ix.Cert.Whir.SingleDigestFri
+  Ix.Cert.Whir.SingleDigestOpenings
+  Ix.Cert.Whir.SingleDigestFootprint
+  Ix.Cert.Whir.SingleDigestQueries
+  Ix.Cert.Whir.SingleDigestKeys
+  Ix.Cert.Whir.SingleDigestChallenger
+  Ix.Cert.Whir.SingleDigestReplay
+  Ix.Cert.Whir.SingleDigestAudit
+  Ix.Cert.Whir.SingleDigestAuditControls
+  Ix.Cert.Whir.SingleDigestTail
+  Ix.Cert.Whir.SingleDigestAuditBudget
+  Ix.Cert.Whir.SingleDigestExecution
+  Ix.Cert.Whir.SingleDigestAuditLimits
+  Ix.Cert.Whir.SingleDigestHostFootprint
+  Ix.Cert.Whir.SingleDigestHostExecution
+  Ix.Cert.Whir.SingleDigestAuditOnline
+  Ix.Cert.Whir.SingleDigestAuditHost
+  Ix.Cert.Whir.SingleDigestWhirProgram
+  Ix.Cert.Whir.SingleDigestWhirSteps
+  Ix.Cert.Whir.SingleDigestWhirCore
+  Ix.Cert.Whir.SingleDigestWhirLayers
+  Ix.Cert.Whir.SingleDigestWhirAir
+  Ix.Cert.Whir.SingleDigestWhirBound
+  Ix.Cert.Whir.SingleDigestWhirEnvelope
+  Ix.Cert.Whir.SingleDigestWhirHost
+  Ix.Cert.Whir.SingleDigestDomain
+  Ix.Cert.Whir.SingleDigestRoutes
+  Ix.Cert.Whir.SingleDigestRecording
+  Ix.Cert.V7.ProfileAgreement
   Ix.Cert.Whir.V7Circuit
   Ix.Cert.Whir.V7System
   Ix.Cert.Whir.V7Pinned
@@ -204,7 +258,133 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Whir.SingleDigest.vmWire_claim,
   ``Ix.Cert.Whir.SingleDigest.aggregate_concrete,
   ``Ix.Cert.Whir.SingleDigest.accepted_aggregate,
-  ``Ix.Cert.Whir.V7Pinned.accepted_pinned
+  ``Ix.Cert.Whir.V7Pinned.accepted_pinned,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ClaimAcc.exec_accumulate,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.claim_payload,
+  ``Ix.Cert.Whir.SingleDigest.rounds,
+  ``Ix.Cert.Whir.SingleDigest.accepted_transcript,
+  ``Ix.Cert.Whir.SingleDigest.installed_transcript,
+  ``Ix.Cert.Whir.SingleDigest.aggregate_transcript,
+  ``Ix.Cert.Whir.SingleDigest.Direct.verify_concrete,
+  ``Ix.Cert.Whir.SingleDigest.Direct.installed,
+  ``Ix.Cert.Whir.SingleDigest.Direct.key_concrete,
+  ``Ix.Cert.Whir.SingleDigest.Direct.zkKey_concrete,
+  ``Ix.Cert.Whir.SingleDigest.Direct.authKey_concrete,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted_vm,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted_floor,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch,
+  ``Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.shard_start,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ShardStart.observe_shard,
+  ``Ix.Cert.V7.ProfileAgreement.floor,
+  ``Ix.Cert.V7.ProfileAgreement.presets,
+  ``Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent,
+  ``Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.pruned_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.hiding_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.run_opening,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.opening_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.transparent_header,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.hiding_header,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.authenticated_key,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.transparent_join,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.hiding_join,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.active_map,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.stage_two,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.alpha,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.zero_difficulty,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.positive_difficulty_buffered,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.transcript_zero,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Tail.transcript_tail_exact,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Tail.v7_tail_controls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.covers_check,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.covers_checkZk,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.bound_check,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.bound_checkZk,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.transparent_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.hiding_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.bounded_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.installed_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Limits.accepted_cost,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Limits.presets,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Limits.uniform_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.vm_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.aggregate_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.aggregate_addresses,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.no_legacy_vm,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.vm_wire_digest,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Host.aggregate_wire_digests,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.vm_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.aggregate_execution,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.installed_vm,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.zeta_payload,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.Zeta.agrees,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.point_checks,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.PointCheck.accepted,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.schedules,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.call_limit,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.verify_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_footprint,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.route_limits,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.aggregate_recorded,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_verify,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_verify,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.verify_calls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.WHIR.aggregate_calls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.job_iff,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.uniform,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.recorded,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.success_log,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.bound_vm,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.bound_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Online.aggregate_trace,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.BatchCom.first_batch,
+  ``Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.batch_commits,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.inputs_finite,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.inputs_bound,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.onSite_lift,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.onSite_bound,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.onSite_calls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.site_card,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.extend_table,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.adaptive_pair,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.check_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Domain.check_calls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.job_run,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.job_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.range_iff,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.address_eq,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.lift_check,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.check_calls,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.extend,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.cap_upper,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.site_card,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_run,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.choose_run,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Routes.choose_bound,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.perm_zero,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.program_run,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.program_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_on_table,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.has_extension,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.program_bound,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay,
+  ``Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/
@@ -212,7 +392,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-06-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_RELEASE06_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-06-closure-manifest.txt`. -/
-def pinnedDigest : String := "942ba086f80c2d014dfba24efcad29b85a51da12663bf8fc7b283c1bd9b28c2e"
+def pinnedDigest : String := "817ecb977b77e12e857f57a1f0feaffadeac8be469802a935cc09876b4a70684"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

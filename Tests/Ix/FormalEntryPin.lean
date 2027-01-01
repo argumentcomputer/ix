@@ -247,7 +247,7 @@ private def checkHeliumP0P1Controls : IO Unit := do
     -- Forged Option D2 v2 (`WhirEnvelopeHeaderV2`) `F9 04` and `F9 05` envelopes with
     -- synthetic bodies MUST also be rejected fail-closed (`rc = 1`, zero `ok:` on stdout)
     -- by live Pure-Lean `WhirVerAir` (`defaultBoundHop4Backend`, `isLinked = true`).
-    let mkForgedWhirV2 (zk : Bool) : IO Address := do
+    let mkForgedWhirV2 (zk : Bool) (claim : Ix.Claim) : IO Address := do
       let hdr := Ix.Cert.Whir.WhirEnvelopeHeaderV2.mkProd zk .v7J .s1
         validVkDig64 forgedClaimDig64
       let hb ← IO.ofExcept (hdr.encode true |>.mapError fun e => s!"forged whir v2 hdr: {reprStr e}")
@@ -256,9 +256,23 @@ private def checkHeliumP0P1Controls : IO Unit := do
       let whir := hdr4 ++ ByteArray.mk (Array.replicate 64 0xAA)
       let inner ← IO.ofExcept (Ix.Cert.Whir.packHop4InnerEnvelope zk air whir |>.mapError fun e =>
         s!"forged whir v2 inner: {reprStr e}")
-      storePut (Ixon.Proof.ser { claim := forgedFalseClaim, proof := hb ++ inner })
-    let forgedV2F904Addr ← mkForgedWhirV2 false
-    let forgedV2F905Addr ← mkForgedWhirV2 true
+      storePut (Ixon.Proof.ser { claim, proof := hb ++ inner })
+    -- Check only the wrapper kind here. Catalog membership still requires --ixc.
+    IO.ofExcept (FormalAggregate.checkAggrClaimKind forgedFalseClaim)
+    IO.ofExcept (FormalAggregate.checkAggrClaimKind (.catalog (Address.blake3 "members".toUTF8)))
+    -- An ordinary Check clears default claim policy. Both WHIR modes must
+    -- reject it as an aggregate before trying to open the missing key.
+    let leaf := Ix.Claim.check ctx (Address.blake3 "leaf".toUTF8) none
+    for zk in [false, true] do
+      let addr ← mkForgedWhirV2 zk leaf
+      let args := #["verify", "--aggregate", "--root-only", "--aggr-vk",
+        (tempHome / "missing.vk").toString, toString addr]
+      let out ← IO.Process.output { cmd := ixExe.toString, args, env := scrubEnv }
+      unless out.exitCode == 1 && !mentions out.stdout "ok:" &&
+          mentions (out.stdout ++ out.stderr) "aggregate must carry CheckEnv or Catalog" do
+        throw (IO.userError s!"formal-entry-pin: wrong WHIR aggregate rejection (zk={zk}, rc={out.exitCode})\n{out.stdout}\n{out.stderr}")
+    let forgedV2F904Addr ← mkForgedWhirV2 false forgedFalseClaim
+    let forgedV2F905Addr ← mkForgedWhirV2 true forgedFalseClaim
     for (lbl, args) in #[
         ("default ix verify forged v2 F9 04", #["verify", toString forgedV2F904Addr]),
         ("default ix verify forged v2 F9 05", #["verify", toString forgedV2F905Addr]),

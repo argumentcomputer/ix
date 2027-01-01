@@ -13,6 +13,9 @@ The proof does not infer the observations or child proofs from a root proof.
 set_option autoImplicit false
 set_option maxRecDepth 4096
 
+open private MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing
+  from MultiStark.Modules.V7.PureVerifierV7
+
 namespace Ix.Cert.Aggr.V7Child
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
@@ -206,7 +209,8 @@ theorem acceptedTag {key wire env : ByteArray}
     env.get! 1 = (if zk then 2 else 0) := by
   change Ix.Cert.MultiStark.V7PureVerifier.verifyV7EnvelopeBytes zk key wire env = .ok () at ok
   simp only [Ix.Cert.MultiStark.V7PureVerifier.verifyV7EnvelopeBytes,
-    _root_.MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytesWith, bind_error, reject_or] at ok
+    _root_.MultiStark.V7.PureVerifierV7.verifyV7EnvelopeBytesWith,
+    MultiStark.V7.PureVerifierV7.verifyEnvelopeUsing, bind_error, reject_or] at ok
   obtain ⟨_, _, _, _, _, tag, _⟩ := ok
   simp only [Bool.or_eq_true, bne_iff_ne, not_or, not_not] at tag
   exact tag.1.1.2

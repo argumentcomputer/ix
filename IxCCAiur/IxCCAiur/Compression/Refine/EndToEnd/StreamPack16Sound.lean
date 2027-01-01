@@ -155,7 +155,7 @@ theorem linked {src : IxCC.Src.Program} {l : Driver.TypedLinked}
   refine ⟨g, member, sym, ?_⟩
   unfold checkLinkedB2M16_29 at ok
   simp only [Bool.and_eq_true, and_assoc] at ok
-  have tail := ok.2.2.2.2
+  have tail := ok.2.2.2.2.2
   split at tail
   · simp only [Bool.and_eq_true, and_assoc] at tail
     exact bound (List.all_eq_true.mp tail.1 g member) sym

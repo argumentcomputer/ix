@@ -124,7 +124,7 @@ def infer' (r : Ix.Kernel.Cached.CoreFnsI .source) (a : Expr .source) : Except S
   | .error e => .error (toString e)
 
 /-- The check view's functions. -/
-def checkKnot (fe : FEnv .source) : Ix.Kernel.Cached.CoreFnsI .source :=
+@[instance_reducible] def checkKnot (fe : FEnv .source) : Ix.Kernel.Cached.CoreFnsI .source :=
   Ix.Kernel.Cached.coreKnotI .verified fe Ix.Kernel.checkFuel
 
 /-- The blocks, in install order: name, formers, recursors. -/

@@ -1138,12 +1138,15 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
 ///   precede parents (checked by `recompute_degrees`), this enforces both that
 ///   no constraint root reaches a stage-2 column or public value and that no
 ///   unused stage-2/public node precedes a constraint root.
-fn check_compiler_contexts(
+pub fn check_compiler_contexts(
   nodes: &[Node<Val>],
   zeros: &[NodeId],
   lookup_prefix_len: usize,
 ) -> Result<(), String> {
-  for (id, node) in nodes[..lookup_prefix_len].iter().enumerate() {
+  let lookup_nodes = nodes
+    .get(..lookup_prefix_len)
+    .ok_or("lookup prefix exceeds the graph")?;
+  for (id, node) in lookup_nodes.iter().enumerate() {
     let forbidden = match node {
       Node::Public(_) => Some("a public value"),
       Node::IsFirstRow | Node::IsLastRow | Node::IsTransition => {

@@ -9,6 +9,19 @@ import IxCCAiur.Compression.Refine.EndToEnd.V7CheckedCoverage
 import Ix.Cert.Whir.V7System
 import Ix.Cert.Whir.V7Pinned
 import Ix.Cert.Whir.SingleDigestHost
+import Ix.Cert.Whir.SingleDigestDirect
+import Ix.Cert.Whir.SingleDigestTranscript
+import Ix.Cert.Whir.SingleDigestBatch
+import Ix.Cert.Whir.SingleDigestKeys
+import Ix.Cert.Whir.SingleDigestQueries
+import Ix.Cert.Whir.SingleDigestHostExecution
+import Ix.Cert.Whir.SingleDigestAuditHost
+import Ix.Cert.Whir.SingleDigestWhirHost
+import Ix.Cert.Whir.SingleDigestDomain
+import Ix.Cert.Whir.SingleDigestRoutes
+import Ix.Cert.Whir.SingleDigestRecording
+import Ix.Cert.V7.ProfileAgreement
+import IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGateSound
 import CryptixProofs.CertiWHIR.Exec.Hop3Rom.Phase3Canonical
 import CryptixProofs.CertiWHIR.Exec.BridgedTrace
 import IxCCAiur.Compression.Refine.EndToEnd.V7BindingDischarge
@@ -315,7 +328,7 @@ run_cmd do
   unless cellsGroundedSrc.contains "claim.roleTable.isSome" ||
       ixccCliSrc.contains "vg.claim.roleTable.isSome" do
     throwError "IxCC Mode 0x03 R16 roleTable=none fail-closed guard missing (expected in CellsGrounded.lean or Cli.lean)"
-  logInfo m!"Validated 84-accept-path ledger ({ledgerSummary.total} paths: {ledgerSummary.releaseCount} release [{ledgerSummary.provedReleaseCount} proved, {ledgerSummary.pendingReleaseCount} pending tracks, {ledgerSummary.zkInProgressCount} ZK in-progress], {ledgerSummary.devCount} dev, {ledgerSummary.relabelCount} relabel, {ledgerSummary.removeCount} remove; {ledgerTheorems.size} ledger theorems resolved)"
+  logInfo m!"Validated 84-accept-path ledger ({ledgerSummary.total} paths: {ledgerSummary.releaseCount} release [{ledgerSummary.provedReleaseCount} proved, {ledgerSummary.partialProofReleaseCount} partial proofs, {ledgerSummary.pendingReleaseCount} pending tracks, {ledgerSummary.zkInProgressCount} ZK in-progress], {ledgerSummary.devCount} dev, {ledgerSummary.relabelCount} relabel, {ledgerSummary.removeCount} remove; {ledgerTheorems.size} ledger theorems resolved)"
 
   -- In the theorem table, lower-case final components denote declarations.
   -- Module references are checked separately by CheckDocs.

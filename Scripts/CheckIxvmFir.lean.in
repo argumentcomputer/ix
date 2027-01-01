@@ -64,6 +64,24 @@ example : (Pack16.checkedResult
        | _ => .trap))).isSome = false := by
   decide +kernel
 
+-- The byte decomposition and packer must use the same four-field result.
+example : (Pack16.checkedResult bind_ixvm_bytes_pack16_mod).any
+    (fun out => Driver.firCodeEq bind_ixvm_bytes_byte_crumbs4 (StreamBytes.crumbsCode out)) =
+    true := by decide +kernel
+
+-- Recover the digest and Boolean constructor keys from the first comparison
+-- and require the exact eight-word short-circuit sequence.
+private def matchesComparison (body : IxCC.Fir.Code) : Bool :=
+  match body with
+  | .bind _ (.proj _ key _) (.bind _ _ (.bind _ _ (.case _
+      [.mk _ (.bind _ (.ctor cf []) _), .mk ct _] _))) =>
+    cf.key != ct && cf.arity == 0 &&
+      Driver.firCodeEq body (StreamBytes.compareCode key cf ⟨ct, 1, 0, 0, []⟩ 8)
+  | _ => false
+
+example : matchesComparison bind_ixvm_bytes_digest_words_eq = true := by decide +kernel
+example : matchesComparison bind_ixvm_bytes_byte_crumbs4 = false := by decide +kernel
+
 -- check-binding ixvm.bytes.prepend_digest 2
 example : bind_ixvm_bytes_prepend_digest_arity = 2 := by rfl
 example : CertifiedBuild.certifiedBindingCanonicalAddressHex? .bytesPrependDigest =

@@ -1032,7 +1032,7 @@ private theorem entryLt_irrefl (a : MarginEntry) :
   rw [cmpBytes_self]
   cases a.name with
   | none => rfl
-  | some s => exact decide_eq_false (String.lt_irrefl s)
+  | some s => exact decide_eq_false (show ¬ s < s from Std.lt_irrefl)
 
 private theorem entryLt_trans (a b c : MarginEntry)
     (hab : MarginTable.entryLt a b = true) (hbc : MarginTable.entryLt b c = true) :
@@ -1053,7 +1053,7 @@ private theorem entryLt_trans (a b c : MarginEntry)
       rw [h2] at hbc
       cases ha : a.name <;> cases hb : b.name <;> cases hc : c.name <;>
         simp only [ha, hb, hc, Bool.false_eq_true, decide_eq_true_eq] at hab hbc ⊢
-      exact String.lt_trans hab hbc
+      exact Std.lt_trans hab hbc
     · rw [h2] at hbc; cases hbc
   · rw [h1] at hab; cases hab
 

@@ -12,15 +12,10 @@
 > for academic comparison and is refused by production `ix verify` and
 > `ix compress`.
 >
-> **Production replacement:** Use the post-quantum hash-based Endpoint 1 Pure
-> Protocol `v7` + bound Option D2 `CertiWHIR` `v2` (`WHIR-in-WHIR`) pipeline
-> (`F9 04` `< 512,000 B` / `< 500 KiB` Transparent or `F9 05` `< 560,000 B` /
-> `< 550 KiB` `m=23` `~526–530 KiB` ZK via `ix compress` / zero-FFI pure-Lean
-> `ix verify` or `ix-prover whir-d2-compress` / `ix-prover whir-d2-verify`;
-> standalone `m=20` PCS `482–493 KiB` via `ix-prover whir-check`) and, for
-> margin-sized per-theorem proofs, `ix margin` (**513-byte `B2M16` (`BLAKE2b-512`)
-> Merkle inclusion proofs**, `≤ 524 B` wire budget, over a curated 256-constant
-> table bound to a shared STARK).
+> **Replacement**. Use the [v7 and bound WHIR workflow](quickstart.md) for
+> aggregate roots. The [security claims](claims.md) describe the remaining
+> certification work. For inclusion in a table of up to 256 constants,
+> see the margin proof instructions in the quickstart.
 
 ---
 
@@ -98,14 +93,11 @@ All legacy BLS12-381 pairing setup and retired command stubs are grouped under `
 - `ix legacy compress`
 - `ix legacy verify`
 
-### Migrating to production post-quantum proofs (Ix 0.6.0)
-1. **Whole-environment Pure `v7` + bound Option D2 `CertiWHIR` `v2` (`F9 04` `< 512,000 B` Trans / `F9 05` `< 560,000 B` `m=23` ZK, no trusted setup, 128-bit PQ QROM):**
+### Migrating to v7 in Ix 0.6
+1. **Whole-environment verification** uses a stored aggregate root. With the files and environment from the [quickstart](quickstart.md), run
    ```sh
-   ix compress --mode stark-zk <root.f900> --out <bound.f905>
-   ix verify <bound.f905>
-   # Or directly via ix-prover (Hop 3->4a->4b):
-   ix-prover whir-d2-compress --mode zk <root.f900> --out <bound.f905>
-   ix-prover whir-d2-verify <bound.f905>
+   SHRUNK=$(ix compress --mode stark-zk "$ROOT_PROOF")
+   ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$SHRUNK"
    ```
 2. **Margin-sized per-theorem proofs (513 B `B2M16` for 256 curated constants, `≤ 524 B` wire budget):**
    ```sh
@@ -117,5 +109,6 @@ All legacy BLS12-381 pairing setup and retired command stubs are grouped under `
    ```
 3. **Zero-FFI Pure-Lean verification of Pure `v7` `F9 00` root proofs:**
    ```sh
-   lake -d MultiStark exe stark-export verify-v7 --tamper-test <v7.vk.bin> <root.claims> <root.f900>
+   lake build multiStark/stark-export
+   MultiStark/.lake/build/bin/stark-export verify-v7 --tamper-test ./out/aggr.vk.bin ./out/root_claims.bin ./out/root_v7_envelope.bin
    ```

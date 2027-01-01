@@ -86,6 +86,7 @@ import Tests.Ix.MetaEnv
 import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
+import Tests.Ix.AiurArtifactCache
 import Tests.Ix.FormalEntryPin
 import Tests.Ix.DiagnosticsAndPins
 import Tests.Ix.PureVerifyCli
@@ -129,6 +130,7 @@ def registry : List Entry := [
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
   .suiteIO "claim-policy-negative" .primary Tests.ClaimPolicyNegative.suite,
+  .runner "aiur-artifact-cache" .primary Tests.Ix.AiurArtifactCache.run,
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
   .runner "diagnostics-and-pins" .primary Tests.Ix.DiagnosticsAndPins.run,
   -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
@@ -352,6 +354,7 @@ def required : List (String × String) := [
   ("io-ingress", "primary"),
   ("lean-batch-verifier", "primary"),
   ("key-check-cache", "primary"),
+  ("aiur-artifact-cache", "primary"),
   ("role-table-wire", "primary"),
   ("ixon-reject-parity", "primary"),
   ("ixon-rust-parity", "primary"),

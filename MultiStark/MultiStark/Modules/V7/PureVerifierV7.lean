@@ -244,11 +244,28 @@ def defaultV7RomPolicy : V7RomPolicy where
 
 /-! ## 2. Transcript Challenger & Wire Decoders -/
 
+/-- The four row codecs stay fixed. A batch changes only its transcript
+and the hash functions used to evaluate its encoded Merkle openings.
+The installed path uses the existing optimized hashers in both modes. -/
+private structure BatchHashes where
+  init : ByteArray → Blake2bDomain → Blake2bDomain → V7Challenger
+  sampleExt : Nat → V7Challenger → V7Challenger × Option GoldilocksExt5
+  sampleBits : V7Challenger → Nat → V7Challenger × UInt64
+  base : MerkleHasher Goldilocks Digest64
+  ext : MerkleHasher GoldilocksExt5 Digest64
+  zkBase : MerkleHasher (Goldilocks ⊕ Salt64) Digest64
+  zkExt : MerkleHasher (GoldilocksExt5 ⊕ Salt64) Digest64
+
+private def productionHashes : BatchHashes :=
+  ⟨V7Challenger.init, V7Challenger.sampleExt5Aux, V7Challenger.sampleBits,
+    v7BaseHasher, v7Ext5Hasher, v7ZkBaseHasher, v7ZkExt5Hasher⟩
+
 private structure V7ChState where
   inner : V7Challenger
   ok : Bool := true
 
-private def v7Challenger : Challenger V7ChState Goldilocks GoldilocksExt5 Digest64 where
+private def v7Challenger (hashes : BatchHashes) :
+    Challenger V7ChState Goldilocks GoldilocksExt5 Digest64 where
   observe s o :=
     if !s.ok then s
     else
@@ -259,13 +276,13 @@ private def v7Challenger : Challenger V7ChState Goldilocks GoldilocksExt5 Digest
   sampleExt s :=
     if !s.ok then (0, s)
     else
-      match V7Challenger.sampleExt5Aux 64 s.inner with
+      match hashes.sampleExt 64 s.inner with
       | (c', some e) => (e, { inner := c', ok := true })
       | (c', none) => (0, { inner := c', ok := false })
   sampleBits s bits :=
     if !s.ok then (0, s)
     else
-      let (c', w) := s.inner.sampleBits bits
+      let (c', w) := hashes.sampleBits s.inner bits
       (w.toNat, { inner := c', ok := true })
   ok s := s.ok
 
@@ -610,8 +627,8 @@ def meetsCdhz25FloorFri (capHeight : Nat) (fri : FriParams) : Bool :=
 
 /-- Decode and fully validate a transparent Protocol `v7` (layout `8`) verifying key under
 an explicit `V7RomPolicy`. -/
-def decodeV7KeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV7Key :=
-  run (do
+private def decodeV7KeyReader (policy : V7RomPolicy) (digest : ByteArray → Digest64) :
+    Decoder DecodedV7Key := do
     let version ← u16; ensure (version == 8)
     let extDeg ← u16; ensure (extDeg == 5)
     let batching ← u16; ensure (batching == 1)
@@ -639,7 +656,7 @@ def decodeV7KeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV
     match circuits.mapM (validateV7Circuit logBlowup false) with
     | none => fail
     | some userMax =>
-      let computed := Blake2bDomain.v7VerifyingKey.hashBytes (v7VkDigestPreimage circuits userMax)
+      let computed := digest (v7VkDigestPreimage circuits userMax)
       ensure (computed == vkDigest64 && trailer64Ok circuits prepCommit prepIndices)
       let sys : System Goldilocks Digest64 := {
         circuits := circuits.map v7KeyCircuitToCircuit
@@ -658,7 +675,10 @@ def decodeV7KeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV
             ++ encU64 logBlowup ++ encU64 capHeight ++ encU64 logFinalPolyLen
             ++ encU64 maxLogArity ++ encU64 numQueries ++ encU64 commitPowBits
             ++ encU64 queryPowBits).toArray⟩
-      pure ⟨sys, vkDigest64, seedBytes⟩) bytes
+      pure ⟨sys, vkDigest64, seedBytes⟩
+
+def decodeV7KeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV7Key :=
+  run (decodeV7KeyReader policy Blake2bDomain.v7VerifyingKey.hashBytes) bytes
 
 def decodeV7Key (bytes : ByteArray) : Option DecodedV7Key :=
   decodeV7KeyWith defaultV7RomPolicy bytes
@@ -681,8 +701,8 @@ def v7ZkMinLogDegreeOk (numQueries maxLogArity minLogDegree : Nat) : Bool :=
 
 /-- Decode and fully validate a hiding Protocol `v7-zk` (layout `9`) verifying key under
 an explicit `V7RomPolicy`. -/
-def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV7ZkKey :=
-  run (do
+private def decodeV7ZkKeyReader (policy : V7RomPolicy) (digest : ByteArray → Digest64) :
+    Decoder DecodedV7ZkKey := do
     let version ← u16; ensure (version == 9)
     let extDeg ← u16; ensure (extDeg == 5)
     let batching ← u16; ensure (batching == 1)
@@ -716,7 +736,7 @@ def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option Decode
     match circuits.mapM (validateV7Circuit logBlowup true) with
     | none => fail
     | some userMax =>
-      let computed := Blake2bDomain.v7ZkVerifyingKey.hashBytes (v7VkDigestPreimage circuits userMax)
+      let computed := digest (v7VkDigestPreimage circuits userMax)
       ensure (computed == vkDigest64 && trailer64Ok circuits prepCommit prepIndices)
       let sys : System Goldilocks Digest64 := {
         circuits := circuits.map v7KeyCircuitToCircuit
@@ -740,7 +760,10 @@ def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option Decode
             ++ encU64 logBlowup ++ encU64 capHeight ++ encU64 logFinalPolyLen
             ++ encU64 maxLogArity ++ encU64 numQueries ++ encU64 commitPowBits
             ++ encU64 queryPowBits ++ encU64 randomizerWidth ++ encU64 minLogDegree).toArray⟩
-      pure ⟨sys, hidingParams, vkDigest64, seedBytes⟩) bytes
+      pure ⟨sys, hidingParams, vkDigest64, seedBytes⟩
+
+def decodeV7ZkKeyWith (policy : V7RomPolicy) (bytes : ByteArray) : Option DecodedV7ZkKey :=
+  run (decodeV7ZkKeyReader policy Blake2bDomain.v7ZkVerifyingKey.hashBytes) bytes
 
 def decodeV7ZkKey (bytes : ByteArray) : Option DecodedV7ZkKey :=
   decodeV7ZkKeyWith defaultV7RomPolicy bytes
@@ -913,10 +936,10 @@ def v7BatchPreambleOkWith {P : Type} (policy : V7RomPolicy) (isZk : Bool)
 
 /-! ## 5. Pinned Batch Verification (`v7` Transparent & `v7-zk` Hiding) -/
 
-private def v7BatchInit (seed : ByteArray) (vkDigest64 : Digest64)
+private def v7BatchInit (hashes : BatchHashes) (seed : ByteArray) (vkDigest64 : Digest64)
     (absDom sqzDom : Blake2bDomain) : V7ChState :=
-  let init0 : V7ChState := { inner := V7Challenger.init seed absDom sqzDom, ok := true }
-  v7Challenger.observeAll init0 [observeNat 5, observeNat 1, observeNat 3, .digest vkDigest64]
+  let init0 : V7ChState := { inner := hashes.init seed absDom sqzDom, ok := true }
+  (v7Challenger hashes).observeAll init0 [observeNat 5, observeNat 1, observeNat 3, .digest vkDigest64]
 
 private def openingClaimsPinnedZk
     (sys : System Goldilocks Digest64)
@@ -978,20 +1001,23 @@ private def pinningPointOkZk (logBlowup : Nat)
       let k := proof.logDegrees.getD pos 0
       !(fieldPowTwo z0 k == 1) && !(fieldPowTwo unshifted (k + 1 + logBlowup) == 1)
 
-private def verifyBatchPinnedZk (multiArity : Bool) (hp : HidingParams)
+private def verifyBatchPinnedZk (hashes : BatchHashes) (multiArity : Bool) (hp : HidingParams)
     (init : V7ChState) (sys : System Goldilocks Digest64)
     (pb : PinnedBatchProof Goldilocks GoldilocksExt5 Digest64
       v7ZkInputMmcs.MultiProof v7ZkFriMmcs.MultiProof) : Bool :=
+  let chal := v7Challenger hashes
+  let input := hidingMmcs (prunedMmcs hashes.zkBase)
+  let fri := hidingMmcs (prunedMmcs hashes.zkExt)
   let batch := pb.batch
   let headers := batch.preamble.headers
   headers.size != 0
     && headers.size == batch.proofs.size
     && pinsOk sys batch.preamble pb.pinned
     &&
-      let z0 := v7Challenger.sampleExt
-        (v7Challenger.observeAll init (batchFirstMessage sys batch.preamble))
-      let lc := lookupChallenges v7Challenger
-        (v7Challenger.observeAll z0.2 (pinnedMessage pb.pinned))
+      let z0 := chal.sampleExt
+        (chal.observeAll init (batchFirstMessage sys batch.preamble))
+      let lc := lookupChallenges chal
+        (chal.observeAll z0.2 (pinnedMessage pb.pinned))
       z0.2.ok && lc.2.2.ok &&
         let messages := messagesAccumulator lc.1 lc.2.1
           (batch.preamble.messages.toList.map fun m => (m.args, m.multiplicity))
@@ -1007,19 +1033,24 @@ private def verifyBatchPinnedZk (multiArity : Bool) (hp : HidingParams)
               &&
                 let acc := claimsAccumulator lc.1 lc.2.1 header.claims
                 acc.1 &&
-                  let ch := mainChallenges v7Challenger
-                    (v7Challenger.observe lc.2.2 (observeNat shard)) proof
+                  let ch := mainChallenges chal
+                    (chal.observe lc.2.2 (observeNat shard)) proof
                   let claims := openingClaimsPinnedZk sys proof ch.zeta z0.1 pins
+                  -- Spell out the wire type so both the deployed and the oracle
+                  -- hashers share the same decoded proof without unfolding MMCS.
+                  let opening : FriProof Goldilocks GoldilocksExt5 Digest64
+                      (HidingMultiProof Salt64 (PrunedPaths Digest64))
+                      (HidingMultiProof Salt64 (PrunedPaths Digest64)) := proof.openingProof
                   ch.state.ok
                     && zetaOkZk sys proof ch.zeta
                     && pinningPointOkZk sys.fri.logBlowup proof z0.1
                     && tensorCapOk sys.fri (claimShape claims)
                     && (if multiArity then
-                          verifyClaimsFromTensorMultiArity v7ZkInputMmcs v7ZkFriMmcs
-                            v7Challenger ch.state sys.fri claims proof.openingProof
+                          verifyClaimsFromTensorMultiArity input fri
+                            chal ch.state sys.fri claims opening
                         else
-                          verifyClaimsFromTensor v7ZkInputMmcs v7ZkFriMmcs
-                            v7Challenger ch.state sys.fri claims proof.openingProof)
+                          verifyClaimsFromTensor input fri
+                            chal ch.state sys.fri claims opening)
                     && constraintsOkZk sys proof lc.1 lc.2.1 acc.2 ch.alpha ch.zeta)
           && batch.proofs.foldl (fun total proof => total + residual proof) messages.2 == 0
 
@@ -1050,31 +1081,34 @@ def decodeV7ZkProofBytes (proofBytes : ByteArray) :
   if proofBytes.size > MAX_PROOF_BYTES then none
   else run (pinnedBatch64With hidingPaths64Dec) proofBytes
 
-private def verifyProtocolV7DecodedWith (policy : V7RomPolicy)
+private def verifyProtocolV7DecodedWith (hashes : BatchHashes) (policy : V7RomPolicy)
     (k : DecodedV7Key) (expected : Array (Array Goldilocks)) (proofBytes : ByteArray) : Bool :=
-  match decodeV7ProofBytes proofBytes with
+  -- The pruned wire is independent of the row hasher.
+  match (decodeV7ProofBytes proofBytes : Option (PinnedBatchProof Goldilocks GoldilocksExt5
+      Digest64 (PrunedPaths Digest64) (PrunedPaths Digest64))) with
   | some pb =>
     let multiArity := decide (1 < k.sys.fri.maxLogArity)
-    let init := v7BatchInit k.seed k.vkDigest64
+    let init := v7BatchInit hashes k.seed k.vkDigest64
       .v7TranscriptAbsorbBatch .v7TranscriptSqueezeBatch
     v7BatchPreambleOkWith policy false 0 0 k.sys pb
       && decide (v7BatchClaims pb = expected)
       && v7PowWitnessesCanonical k.sys.fri pb
-      && verifyBatchPinned multiArity v7InputMmcs v7FriMmcs v7Challenger init k.sys pb
+      && verifyBatchPinned multiArity (prunedMmcs hashes.base) (prunedMmcs hashes.ext)
+        (v7Challenger hashes) init k.sys pb
   | none => false
 
-private def verifyProtocolV7ZkDecodedWith (policy : V7RomPolicy)
+private def verifyProtocolV7ZkDecodedWith (hashes : BatchHashes) (policy : V7RomPolicy)
     (k : DecodedV7ZkKey) (expected : Array (Array Goldilocks)) (proofBytes : ByteArray) : Bool :=
   match decodeV7ZkProofBytes proofBytes with
   | some pb =>
     let multiArity := decide (1 < k.sys.fri.maxLogArity)
-    let init := v7BatchInit k.seed k.vkDigest64
+    let init := v7BatchInit hashes k.seed k.vkDigest64
       .v7ZkTranscriptAbsorbBatch .v7ZkTranscriptSqueezeBatch
     v7BatchPreambleOkWith policy true k.hidingParams.minLogDegree k.hidingParams.randomizerWidth
         k.sys pb
       && decide (v7BatchClaims pb = expected)
       && v7PowWitnessesCanonical k.sys.fri pb
-      && verifyBatchPinnedZk multiArity k.hidingParams init k.sys pb
+      && verifyBatchPinnedZk hashes multiArity k.hidingParams init k.sys pb
   | none => false
 
 /-- Pure-Lean verification of raw transparent Protocol `v7` (`F9 00`) batch-proof bytes
@@ -1085,7 +1119,7 @@ def verifyProtocolV7BytesWith (policy : V7RomPolicy)
   if proofBytes.size > MAX_PROOF_BYTES then false
   else
     match decodeV7KeyWith policy vkBytes, decodeClaims claimsBytes with
-    | some k, some expected => verifyProtocolV7DecodedWith policy k expected proofBytes
+    | some k, some expected => verifyProtocolV7DecodedWith productionHashes policy k expected proofBytes
     | _, _ => false
 
 /-- Pure-Lean verification of raw hiding Protocol `v7-zk` (`F9 02`) batch-proof bytes
@@ -1096,7 +1130,7 @@ def verifyProtocolV7ZkBytesWith (policy : V7RomPolicy)
   if proofBytes.size > MAX_PROOF_BYTES then false
   else
     match decodeV7ZkKeyWith policy vkBytes, decodeClaims claimsBytes with
-    | some k, some expected => verifyProtocolV7ZkDecodedWith policy k expected proofBytes
+    | some k, some expected => verifyProtocolV7ZkDecodedWith productionHashes policy k expected proofBytes
     | _, _ => false
 
 /-- Recover public rows using the exact bounded body decoder and shard order
@@ -1162,9 +1196,9 @@ def v7ClaimDigest64OfBytes (claimsBytes : ByteArray) : Except String ByteArray :
 
 /-- Compute the Option 1A `Hop 3` authenticated verifying-key digest (`DOM_V7_VK_AUTH`,
 `"ix/v7/vk/auth\0\0\0"`) directly from dense layout-8 Pure Protocol `v7` verifying-key bytes. -/
-def v7VkAuthDigest64OfKeyBytesWith (policy : V7RomPolicy) (vkBytes : ByteArray) :
-    Except String Digest64 := do
-  let some decoded := decodeV7KeyWith policy vkBytes
+private def vkAuthUsing (decode : ByteArray → Option DecodedV7Key)
+    (digest : ByteArray → Digest64) (vkBytes : ByteArray) : Except String Digest64 := do
+  let some decoded := decode vkBytes
     | throw "invalid or off-floor Pure Protocol v7 layout-8 verifying key"
   let sys := decoded.sys
   let preimageBytes : List UInt8 :=
@@ -1186,7 +1220,11 @@ def v7VkAuthDigest64OfKeyBytesWith (policy : V7RomPolicy) (vkBytes : ByteArray) 
     (match sys.preprocessedCommit with
      | none    => encU8 0
      | some pc => encU8 1 ++ pc.toBytes.data.toList)
-  pure (Blake2bDomain.v7VkAuth.hashBytes ⟨preimageBytes.toArray⟩)
+  pure (digest ⟨preimageBytes.toArray⟩)
+
+def v7VkAuthDigest64OfKeyBytesWith (policy : V7RomPolicy) (vkBytes : ByteArray) :
+    Except String Digest64 :=
+  vkAuthUsing (decodeV7KeyWith policy) Blake2bDomain.v7VkAuth.hashBytes vkBytes
 
 /-- Check a 141-byte `F9 00 00 06` (`zk = false`) or `F9 02 00 06` (`zk = true`) wire
 envelope header and verify its full STARK proof body purely in Lean under `policy`. Rejects
@@ -1194,7 +1232,9 @@ retired Protocol `v6` wire envelopes (`IXSTARK6\0`, `IXAIUR2\0`, `IXAGGR2\0`, `F
 `extDegree = 3`), legacy `mla = 1`, sub-floor `CDHZ25` parameters, and oversized payloads
 (`> 141 + MAX_PROOF_BYTES`) fail-closed, binding `hdr.shrinkerVkDigest64`,
 `hdr.claimDigest64`, and `hdr.params` strictly to `(vkBytes, claimsBytes)`. -/
-def verifyV7EnvelopeBytesWith (policy : V7RomPolicy) (expectZk : Bool)
+private def verifyEnvelopeUsing (hashes : BatchHashes) (policy : V7RomPolicy)
+    (readKey : ByteArray → Option DecodedV7Key) (readZkKey : ByteArray → Option DecodedV7ZkKey)
+    (claimDigest : Array (Array Goldilocks) → ByteArray) (expectZk : Bool)
     (vkBytes claimsBytes envelope : ByteArray) : Except String Unit := do
   if envelope.extract 0 9 == "IXSTARK6\x00".toUTF8 then
     throw "Protocol v6 (IXSTARK6) was retired in Ix 0.6.0; use Pure v7 (F9 00 / F9 02) + CertiWHIR"
@@ -1239,11 +1279,11 @@ def verifyV7EnvelopeBytesWith (policy : V7RomPolicy) (expectZk : Bool)
   let hdrClaim := envelope.extract 77 141
   let some expected := decodeClaims claimsBytes
     | throw "invalid bincode claims bytes"
-  if hdrClaim != v7ClaimDigest64 expected then
+  if hdrClaim != claimDigest expected then
     throw "v7 envelope claim_digest_64 mismatch"
   let body := envelope.extract 141 envelope.size
   if expectZk then
-    let some k := decodeV7ZkKeyWith policy vkBytes
+    let some k := readZkKey vkBytes
       | throw "invalid dense Protocol v7-zk verifying key (layout 9)"
     if hdrVk != k.vkDigest64.toBytes then
       throw "v7-zk envelope vk_digest_64 mismatch"
@@ -1253,10 +1293,10 @@ def verifyV7EnvelopeBytesWith (policy : V7RomPolicy) (expectZk : Bool)
         || logFinalPolyLen != k.sys.fri.logFinalPolyLen
         || k.sys.fri.commitPowBits != 0 then
       throw "v7-zk envelope FRI parameters differ from verifying key"
-    unless verifyProtocolV7ZkDecodedWith policy k expected body do
+    unless verifyProtocolV7ZkDecodedWith hashes policy k expected body do
       throw "pure-Lean Protocol v7-zk STARK batch proof verification failed"
   else
-    let some k := decodeV7KeyWith policy vkBytes
+    let some k := readKey vkBytes
       | throw "invalid dense Protocol v7 verifying key (layout 8)"
     if hdrVk != k.vkDigest64.toBytes then
       throw "v7 envelope vk_digest_64 mismatch"
@@ -1266,8 +1306,15 @@ def verifyV7EnvelopeBytesWith (policy : V7RomPolicy) (expectZk : Bool)
         || logFinalPolyLen != k.sys.fri.logFinalPolyLen
         || k.sys.fri.commitPowBits != 0 then
       throw "v7 envelope FRI parameters differ from verifying key"
-    unless verifyProtocolV7DecodedWith policy k expected body do
+    unless verifyProtocolV7DecodedWith hashes policy k expected body do
       throw "pure-Lean Protocol v7 STARK batch proof verification failed"
+
+/-- Production envelope verifier with the transparent or hiding decoder,
+framed claim digest and batch hashes selected by the deployed mode. -/
+def verifyV7EnvelopeBytesWith (policy : V7RomPolicy) (expectZk : Bool)
+    (vkBytes claimsBytes envelope : ByteArray) : Except String Unit :=
+  verifyEnvelopeUsing productionHashes policy (decodeV7KeyWith policy) (decodeV7ZkKeyWith policy)
+    v7ClaimDigest64 expectZk vkBytes claimsBytes envelope
 
 def verifyV7EnvelopeBytes (expectZk : Bool) (vkBytes claimsBytes envelope : ByteArray) :
     Except String Unit :=

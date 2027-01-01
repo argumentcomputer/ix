@@ -83,13 +83,9 @@ pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_ARITY16_DEFAUL
 
 /// Canonical Protocol `v7-128` inner-layer `lb = 4` contractive `CDHZ25`
 /// parameters: `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, log_final_poly_len=8)`.
-pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
-  max_log_arity: 4,
-  log_final_poly_len: 8,
-  ..V7Parameters::INNER_LB4_DEFAULT
-};
+pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters::INNER_LB4_DEFAULT;
 
-/// Re-exported `CDHZ25` shard caps (`<= 4,096` on `Fp^5`, `<= 4,096` on `Fp^6`).
+/// Batch limits shared by the prover and the v7 envelope checks.
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
 pub const V7_BATCH_SHARDS_CAP_FP6: usize = V7_MAX_BATCH_SHARDS_FP6;
 
@@ -604,6 +600,12 @@ mod tests {
     const { assert!(V7_ZK_FIXED_OUTER_SHAPE); }
     assert_eq!(V7_INNER_LB3_PARAMS.num_queries, 187);
     assert_eq!(V7_INNER_LB4_PARAMS.num_queries, 142);
+    for params in [V7_INNER_LB3_PARAMS, V7_INNER_LB4_PARAMS] {
+      assert_eq!(params.max_log_arity, 4);
+      assert_eq!(params.log_final_poly_len, 8);
+      assert_eq!(params.commit_proof_of_work_bits, 0);
+      assert_eq!(params.query_proof_of_work_bits, 28);
+    }
     assert_eq!(V7_EP1_PARAMS.num_queries, 136);
     check_cdhz25_params(&V7_INNER_LB3_PARAMS).unwrap();
     check_cdhz25_params(&V7_INNER_LB4_PARAMS).unwrap();

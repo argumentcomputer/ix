@@ -215,11 +215,32 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate",
+       "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
-      "Pure Protocol v7 (`F9 00`/`F9 02`) executed verifier guards and contractive multi-arity QROM-128 capstone hold; open translator-equivalence hypothesis `hRunTrans`, 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`, and byte-to-IOP QROM bridge."
+      "Pure Protocol v7 (`F9 00`/`F9 02`) execution has a bounded single-digest replay. The recording theorem transfers the event to one database. Its probability there remains open. The component bound remains conditional. Outstanding obligations include the translator-equivalence hypothesis `hRunTrans`, 27 artifact-build/pinned-key premises in `StreamDriverChecked.lean`, and byte-to-IOP QROM bridge."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and IX_IXVM_COMPILED_PIN* env overrides (L4)." },
   { id := "R02"
     group := .ixVerifyDirect
@@ -227,7 +248,28 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate",
+       "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -238,7 +280,28 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate",
+       "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -249,7 +312,28 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate",
+       "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -260,7 +344,28 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_of_shippedV7LinkGate",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_okV7Metadata",
+       "Refine.EndToEnd.ShippedLinkGateSound.pack16_stream_of_shippedV7LinkGate",
+       "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields16_withCap_fused_stream_perChip_of_checkLinked",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards"]
       [.cryptoAssumptions, .setTheory, .openTranslatorSim, .openPinnedKeyCheck, .unprovedGlue, .hostCompilerRuntime]
@@ -271,7 +376,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxVM.Refinement.Endpoint.circuitComposed"]
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "IxVM.Refinement.Endpoint.circuitComposed"]
       [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
       "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R07"
@@ -280,7 +402,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxVM.Refinement.Endpoint.circuitComposed"]
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "IxVM.Refinement.Endpoint.circuitComposed"]
       [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
       "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R08"
@@ -289,7 +428,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["IxVM.Refinement.Endpoint.circuitComposed"]
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_vm",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "IxVM.Refinement.Endpoint.circuitComposed"]
       [.cryptoAssumptions, .setTheory, .traceLevelOnly, .hostCompilerRuntime]
       "`circuitComposed` starts at trace-level `plan.checkMemo` with no byte-level STARK/FRI verifier bridge from `IXAIUR2` proof bytes." },
   { id := "R09"
@@ -450,7 +606,16 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
+      ["Ix.Cert.Whir.SingleDigest.accepted_transcript",
+       "Ix.Cert.Whir.SingleDigest.installed_transcript",
+       "Ix.Cert.Whir.SingleDigest.aggregate_transcript",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_footprint",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_verify",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate_installed",
+       "Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
        "Ix.Cert.Whir.V7Rom.accepted_start",
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
@@ -459,6 +624,13 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.Whir.V7System.accepted_draw",
        "Ix.Cert.Whir.V7Pinned.accepted_pinned",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.shard_start",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.active_map",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.stage_two",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.alpha",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.zeta_payload",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.point_checks",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.batch_commits",
        "Ix.Cert.Whir.SingleDigest.verify_concrete",
        "Ix.Cert.Whir.SingleDigest.accepted",
        "Ix.Cert.Whir.SingleDigest.aggregate_concrete",
@@ -469,7 +641,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message accumulator through PC 7687. The single-digest execution equality covers both envelope modes and the pure aggregation callbacks. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The transparent route retains the Hop 4 reduction and inner digest binding. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message and per-shard claim accumulators through PC 7826. The first shard restores the saved fork and observes gamma and index zero. The same tape supplies the active circuit maps, the stage-two commitment and the intermediate accumulators. Successful alpha and zeta draws retain the same challenger state. The out-of-domain and pinning tests run for every active log degree of the first shard through PC 8375. Its three opening cursors start at zero and the first three digests appear in verifier order at PC 8556. Single-digest execution binds the AIR-derived targets and any mask weights to the same WHIR call. Replaying this envelope needs at most 50,930 digest answers, plus one for narrowing when selected and the separate B2M16 host cost. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only; legacy v1 CertiWHIR stubs and retired v6 IXSTARK6 rejected fail-closed." },
   { id := "R28"
     group := .ixVerifyShrunk
@@ -477,7 +649,16 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
+      ["Ix.Cert.Whir.SingleDigest.accepted_transcript",
+       "Ix.Cert.Whir.SingleDigest.installed_transcript",
+       "Ix.Cert.Whir.SingleDigest.aggregate_transcript",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_footprint",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_verify",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate_installed",
+       "Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
        "Ix.Cert.Whir.V7Rom.accepted_start",
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
@@ -486,6 +667,13 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.Whir.V7System.accepted_draw",
        "Ix.Cert.Whir.V7Pinned.accepted_pinned",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.shard_start",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.active_map",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.stage_two",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.alpha",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.zeta_payload",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.point_checks",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.batch_commits",
        "Ix.Cert.Whir.SingleDigest.verify_concrete",
        "Ix.Cert.Whir.SingleDigest.accepted",
        "Ix.Cert.Whir.SingleDigest.aggregate_concrete",
@@ -504,7 +692,7 @@ structure LedgerSummary where
        "Cryptix.CertiWHIR.P3.WhirExt5Sound.exec_qrom_soundness_hop4_v7J_m23_transparent_128",
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7Envelope_qrom128_capstone"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message accumulator through PC 7687. The single-digest execution equality covers both envelope modes and the pure aggregation callbacks. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The v7 narrow route retains the inner digest binding. The historical four-hop tiling route still requires fixed-trace and multi-hop correspondence. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message and per-shard claim accumulators through PC 7826. The first shard restores the saved fork and observes gamma and index zero. The same tape supplies the active circuit maps, the stage-two commitment and the intermediate accumulators. Successful alpha and zeta draws retain the same challenger state. The out-of-domain and pinning tests run for every active log degree of the first shard through PC 8375. Its three opening cursors start at zero and the first three digests appear in verifier order at PC 8556. Single-digest execution binds the AIR-derived targets and any mask weights to the same WHIR call. Replaying this envelope needs at most 50,930 digest answers, plus one for narrowing when selected and the separate B2M16 host cost. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -519,7 +707,16 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/WhirD2.lean:verifyBoundWhirV2WithKey"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
+      ["Ix.Cert.Whir.SingleDigest.accepted_transcript",
+       "Ix.Cert.Whir.SingleDigest.installed_transcript",
+       "Ix.Cert.Whir.SingleDigest.aggregate_transcript",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_footprint",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_verify",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate_installed",
+       "Ix.Cert.Whir.V7ClaimLink.full_wire_binding",
        "Ix.Cert.Whir.V7Rom.accepted_start",
        "Ix.Cert.Whir.V7Rom.accepted_first",
        "Ix.Cert.Whir.V7FirstDraw.accepted_first_circuit",
@@ -528,6 +725,13 @@ structure LedgerSummary where
        "Ix.Cert.Whir.V7Circuit.accepted_draw",
        "Ix.Cert.Whir.V7System.accepted_draw",
        "Ix.Cert.Whir.V7Pinned.accepted_pinned",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.shard_start",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.active_map",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.stage_two",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.alpha",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.zeta_payload",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.point_checks",
+       "Cryptix.CertiWHIR.Exec.Hop3Rom.ProductionRom.batch_commits",
        "Ix.Cert.Whir.SingleDigest.verify_concrete",
        "Ix.Cert.Whir.SingleDigest.accepted",
        "Ix.Cert.Whir.SingleDigest.aggregate_concrete",
@@ -541,7 +745,7 @@ structure LedgerSummary where
        "Ix.Cert.Aggr.RelativizedQrom.verifyV7ZkEnvelope_hvzk_capstone",
        "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds"]
       [.cryptoAssumptions, .setTheory, .openPinnedKeyCheck, .openQromExtractorBridge, .unprovedGlue, .hostCompilerRuntime]
-      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message accumulator through PC 7687. The single-digest execution equality covers both envelope modes and the pure aggregation callbacks. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
+      "The Hop 3 evidence concerns the transparent verifier reached inside the bridged ZK route. The pure v7-zk verifier has a separate model result. Prover implementation hiding remains open. On a checked production program, the installed key and claim and an accepting database-oracle Hop 3 envelope yield explicit WHIR or AIR error events or a decoded system with verified key authentication, the authenticated public digest and the first batch challenge outcome. The same tape observes the exact pinned evaluations and, when all three draws succeed, stores both lookup challenges and their coordinates, preserves the inverse constant, and computes the message and per-shard claim accumulators through PC 7826. The first shard restores the saved fork and observes gamma and index zero. The same tape supplies the active circuit maps, the stage-two commitment and the intermediate accumulators. Successful alpha and zeta draws retain the same challenger state. The out-of-domain and pinning tests run for every active log degree of the first shard through PC 8375. Its three opening cursors start at zero and the first three digests appear in verifier order at PC 8556. Single-digest execution binds the AIR-derived targets and any mask weights to the same WHIR call. Replaying this envelope needs at most 50,930 digest answers, plus one for narrowing when selected and the separate B2M16 host cost. The hash covers the row count, lengths and values. Collisions on distinct framed bytes and exhaustion of the pure sampler remain explicit. Open obligations include the adaptive single-digest probability bound, bounded sampling, the remaining ROM checks, adaptive outer targets, fixed-circuit execution, commitment provenance and route composition."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); paired Option D2 F9 05 / Pure v7-zk F9 02 with executed pure-Lean verification and genuine Fp5Model+Salt64 V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
@@ -573,7 +777,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
        "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
        "Refine.EndToEnd.V7BindingDischarge.compiled",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
@@ -595,7 +816,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
        "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
        "Refine.EndToEnd.V7BindingDischarge.compiled",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
@@ -617,7 +855,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
        "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
        "Refine.EndToEnd.V7BindingDischarge.compiled",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
@@ -639,7 +894,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Refine.EndToEnd.CompiledIxVMV7Tree.compiled_tree",
        "Refine.EndToEnd.V7CheckedCoverage.checked_aggregate",
        "Refine.EndToEnd.V7BindingDischarge.compiled",
        "Ix.Cert.Aggr.V7Child.CatalogDerivation.cross",
@@ -668,7 +940,24 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
       [.cryptoAssumptions, .setTheory, .traceLevelOnly, .openRecursiveLeafExtract, .openQromExtractorBridge, .hostCompilerRuntime]
       "Takes abstract `sem : AggrSemantics` and externally conjoined trace-level `AcceptedCircuitRun`s `(runB, runA)` rather than extracting leaf runs from recursive STARK child proofs." },
@@ -692,7 +981,31 @@ structure LedgerSummary where
     verdictSite := "Ix/Cli/CatalogAggregate.lean:verifyCatalog"
     disposition := .release
     theoremStatus := .partialProof
-      ["Ix.Cert.Aggr.acceptedAggrTreeV7_catalog_sound",
+      ["Ix.Cert.Whir.SingleDigest.Direct.installed",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_floor",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_transparent_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_hiding_batch",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_transparent",
+       "Ix.Cert.Whir.SingleDigest.Direct.Openings.accepted_hiding",
+       "Ix.Cert.Whir.SingleDigest.Footprint.transparent_header",
+       "Ix.Cert.Whir.SingleDigest.Footprint.hiding_header",
+       "Ix.Cert.Whir.SingleDigest.Direct.accepted_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Limits.installed_uniform",
+       "Ix.Cert.Whir.SingleDigest.Footprint.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Online.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Routes.select_bound",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.invalid_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recorded_replay",
+       "Ix.Cert.Whir.SingleDigest.Footprint.Recording.recording_bound",
+       "Ix.Cert.Whir.SingleDigest.aggregate_transcript",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_footprint",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.installed_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_verify",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_installed",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.bound_aggregate",
+       "Ix.Cert.Whir.SingleDigest.Footprint.WHIR.run_aggregate_installed",
+       "Ix.Cert.Aggr.acceptedAggrTreeV7_catalog_sound",
        "Ix.Cert.MultiStark.V7PureVerifierSound.verifyV7EnvelopeBytes_sound_guards",
        "Ix.Cert.Aggr.aggregated_root_catalog_sound",
        "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]

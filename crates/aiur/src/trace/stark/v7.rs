@@ -23,7 +23,8 @@ use multi_stark::{
   types::{
     ExtVal5, GoldilocksBlake2b512V7Config, GoldilocksBlake2b512V7ZkConfig,
     V7_EP1_COMMIT_PARAMS, V7_EP1_FRI_PARAMS, V7_INNER_COMMIT_PARAMS,
-    V7_INNER_FRI_PARAMS,
+    V7_INNER_FRI_PARAMS, V7_INNER_LB4_COMMIT_PARAMS, V7_INNER_LB4_FRI_PARAMS,
+    V7_MAX_BATCH_SHARDS_FP5,
   },
   witness::{PreparedWitness, TraceSource},
 };
@@ -49,7 +50,7 @@ const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 /// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
 /// `Goldilocks^5` (`EXTENSION_DEGREE_V7 == 5`, `CDHZ25` cap harmonized to
 /// `<= 4,096` shards with `+2`-bit union bound: inner `q = 187` / `142`).
-const MAX_V7_BATCH_SHARDS: usize = 4_096;
+const MAX_V7_BATCH_SHARDS: usize = V7_MAX_BATCH_SHARDS_FP5;
 
 /// Worst-case Protocol `v7` / `v7-zk` Johnson list size across INNER (`L = 10`)
 /// and Endpoint 1 (`L = 14`), with `C(14, 2) = 91`.
@@ -1316,6 +1317,68 @@ where
   )
 }
 
+/// Apply the same preamble checks as the proving backends to a decoded
+/// direct v7 batch. The caller must still verify the body against this key.
+pub fn validate_v7_decoded_preamble<SC: ProofConfig>(
+  system: &System<SC>,
+  claims: &[Vec<Val>],
+  preamble: &BatchPreamble<SC>,
+) -> Result<(), String>
+where
+  SC::Pcs: Pcs<F = Val>,
+{
+  let cap = v7_linear_tensor_cap(system.config.log_blowup())
+    .ok_or("unsupported Protocol v7 log_blowup")?;
+  validate_v7_preamble_with_admission(
+    system,
+    &batch::analyze_system_admission(&system.circuits),
+    system.config.min_log_degree(),
+    claims,
+    preamble,
+    false,
+    cap,
+  )?;
+
+  // Only the supplied-key checker needs the additional rectangular
+  // item bound from PureVerifierV7.v7BatchPreambleOkWith. The production
+  // preamble checks above already established activation and height shape.
+  let mut lookup_rows = 0u128;
+  for header in &preamble.headers {
+    let active = system.circuits.iter().zip(&header.active).filter_map(
+      |(c, &on)| on.then_some(c.num_lookups),
+    );
+    for (count, &log) in active.zip(&header.log_degrees) {
+      lookup_rows = lookup_rows.saturating_add(
+        v7_as_u128(count).saturating_mul(v7_pow2(usize::from(log))),
+      );
+    }
+  }
+  let max_len = MIN_MESSAGE_LEN
+    .max(v7_max_lookup_len(&system.circuits))
+    .max(claims.iter().map(|c| v7_as_u128(c.len())).max().unwrap_or(0));
+  check_decoded_rectangular_items(
+    preamble.headers.iter().map(|h| h.claims.len()),
+    v7_as_u128(preamble.messages.len()).saturating_add(lookup_rows),
+    max_len,
+  )
+}
+
+fn check_decoded_rectangular_items(
+  claims_per_shard: impl ExactSizeIterator<Item = usize>,
+  other_items: u128,
+  max_len: u128,
+) -> Result<(), String> {
+  let shards = v7_as_u128(claims_per_shard.len());
+  let width = v7_as_u128(claims_per_shard.max().unwrap_or(0).max(1));
+  let items = shards.saturating_mul(width).saturating_add(other_items);
+  if items >= u128::from(Val::ORDER_U64)
+    || 2u128.saturating_mul(items).saturating_mul(max_len) > V7_ROUND_BUDGET
+  {
+    return Err("v7 decoded batch exceeds rectangular item budget".into());
+  }
+  Ok(())
+}
+
 fn validate_v7_preamble_with_admission<SC, C>(
   system: &System<SC>,
   admission: &batch::SystemAdmission,
@@ -1526,38 +1589,20 @@ pub struct V7Parameters {
 }
 
 impl V7Parameters {
-  /// Canonical Protocol `v7` inner-layer contractive 16-ary `CDHZ25` parameters
-  /// (IxVM, Recursion, Aggregation): `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=4, lfp=8)`.
-  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
-  pub const INNER_DEFAULT: Self = Self {
-    log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
-    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
-    commit_proof_of_work_bits: V7_INNER_FRI_PARAMS.commit_proof_of_work_bits,
-    query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
-    max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
-    log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
-  };
+  /// Default inner parameters shared with the production verifier.
+  pub const INNER_DEFAULT: Self = Self::INNER_ARITY16_DEFAULT;
 
-  /// Retired non-contractive binary (`mla=1, lfp=0`) `lb=3` parameters kept
-  /// strictly for fail-closed negative-control tests.
+  /// Retired binary profiles retained for negative admission tests.
   pub const RETIRED_BINARY_LB3: Self = Self {
-    log_blowup: 3,
-    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
     max_log_arity: 1,
     log_final_poly_len: 0,
+    ..Self::INNER_DEFAULT
   };
 
-  /// Retired non-contractive binary (`mla=1, lfp=0`) `lb=4` parameters kept
-  /// strictly for fail-closed negative-control tests.
   pub const RETIRED_BINARY_LB4: Self = Self {
-    log_blowup: 4,
-    num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
     max_log_arity: 1,
     log_final_poly_len: 0,
+    ..Self::INNER_LB4_DEFAULT
   };
 
   /// Contractive Protocol `v7` inner-layer 8-ary `CDHZ25` parameters:
@@ -1577,23 +1622,21 @@ impl V7Parameters {
   /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
   pub const INNER_ARITY16_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
-    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
-    max_log_arity: 4,
-    log_final_poly_len: 8,
+    num_queries: V7_INNER_FRI_PARAMS.num_queries,
+    commit_proof_of_work_bits: V7_INNER_FRI_PARAMS.commit_proof_of_work_bits,
+    query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
+    max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
+    log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
   };
 
-  /// Canonical Protocol `v7` inner-layer `log_blowup = 4` contractive `CDHZ25` parameters:
-  /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=4, lfp=8)`.
-  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  /// The inner log-blowup-4 profile uses the same folding arity as lb=3.
   pub const INNER_LB4_DEFAULT: Self = Self {
-    log_blowup: 4,
-    num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
-    max_log_arity: 4,
-    log_final_poly_len: 8,
+    log_blowup: V7_INNER_LB4_COMMIT_PARAMS.log_blowup,
+    num_queries: V7_INNER_LB4_FRI_PARAMS.num_queries,
+    commit_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.commit_proof_of_work_bits,
+    query_proof_of_work_bits: V7_INNER_LB4_FRI_PARAMS.query_proof_of_work_bits,
+    max_log_arity: V7_INNER_LB4_FRI_PARAMS.max_log_arity,
+    log_final_poly_len: V7_INNER_LB4_FRI_PARAMS.log_final_poly_len,
   };
 
   /// Canonical Protocol `v7` / `v7-zk` Endpoint 1 parameters:
@@ -5198,6 +5241,20 @@ pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   device: Option<i32>,
 }
 
+// Match the hiding quotient domain used by multi-stark. A degree-three
+// constraint needs four extension chunks here, versus two in transparent mode.
+fn v7_zk_lde_cells(c: &Circuit<Val>, height: usize, blowup: u128) -> u128 {
+  let quotient = v7_as_u128(EXTENSION_DEGREE_V7)
+    .saturating_mul(v7_as_u128(c.quotient_degree_for(true)));
+  let cols = v7_as_u128(c.main_width)
+    .saturating_add(v7_as_u128(c.stage_2_width))
+    .saturating_add(quotient);
+  v7_as_u128(height)
+    .saturating_mul(2)
+    .saturating_mul(blowup)
+    .saturating_mul(cols)
+}
+
 impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
   /// Build a CPU Protocol `v7-zk` backend enforcing the 128-bit QROM-Q1 floor.
   pub fn new(
@@ -5613,16 +5670,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
         v7_padded_height(r, min_active_height)?
       };
       let c = &self.system.circuits[ci];
-      let cols = (c.main_width as u128)
-        .saturating_add(c.stage_2_width as u128)
-        .saturating_add(
-          (EXTENSION_DEGREE_V7 as u128)
-            .saturating_mul(c.quotient_degree() as u128),
-        );
-      let lde_cells = (h as u128)
-        .saturating_mul(2)
-        .saturating_mul(blowup)
-        .saturating_mul(cols);
+      let lde_cells = v7_zk_lde_cells(c, h, blowup);
       total_zk_lde_bytes =
         total_zk_lde_bytes.saturating_add(lde_cells.saturating_mul(8));
     }
@@ -5891,6 +5939,21 @@ mod tests {
   };
 
   #[test]
+  fn v7_decoded_rectangular_items_charge_maximum_per_shard() {
+    let len = 34;
+    let limit = V7_ROUND_BUDGET / (2 * len);
+    let check = |counts: [usize; 2], others| {
+      check_decoded_rectangular_items(counts.into_iter(), others, len)
+    };
+    assert!(check([3, 1], limit - 6).is_ok());
+    assert!(check([3, 1], limit - 5).is_err());
+    assert!(check([1, 3], limit - 5).is_err());
+    assert!(check([0, 0], limit - 2).is_ok());
+    assert!(check([0, 0], limit - 1).is_err());
+    assert!(check([1, 1], u128::MAX).is_err());
+  }
+
+  #[test]
   fn v7_fri_rounds_matches_multi_arity_schedule() {
     // 16-ary grid {20, 16, 12, 8}: exact 3 rounds (20->16->12->8).
     assert_eq!(v7_fri_rounds((1u64 << 20) | (1u64 << 16), 4, 8), 3);
@@ -5926,9 +5989,10 @@ mod tests {
     // Retired non-contractive binary mla=1, lfp=0 presets are rejected fail-closed.
     assert!(V7Parameters::RETIRED_BINARY_LB3.check().is_err());
     assert!(V7Parameters::RETIRED_BINARY_LB4.check().is_err());
-    V7Parameters::default().check().unwrap();
+    assert_eq!(V7Parameters::INNER_DEFAULT, V7Parameters::default());
     V7Parameters::INNER_DEFAULT.check().unwrap();
     V7Parameters::INNER_LB4_DEFAULT.check().unwrap();
+    V7Parameters::default().check().unwrap();
     V7Parameters::INNER_HIGH_ARITY_DEFAULT.check().unwrap();
     V7Parameters::INNER_ARITY16_DEFAULT.check().unwrap();
     V7Parameters::EP1_DEFAULT.check().unwrap();
@@ -8296,6 +8360,24 @@ mod tests {
     gpu_v7.release_device_memory();
     gpu_zk.release_device_memory();
     batch_gpu.release_device_memory();
+  }
+
+  #[test]
+  fn v7_zk_lde_budget_uses_hiding_quotient_width() {
+    let (program, artifact) = fixture();
+    let plan =
+      TracePlan::new(&program, crate::trace::tests::activate(artifact))
+        .expect("trace plan");
+    let mut zk = V7ZkBackend::new_below_floor(&plan, fast_v7_params())
+      .expect("v7-zk");
+    let c = &mut zk.system.circuits[0];
+    let widths = v7_as_u128(c.main_width) + v7_as_u128(c.stage_2_width);
+    for (degree, chunks) in [(2, 2u128), (3, 4), (4, 4), (5, 8)] {
+      c.max_constraint_degree = degree;
+      assert_eq!(v7_zk_lde_cells(c, 4096, 8), 4096 * 2 * 8 * (widths + chunks * 5));
+    }
+    assert_eq!(v7_zk_lde_cells(c, 0, 8), 0);
+    assert_eq!(v7_zk_lde_cells(c, usize::MAX, u128::MAX), u128::MAX);
   }
 
   #[test]

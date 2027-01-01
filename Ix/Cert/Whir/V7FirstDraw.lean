@@ -144,8 +144,8 @@ def Reached (prog : Array VmInstr) (key claim : Digest64)
 theorem reached {wire : ByteArray} {row : Array Goldilocks}
     (ok : check prog = true) (input : V7Rom.Observed prog key claim wire row) :
     Reached prog key claim wire row := by
-  obtain ⟨_,t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,_,tables,_,auth,dig,iv,cv,vk,stack,state,bound,link,cont⟩ :=
-    input
+  obtain ⟨_, _, t, n, f, s, sys, vkMeta, pre, run, hf, hs, pc, _, _, tables, _, auth, dig,
+    iv, cv, vk, stack, state, bound, link, cont⟩ := input
   exact ⟨t,n,f,s,sys,vkMeta,pre,run,hf,hs,pc,tables,auth,dig,iv,cv,vk,link,cont,
     draw ok pc stack tables state bound cont⟩
 
